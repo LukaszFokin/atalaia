@@ -1,0 +1,19 @@
+{
+  "name": "@torre/daemon",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.ts",
+    "dev": "TORRE_DEV=1 node --watch src/index.ts",
+    "test": "node --test test/*.test.ts",
+    "open": "node src/open.ts",
+    "service": "node src/service.ts"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.5.12"
+  }
+}

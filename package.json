@@ -1,0 +1,29 @@
+{
+  "name": "atalaia",
+  "version": "0.7.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "daemon",
+    "web"
+  ],
+  "scripts": {
+    "build": "npm run build -w web",
+    "start": "npm run start -w daemon",
+    "dev": "npm run dev -w daemon",
+    "dev:web": "npm run dev -w web",
+    "test": "npm test -w daemon && node --test web/test/*.test.ts",
+    "check": "tsc -p daemon && tsc -p web",
+    "open": "node daemon/src/open.ts",
+    "service": "node daemon/src/service.ts",
+    "app": "sh app/build.sh && open ~/Applications/Atalaia.app",
+    "release": "node scripts/release.ts",
+    "update": "node scripts/update.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0"
+  },
+  "engines": {
+    "node": ">=26"
+  }
+}

@@ -1,0 +1,1636 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import type { FileChange, FileDiff, FilesResponse, FolderInfo, SessionInfo, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
+import { api, useNow, useSessions, type NotifyPermission } from './api.ts';
+import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
+import { Terminal, termCommand } from './Terminal.tsx';
+import { leaves, loadLayout, MAX_PANES, neighbour, place, rects, saveLayout, unplace, type Dir, type Layout } from './layout.ts';
+
+type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' };
+
+/** The modifier Atalaia's shortcuts use here: ⌘ in the app, ⌥ in a browser tab. */
+const MOD = IN_APP ? '⌘' : '⌥';
+
+const PRESETS = [
+  { label: 'Claude Code', command: 'claude' },
+  { label: 'Codex', command: 'codex' },
+  { label: 'Shell', command: '' },
+];
+
+export function App() {
+  const [view, setView] = useState<View>({ kind: 'overview' });
+  const [layout, setLayout] = useState<Layout>(loadLayout);
+  const [help, setHelp] = useState(false);
+  /** Sessions just created here, kept on screen until the list catches up with them. */
+  const fresh = useRef(new Map<string, number>());
+  const [closing, setClosing] = useState<SessionInfo | null>(null);
+  /** The pane filling the screen (⌘Enter); the others stay open behind it. */
+  const [zoomed, setZoomed] = useState<string | null>(null);
+  const open = (id: string, split: Dir | null = null) => {
+    setLayout((l) => place(l, id, split));
+    setView({ kind: 'session' });
+  };
+  const { sessions: all, workspaces, recentFolders, connection, permission, askPermission } = useSessions(open);
+  const now = useNow();
+  /** Workspace shown in the overview; null shows every session. */
+  const [filter, setFilter] = useState<string | null>(null);
+  const filterWs = workspaces.find((w) => w.id === filter) ?? null;
+  const sessions = filterWs ? all.filter((s) => s.workspaceId === filterWs.id) : all;
+
+  const byId = new Map(all.map((s) => [s.id, s]));
+  const paneIds = leaves(layout.root);
+  const panes = paneIds.map((id) => byId.get(id)).filter((s): s is SessionInfo => !!s);
+  const current = layout.focus ? byId.get(layout.focus) : undefined;
+  const effective: View = view.kind === 'session' && !current && connection === 'open' ? { kind: 'overview' } : view;
+  const onScreen = new Set(effective.kind === 'session' ? paneIds : []);
+
+  useEffect(() => {
+    saveLayout(layout);
+  }, [layout]);
+  // Any change to the panes (split, close, another session) shows the split again.
+  const shape = paneIds.join(' ');
+  useEffect(() => {
+    setZoomed(null);
+  }, [shape]);
+  const zoom = zoomed && zoomed === layout.focus && paneIds.length > 1 ? zoomed : null;
+
+  // Sessions that ended or were removed leave the screen (a shell you exit closes its pane).
+  useEffect(() => {
+    if (connection !== 'open') return;
+    const now = Date.now();
+    for (const [id, at] of fresh.current) if (byId.has(id) || now - at > 10_000) fresh.current.delete(id);
+    const gone = paneIds.filter((id) => !byId.has(id) && !fresh.current.has(id));
+    if (gone.length) setLayout((l) => gone.reduce(unplace, l));
+  }, [all, connection]);
+
+  /** A new shell where the focused session is now (or in the workspace you are looking at). */
+  const newShell = (split: Dir | null) => {
+    const from = effective.kind === 'session' ? current : undefined;
+    const req = from ? { cwd: '', beside: from.id } : { cwd: filterWs?.root ?? '~', workspaceId: filterWs?.id ?? null };
+    api
+      .create(req)
+      .then((s) => {
+        fresh.current.set(s.id, Date.now());
+        open(s.id, from ? split : null);
+      })
+      .catch((err: Error) => toast(err.message, 'error'));
+  };
+
+  const order = groupSessions(all, workspaces).flatMap((g) => g.items);
+  const run = (a: Action): boolean => {
+    const inSession = effective.kind === 'session' && !!current;
+    switch (a.kind) {
+      case 'shell':
+        newShell(null);
+        return true;
+      case 'split':
+        if (inSession && paneIds.length >= MAX_PANES) toast(`No máximo ${MAX_PANES} terminais na tela.`);
+        else newShell(a.dir);
+        return true;
+      case 'closePane':
+        // Asks first: end the session, or only take it off the screen.
+        if (inSession && current) setClosing(current);
+        return true;
+      case 'paneDir': {
+        if (!inSession) return false;
+        const next = neighbour(layout, layout.focus!, a.dir);
+        if (next) {
+          setZoomed(null);
+          setLayout((l) => ({ ...l, focus: next }));
+        }
+        return true;
+      }
+      case 'zoom':
+        if (!inSession) return false;
+        if (paneIds.length > 1) setZoomed((z) => (z ? null : layout.focus));
+        return true;
+      case 'pane': {
+        if (!inSession || paneIds.length < 2) return true;
+        setZoomed(null);
+        const i = paneIds.indexOf(layout.focus!);
+        const next = paneIds[(i + a.step + paneIds.length) % paneIds.length]!;
+        setLayout((l) => ({ ...l, focus: next }));
+        return true;
+      }
+      case 'goto':
+        if (a.index === 0) setView({ kind: 'overview' });
+        else if (order[a.index - 1]) open(order[a.index - 1]!.id);
+        return true;
+      case 'new':
+        setView({ kind: 'new' });
+        return true;
+      case 'clear':
+      case 'find':
+        if (!inSession) return false; // outside a terminal ⌘F is the browser's
+        termCommand(a.kind);
+        return true;
+      case 'help':
+        setHelp((h) => !h);
+        return true;
+    }
+  };
+  const runRef = useRef(run);
+  runRef.current = run;
+  const openRef = useRef(open);
+  openRef.current = open;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const a = actionFor(e);
+      if (!a || !runRef.current(a)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener('keydown', onKey, true);
+    // The Atalaia app's menus (⌘T, ⌘D…) and its menu bar icon call in here.
+    const bridge = window as { atalaia?: { run: (a: Action) => void; open: (id: string) => void } };
+    bridge.atalaia = { run: (a) => void runRef.current(a), open: (id) => openRef.current(id) };
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      delete bridge.atalaia;
+    };
+  }, []);
+  const needs = all.filter(needsYou);
+  const wsById = new Map(workspaces.map((w) => [w.id, w]));
+
+  useEffect(() => {
+    document.title = needs.length ? `(${needs.length}) Atalaia` : 'Atalaia';
+  }, [needs.length]);
+
+  // A link like /#s=<id> (from the menu bar app) opens that session once the list has arrived.
+  const [wanted, setWanted] = useState(() => /^#s=([a-z0-9]+)$/.exec(location.hash)?.[1] ?? null);
+  useEffect(() => {
+    if (!wanted) return;
+    const done = () => {
+      history.replaceState(null, '', location.pathname);
+      setWanted(null);
+    };
+    if (all.some((s) => s.id === wanted)) {
+      open(wanted);
+      done();
+      return;
+    }
+    // The list arrives just after the connection opens; give up if the session never shows up.
+    const t = setTimeout(done, 5000);
+    return () => clearTimeout(t);
+  }, [wanted, all]);
+
+  if (connection === 'unauthorized') {
+    return (
+      <div className="center-note">
+        <h1>Sem acesso</h1>
+        <p>
+          Abra o app Atalaia, ou rode <code>npm run open</code> na pasta dele. Isso abre um link de login que vale uma vez.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app">
+      <nav className="sidebar" aria-label="Navegação">
+        <button className={'nav-item' + (effective.kind === 'overview' ? ' active' : '')} onClick={() => setView({ kind: 'overview' })}>
+          <span>Visão geral</span>
+          {needs.length > 0 && <span className="badge wait" aria-label={`${needs.length} precisam de você`}>{needs.length}</span>}
+        </button>
+        <div className="sidebar-actions">
+          <button className="btn primary" onClick={() => setView({ kind: 'new' })} title={`Lançador (${MOD}N)`}>
+            Nova sessão
+          </button>
+          <button className="btn" onClick={() => newShell(null)} title={`Shell novo na pasta da sessão aberta (${MOD}T)`}>
+            Shell
+          </button>
+        </div>
+        {groupSessions(all, workspaces).map((g) => (
+          <div key={g.ws?.id ?? 'none'} className="sidebar-group">
+            <div className="sidebar-head">
+              {g.ws ? (
+                <button
+                  className={'ws-head' + (effective.kind === 'overview' && filter === g.ws.id ? ' active' : '')}
+                  onClick={() => {
+                    setFilter(g.ws!.id);
+                    setView({ kind: 'overview' });
+                  }}
+                  title={`Ver só ${g.ws.name} na visão geral`}
+                >
+                  <span className="ws-mark" style={{ background: g.ws.color }} aria-hidden="true" />
+                  <span className="sidebar-title">{g.ws.name}</span>
+                </button>
+              ) : (
+                <span className="sidebar-title">{workspaces.length ? 'Sem workspace' : 'Sessões'}</span>
+              )}
+              <span className="muted">{g.items.length}</span>
+            </div>
+            <ul className="session-list">
+              {g.items.map((s) => (
+                <li key={s.id}>
+                  <button
+                    className={
+                      'session-item' +
+                      (effective.kind === 'session' && layout.focus === s.id ? ' active' : onScreen.has(s.id) ? ' shown' : '') +
+                      (s.unseen ? ' unseen' : '')
+                    }
+                    onClick={(e) => open(s.id, e.shiftKey ? 'v' : null)}
+                    title={order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ⇧ clique abre ao lado` : '⇧ clique abre ao lado'}
+                  >
+                    <span className={'dot ' + s.state} aria-hidden="true" />
+                    <span className="session-text">
+                      <span className="session-name">{s.name}</span>
+                      <span className="session-sub">{s.worktree ? `⎇ ${s.worktree.branch}` : shortPath(s.folder)}</span>
+                    </span>
+                    <span className={'session-state ' + s.state}>{stateLabel(s)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        {connection !== 'open' && <div className="conn-note">{connection === 'closed' ? 'Sem conexão com o daemon. Tentando de novo…' : 'Conectando…'}</div>}
+        <div className="sidebar-foot">
+          <button className="btn quiet" onClick={() => setHelp(true)} title={`${MOD}/`}>
+            Atalhos
+          </button>
+          {!IN_APP && (
+            <button className="btn quiet" onClick={() => void api.logout().then(() => location.reload())}>
+              Sair deste navegador
+            </button>
+          )}
+          <span className="version muted" title="Versão do Atalaia">v{__VERSION__}</span>
+        </div>
+      </nav>
+
+      <main className="main">
+        {effective.kind === 'overview' && (
+          <Overview
+            sessions={sessions}
+            now={now}
+            onOpen={open}
+            onNew={() => setView({ kind: 'new' })}
+            permission={permission}
+            askPermission={askPermission}
+            workspaces={workspaces}
+            filter={filterWs}
+            setFilter={setFilter}
+          />
+        )}
+        {effective.kind === 'new' && (
+          <NewSession
+            workspaces={workspaces}
+            recentFolders={recentFolders}
+            initialWorkspace={filterWs}
+            onCreated={(s) => open(s.id)}
+            onCancel={() => setView({ kind: 'overview' })}
+          />
+        )}
+        {effective.kind === 'session' && current && (
+          <SessionView
+            panes={panes}
+            session={current}
+            workspace={current.workspaceId ? wsById.get(current.workspaceId) ?? null : null}
+            workspaces={workspaces}
+            onFocus={(id) => setLayout((l) => (l.focus === id ? l : { ...l, focus: id }))}
+            rects={rects(layout.root)}
+            zoomed={zoom}
+            onZoom={(id) => {
+              setLayout((l) => ({ ...l, focus: id }));
+              setZoomed((z) => (z === id ? null : id));
+            }}
+            onClosePane={(id) => setLayout((l) => unplace(l, id))}
+            onSplit={(dir) => run({ kind: 'split', dir })}
+          />
+        )}
+      </main>
+      {help && <Shortcuts onClose={() => setHelp(false)} />}
+      {closing && (
+        <CloseTerminal
+          session={closing}
+          onScreen={paneIds.length}
+          onHide={() => setLayout((l) => unplace(l, closing.id))}
+          onClose={() => setClosing(null)}
+        />
+      )}
+      <Toasts />
+    </div>
+  );
+}
+
+interface Toast { id: number; text: string; kind: 'info' | 'error' }
+const toastBus = new EventTarget();
+let toastSeq = 0;
+
+/** A message in the corner that stays until closed: for things worth reading after the screen changed. */
+function toast(text: string, kind: Toast['kind'] = 'info') {
+  toastBus.dispatchEvent(new CustomEvent<Toast>('toast', { detail: { id: ++toastSeq, text, kind } }));
+}
+
+function Toasts() {
+  const [list, setList] = useState<Toast[]>([]);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const t = (e as CustomEvent<Toast>).detail;
+      setList((l) => [...l, t]);
+      // Errors stay until you close them; plain news goes away by itself.
+      if (t.kind === 'info') setTimeout(() => setList((l) => l.filter((x) => x.id !== t.id)), 4000);
+    };
+    toastBus.addEventListener('toast', on);
+    return () => toastBus.removeEventListener('toast', on);
+  }, []);
+  if (!list.length) return null;
+  return (
+    <div className="toasts" role="status" aria-live="polite">
+      {list.map((t) => (
+        <div key={t.id} className={'toast ' + t.kind}>
+          <span>{t.text}</span>
+          <button className="btn quiet" aria-label="Fechar aviso" onClick={() => setList((l) => l.filter((x) => x.id !== t.id))}>
+            Fechar
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+interface AskAction { label: string; className?: string; run: () => Promise<void> | void }
+
+/** A button that asks first, in a small panel under it, instead of the browser's own dialog. */
+function AskButton({ label, className, question, actions, ariaLabel }: {
+  label: string;
+  className: string;
+  question: ReactNode;
+  actions: AskAction[];
+  ariaLabel: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+  const run = async (a: AskAction) => {
+    setBusy(true);
+    try {
+      await a.run();
+      setOpen(false);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Não deu certo', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="remove-wrap">
+      {open && (
+        <span className="inline-ask" role="group" aria-label={ariaLabel}>
+          <span className="ask-text">{question}</span>
+          <span className="ask-actions">
+            <button className="btn quiet" disabled={busy} onClick={() => setOpen(false)} autoFocus>Cancelar</button>
+            {actions.map((a) => (
+              <button key={a.label} className={a.className ?? 'btn'} disabled={busy} onClick={() => void run(a)}>
+                {a.label}
+              </button>
+            ))}
+          </span>
+        </span>
+      )}
+      <button className={className} disabled={busy} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {label}
+      </button>
+    </span>
+  );
+}
+
+interface OverviewProps {
+  sessions: SessionInfo[];
+  now: number;
+  onOpen: (id: string) => void;
+  onNew: () => void;
+  permission: NotifyPermission;
+  askPermission: () => void;
+  workspaces: Workspace[];
+  filter: Workspace | null;
+  setFilter: (id: string | null) => void;
+}
+
+function Overview({ sessions, now, onOpen, onNew, permission, askPermission, workspaces, filter, setFilter }: OverviewProps) {
+  // Most urgent first: asking for you, then failures, then the rest; newest change first within each.
+  const rank = (s: SessionInfo) => (s.state === 'waiting' ? 0 : s.state === 'failed' ? 1 : 2);
+  const needs = sessions.filter(needsYou).sort((a, b) => rank(a) - rank(b) || b.stateSince - a.stateSince);
+  const running = sessions.filter((s) => !needsYou(s) && s.status === 'running').sort((a, b) => a.createdAt - b.createdAt);
+  const ended = sessions.filter((s) => !needsYou(s) && s.status === 'exited').sort((a, b) => b.stateSince - a.stateSince);
+
+  return (
+    <div className="overview">
+      <header className="toolbar">
+        <h1 className="no-shrink">Visão geral</h1>
+        {workspaces.length > 0 && (
+          <div className="chips" role="group" aria-label="Filtrar por workspace">
+            <button className={'chip' + (!filter ? ' on' : '')} aria-pressed={!filter} onClick={() => setFilter(null)}>
+              Todas
+            </button>
+            {workspaces.map((w) => (
+              <button key={w.id} className={'chip' + (filter?.id === w.id ? ' on' : '')} aria-pressed={filter?.id === w.id} onClick={() => setFilter(w.id)}>
+                <span className="ws-mark" style={{ background: w.color }} aria-hidden="true" />
+                {w.name}
+              </button>
+            ))}
+          </div>
+        )}
+        <span className="spacer" />
+        {filter && (
+          <AskButton
+            label="Apagar workspace"
+            className="btn quiet"
+            ariaLabel={`Apagar o workspace ${filter.name}`}
+            question={<>Apagar o workspace <b>{filter.name}</b>? As sessões dele continuam rodando, só ficam sem workspace.</>}
+            actions={[{ label: 'Apagar', className: 'btn danger', run: () => api.removeWorkspace(filter.id).then(() => setFilter(null)) }]}
+          />
+        )}
+        {permission === 'default' && (
+          <button className="btn" onClick={askPermission}>
+            Avisar pelo navegador
+          </button>
+        )}
+        <button className="btn primary" onClick={onNew}>
+          Nova sessão
+        </button>
+      </header>
+
+      {filter && (
+        <div className="filter-note">
+          <span className="ws-mark" style={{ background: filter.color }} aria-hidden="true" />
+          <span>
+            Só <b>{filter.name}</b>
+          </span>
+          <span className="muted mono">{shortPath(filter.root)}</span>
+          <span className="muted">· {sessions.length} {sessions.length === 1 ? 'sessão' : 'sessões'}</span>
+          <button className="link" onClick={() => setFilter(null)}>
+            Ver todas
+          </button>
+        </div>
+      )}
+      {sessions.length === 0 ? (
+        <div className="center-note">
+          <h1>{filter ? `Nada em ${filter.name}` : 'Nenhuma sessão ainda'}</h1>
+          <p>Comece uma com Nova sessão. Ela aparece aqui com o que está fazendo.</p>
+        </div>
+      ) : (
+        <div className="overview-body">
+          <section aria-labelledby="sec-needs">
+            <h2 id="sec-needs" className="section-title">
+              Precisa de você <span className="count">{needs.length}</span>
+            </h2>
+            {needs.length === 0 ? (
+              <p className="muted empty-line">Nada esperando por você.</p>
+            ) : (
+              <ul className="cards">
+                {needs.map((s) => (
+                  <li key={s.id} className={'card ' + s.state}>
+                    <div className="card-head">
+                      <span className={'dot ' + s.state} aria-hidden="true" />
+                      <span className="card-title">{s.name}</span>
+                      <span className="muted card-meta">{where(s)}</span>
+                      <span className="spacer" />
+                      <span className={'pill ' + s.state}>{stateLabel(s)}</span>
+                      <span className="muted time">{ago(now, s.stateSince)}</span>
+                    </div>
+                    {cardText(s) && <p className="card-line mono">{cardText(s)}</p>}
+                    {s.state === 'waiting' ? (
+                      <QuickReply session={s} onOpen={() => onOpen(s.id)} />
+                    ) : (
+                      <div className="card-actions">
+                        <button className="btn primary" onClick={() => onOpen(s.id)}>
+                          Abrir
+                        </button>
+                        {s.status === 'exited' && <RemoveButton session={s} />}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {running.length > 0 && (
+            <section aria-labelledby="sec-running">
+              <h2 id="sec-running" className="section-title">
+                Rodando <span className="count">{running.length}</span>
+              </h2>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Sessão</th>
+                    <th scope="col">Estado</th>
+                    <th scope="col">Agora</th>
+                    <th scope="col" className="num">Tempo</th>
+                    <th scope="col" className="col-act"><span className="sr-only">Ação</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {running.map((s) => (
+                    <tr key={s.id}>
+                      <th scope="row">
+                        <span className="cell-name">{s.name}</span>
+                        <span className="cell-sub">{where(s)}</span>
+                      </th>
+                      <td><span className={'pill ' + s.state}>{stateLabel(s)}</span></td>
+                      <td className="mono cell-line" title={s.lastLine}>{s.lastLine}</td>
+                      <td className="num muted">{ago(now, s.stateSince, false)}</td>
+                      <td className="row-actions">
+                        <button className="btn" onClick={() => onOpen(s.id)}>Abrir</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+
+          {ended.length > 0 && (
+            <section aria-labelledby="sec-ended">
+              <h2 id="sec-ended" className="section-title">
+                Terminadas <span className="count">{ended.length}</span>
+              </h2>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Sessão</th>
+                    <th scope="col">Resultado</th>
+                    <th scope="col">Última linha</th>
+                    <th scope="col" className="num">Há</th>
+                    <th scope="col" className="col-act2"><span className="sr-only">Ações</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ended.map((s) => (
+                    <tr key={s.id}>
+                      <th scope="row">
+                        <span className="cell-name">{s.name}</span>
+                        <span className="cell-sub">{where(s)}</span>
+                      </th>
+                      <td><span className={'pill ' + s.state}>{stateLabel(s)}</span></td>
+                      <td className="mono cell-line" title={s.lastLine}>{s.lastLine}</td>
+                      <td className="num muted">{ago(now, s.stateSince, false)}</td>
+                      <td className="row-actions">
+                        <button className="btn" onClick={() => onOpen(s.id)}>Abrir</button>
+                        <RemoveButton session={s} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Answer without opening the terminal: the menu's choices as buttons, or a line of text. */
+function QuickReply({ session, onOpen }: { session: SessionInfo; onOpen: () => void }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const options = session.prompt?.options ?? [];
+
+  const send = async (req: Parameters<typeof api.reply>[1]) => {
+    setBusy(true);
+    setError('');
+    try {
+      await api.reply(session.id, req);
+      setText('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao responder');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="quick">
+      {options.length > 0 ? (
+        <div className="card-actions" role="group" aria-label="Respostas">
+          {options.map((o, i) => (
+            <button key={i} className={'btn' + (i === 0 ? ' primary' : '')} disabled={busy} onClick={() => send({ option: i, label: o.label })}>
+              {o.label}
+            </button>
+          ))}
+          <span className="spacer" />
+          <button className="btn quiet" onClick={onOpen}>Abrir</button>
+        </div>
+      ) : (
+        <form
+          className="card-actions"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (text.trim()) void send({ text });
+          }}
+        >
+          <label className="sr-only" htmlFor={'reply-' + session.id}>Responder a {session.name}</label>
+          <input
+            id={'reply-' + session.id}
+            className="input reply-input"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={session.waitReason === 'turn' ? 'Próxima instrução…' : 'Responder…'}
+            disabled={busy}
+          />
+          <button type="submit" className="btn primary" disabled={busy || !text.trim()}>Enviar</button>
+          <button type="button" className="btn" onClick={onOpen}>Abrir</button>
+        </form>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+/** What a card shows: the question asked, or the latest line. */
+function cardText(s: SessionInfo): string {
+  return s.prompt?.question || s.notice || s.lastLine;
+}
+
+/**
+ * Removes a session. A running one is ended, so it asks first; one in a worktree also asks whether
+ * the folder goes too. An ended session with no worktree is removed at once.
+ */
+function RemoveButton({ session, label = 'Remover', className = 'btn quiet', onRemoved }: {
+  session: SessionInfo;
+  label?: string;
+  className?: string;
+  onRemoved?: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const running = session.status !== 'exited';
+  const remove = async (removeWorktree: boolean) => {
+    const r = await api.kill(session.id, removeWorktree);
+    if (r?.worktreeKept) toast(r.worktreeKept);
+    onRemoved?.();
+  };
+  if (!running && !session.worktree) {
+    return (
+      <button
+        className={className}
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          remove(false).catch((err: Error) => {
+            toast(err.message || 'Falha ao remover', 'error');
+            setBusy(false);
+          });
+        }}
+      >
+        {label}
+      </button>
+    );
+  }
+  const ending = running ? <>Encerrar <b>{session.name}</b>? O processo é finalizado. </> : null;
+  return (
+    <AskButton
+      label={label}
+      className={className}
+      ariaLabel={`${running ? 'Encerrar' : 'Remover'} ${session.name}`}
+      question={
+        session.worktree ? (
+          <>
+            {ending}A pasta da worktree <span className="mono">{session.worktree.branch}</span> também sai? Com mudança não commitada, ela fica.
+          </>
+        ) : (
+          ending
+        )
+      }
+      actions={
+        session.worktree
+          ? [
+              { label: 'Manter pasta', run: () => remove(false) },
+              { label: 'Apagar pasta', className: 'btn danger', run: () => remove(true) },
+            ]
+          : [{ label: 'Encerrar', className: 'btn danger', run: () => remove(false) }]
+      }
+    />
+  );
+}
+
+function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspaces, onFocus, onClosePane, onSplit }: {
+  /** The pane filling the screen, if any. */
+  zoomed: string | null;
+  onZoom: (id: string) => void;
+  panes: SessionInfo[];
+  /** Where each pane goes, in percent. */
+  rects: Map<string, { x: number; y: number; w: number; h: number }>;
+  /** The focused session: the toolbar and the side panels are about it. */
+  session: SessionInfo;
+  workspace: Workspace | null;
+  workspaces: Workspace[];
+  onFocus: (id: string) => void;
+  onClosePane: (id: string) => void;
+  onSplit: (dir: Dir) => void;
+}) {
+  const [panel, setPanel] = useState<'files' | 'timeline' | null>(null);
+  const [openFile, setOpenFile] = useState<FileChange | null>(null);
+  const exited = session.status === 'exited';
+  const toggle = (p: 'files' | 'timeline') => setPanel((v) => (v === p ? null : p));
+  useEffect(() => {
+    setOpenFile(null);
+  }, [session.id]);
+  const split = panes.length > 1;
+  return (
+    <div className="session-view">
+      <header className="toolbar">
+        <SessionName key={session.id} session={session} />
+        <span className={'pill ' + session.state}>{stateLabel(session)}</span>
+        <span className="muted mono cmd" title={session.command}>{session.command || 'shell'}</span>
+        <span className="spacer" />
+        <WorkspacePicker session={session} workspace={workspace} workspaces={workspaces} />
+        {session.worktree ? (
+          <span className="muted mono path" title={`Worktree em ${session.cwd}`}>⎇ {session.worktree.branch}</span>
+        ) : (
+          <span className="muted path" title={session.folder}>{shortPath(session.folder)}</span>
+        )}
+        <span className="split-buttons" role="group" aria-label="Dividir">
+          <button className="btn" onClick={() => onSplit('v')} disabled={panes.length >= MAX_PANES} title={`Shell novo ao lado (${MOD}D)`} aria-label="Dividir lado a lado">
+            <SplitIcon dir="v" /> Dividir
+          </button>
+          <button className="btn" onClick={() => onSplit('h')} disabled={panes.length >= MAX_PANES} title={`Shell novo embaixo (${MOD}⇧D)`} aria-label="Dividir em cima e embaixo">
+            <SplitIcon dir="h" />
+          </button>
+        </span>
+        <button className={'btn' + (panel === 'files' ? ' on' : '')} aria-pressed={panel === 'files'} onClick={() => toggle('files')}>
+          Arquivos
+        </button>
+        <button className={'btn' + (panel === 'timeline' ? ' on' : '')} aria-pressed={panel === 'timeline'} onClick={() => toggle('timeline')}>
+          Linha do tempo
+        </button>
+        <RemoveButton session={session} label={exited ? 'Remover' : 'Encerrar'} className={'btn ' + (exited ? 'quiet' : 'danger')} onRemoved={() => {}} />
+      </header>
+      <div className="session-body">
+        <div className={'panes' + (split ? ' split' : '')}>
+          {panes.map((s) => {
+            const focused = s.id === session.id;
+            const full = { x: 0, y: 0, w: 100, h: 100 };
+            const r = s.id === zoomed ? full : rects.get(s.id) ?? full;
+            // Behind a zoomed pane the others keep their size (no resize reaches their programs).
+            const hidden = !!zoomed && s.id !== zoomed;
+            // Flat list, placed by the split tree: a pane keeps its terminal when the layout changes.
+            return (
+              <div
+                key={s.id}
+                className={'pane-slot' + (hidden ? ' behind' : '') + (s.id === zoomed ? ' zoomed' : '')}
+                aria-hidden={hidden || undefined}
+                style={{ left: `${r.x}%`, top: `${r.y}%`, width: `${r.w}%`, height: `${r.h}%` }}
+              >
+              <section
+                className={'pane' + (focused && split ? ' focused' : '')}
+                aria-label={`Terminal de ${s.name}`}
+                onMouseDown={() => onFocus(s.id)}
+              >
+                {split && (
+                  <div className="pane-head">
+                    <span className={'dot ' + s.state} aria-hidden="true" />
+                    <span className="pane-name">{s.name}</span>
+                    <span className={'session-state ' + s.state}>{stateLabel(s)}</span>
+                    <span className="muted pane-path">{shortPath(s.folder)}</span>
+                    <button
+                      className={'btn quiet small' + (s.id === zoomed ? ' on' : '')}
+                      title={s.id === zoomed ? 'Voltar à divisão (⌘Enter)' : 'Maximizar (⌘Enter)'}
+                      aria-label={s.id === zoomed ? `Voltar ${s.name} à divisão` : `Maximizar ${s.name}`}
+                      aria-pressed={s.id === zoomed}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={() => onZoom(s.id)}
+                    >
+                      {s.id === zoomed ? '⤡' : '⤢'}
+                    </button>
+                    <button
+                      className="btn quiet small"
+                      title={`Tirar da tela (${MOD}W). A sessão continua rodando.`}
+                      aria-label={`Tirar ${s.name} da tela`}
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={() => onClosePane(s.id)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )}
+                <div className="term-wrap">
+                  <Terminal sessionId={s.id} focused={focused} onFocus={() => onFocus(s.id)} />
+                  {focused && openFile && panel === 'files' && <DiffView sessionId={s.id} file={openFile} onClose={() => setOpenFile(null)} />}
+                </div>
+              </section>
+              </div>
+            );
+          })}
+        </div>
+        {panel === 'files' && <FilesPanel session={session} selected={openFile} onSelect={setOpenFile} />}
+        {panel === 'timeline' && <Timeline session={session} />}
+      </div>
+    </div>
+  );
+}
+
+/** The session's name; click to rename (Enter saves, Esc cancels). */
+function SessionName({ session }: { session: SessionInfo }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(session.name);
+  const [saving, setSaving] = useState(false);
+  const cancelled = useRef(false);
+  if (!editing) {
+    return (
+      <h1>
+        <button
+          className="name-button"
+          title="Renomear"
+          aria-label={`${session.name} (renomear)`}
+          onClick={() => {
+            setValue(session.name);
+            cancelled.current = false;
+            setEditing(true);
+          }}
+        >
+          {session.name}
+        </button>
+      </h1>
+    );
+  }
+  const done = () => setEditing(false);
+  const save = () => {
+    if (cancelled.current) return;
+    const name = value.trim();
+    if (!name || name === session.name) return done();
+    setSaving(true);
+    api
+      .update(session.id, { name })
+      .then(() => {
+        done();
+        termCommand('focus');
+      }, (err: Error) => toast(err.message, 'error'))
+      .finally(() => setSaving(false));
+  };
+  return (
+    <form
+      className="rename"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save();
+      }}
+    >
+      <label className="sr-only" htmlFor="rename">Nome da sessão</label>
+      <input
+        id="rename"
+        className="input"
+        value={value}
+        maxLength={80}
+        autoFocus
+        disabled={saving}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelled.current = true;
+            done();
+            termCommand('focus');
+          }
+        }}
+        onBlur={save}
+      />
+    </form>
+  );
+}
+
+/** Which workspace the session is in; changing it moves the session. */
+function WorkspacePicker({ session, workspace, workspaces }: { session: SessionInfo; workspace: Workspace | null; workspaces: Workspace[] }) {
+  if (!workspaces.length) return null;
+  return (
+    <label className="ws-picker" title="Mover para outro workspace">
+      <span className="ws-mark" style={{ background: workspace?.color ?? 'transparent', borderColor: workspace ? 'transparent' : undefined }} aria-hidden="true" />
+      <span className="sr-only">Workspace</span>
+      <select
+        value={session.workspaceId ?? ''}
+        onChange={(e) => {
+          const id = e.target.value || null;
+          const to = workspaces.find((w) => w.id === id);
+          api.update(session.id, { workspaceId: id }).then(
+            () => {
+              toast(to ? `${session.name} foi para ${to.name}.` : `${session.name} ficou sem workspace.`);
+              termCommand('focus');
+            },
+            (err: Error) => toast(err.message, 'error'),
+          );
+        }}
+      >
+        <option value="">Sem workspace</option>
+        {workspaces.map((w) => (
+          <option key={w.id} value={w.id}>
+            {w.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** Opens the Mac's folder dialog (the window shows up on this Mac, maybe behind the browser). */
+function PickFolderButton({ start, onPicked }: { start: string; onPicked: (path: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      type="button"
+      className="btn"
+      disabled={busy}
+      title="Abre o seletor de pastas do Mac"
+      onClick={() => {
+        setBusy(true);
+        api
+          .pickFolder(start)
+          .then((p) => p && onPicked(p), (err: Error) => toast(err.message, 'error'))
+          .finally(() => setBusy(false));
+      }}
+    >
+      {busy ? 'Escolhendo…' : 'Escolher…'}
+    </button>
+  );
+}
+
+function SplitIcon({ dir }: { dir: Dir }) {
+  return (
+    <svg className="split-icon" width="14" height="12" viewBox="0 0 14 12" aria-hidden="true">
+      <rect x="0.5" y="0.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" />
+      {dir === 'v' ? <line x1="7" y1="1" x2="7" y2="11" stroke="currentColor" /> : <line x1="1" y1="6" x2="13" y2="6" stroke="currentColor" />}
+    </svg>
+  );
+}
+
+/**
+ * ⌘W (⌥W in a browser): asks before closing a terminal. Enter ends the session; it can also only
+ * leave the screen and keep running. Esc cancels.
+ */
+function CloseTerminal({ session, onScreen, onHide, onClose }: {
+  session: SessionInfo;
+  onScreen: number;
+  onHide: () => void;
+  onClose: () => void;
+}) {
+  const primary = useRef<HTMLButtonElement>(null);
+  const [busy, setBusy] = useState(false);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const running = session.status !== 'exited';
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    primary.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      close.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      before?.focus();
+    };
+  }, []);
+  const end = () => {
+    setBusy(true);
+    // A worktree folder is kept; the session's own Encerrar button can remove it.
+    api
+      .kill(session.id, false)
+      .then((r) => {
+        if (r?.worktreeKept) toast(r.worktreeKept);
+        onClose();
+      })
+      .catch((err: Error) => {
+        toast(err.message || 'Falha ao encerrar', 'error');
+        setBusy(false);
+      });
+  };
+  return (
+    <div className="overlay" onMouseDown={onClose}>
+      <div className="confirm" role="alertdialog" aria-modal="true" aria-labelledby="close-title" aria-describedby="close-text" onMouseDown={(e) => e.stopPropagation()}>
+        <h2 id="close-title">Fechar {session.name}?</h2>
+        <p id="close-text" className="muted">
+          {running
+            ? <>Encerrar finaliza o que está rodando nele{session.command ? <> (<span className="mono">{session.command}</span>)</> : null}.</>
+            : 'A sessão já terminou; fechar tira ela da lista.'}
+          {' '}Para deixar rodando, use “Só tirar da tela”.
+        </p>
+        <div className="confirm-actions">
+          <button className="btn quiet" onClick={onClose}>Cancelar</button>
+          <button
+            className="btn"
+            onClick={() => {
+              onHide();
+              onClose();
+            }}
+            title={onScreen > 1 ? 'O painel sai; a sessão continua na barra lateral.' : 'Volta para a visão geral; a sessão continua na barra lateral.'}
+          >
+            Só tirar da tela
+          </button>
+          <button ref={primary} className="btn danger" disabled={busy} onClick={end}>
+            {running ? 'Encerrar' : 'Fechar'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The list of shortcuts (⌥/). */
+function Shortcuts({ onClose }: { onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    // Take the keyboard from the terminal behind, and give it back on close.
+    const before = document.activeElement as HTMLElement | null;
+    box.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      close.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      before?.focus();
+    };
+  }, []);
+  return (
+    <div className="overlay" onMouseDown={onClose}>
+      <div ref={box} tabIndex={-1} className="shortcuts" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="shortcuts-head">
+          <h2 id="shortcuts-title">Atalhos</h2>
+          <button className="btn quiet small" onClick={onClose} aria-label="Fechar">✕</button>
+        </div>
+        <dl>
+          {shortcuts().map(([k, what]) => (
+            <div key={k} className="shortcut">
+              <dt><kbd>{k}</kbd></dt>
+              <dd>{what}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="muted small-note">
+          {IN_APP
+            ? 'Os atalhos com ⌥ (Option) também funcionam, como no navegador.'
+            : 'No navegador ⌘T, ⌘W e ⌘1–9 são do navegador, por isso aqui os atalhos usam ⌥ (Option). No app Atalaia eles usam ⌘.'}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+const OP_LABEL: Record<FileChange['op'], string> = { added: 'Novo', modified: 'Alterado', deleted: 'Removido', renamed: 'Renomeado' };
+
+function sizeLabel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1).replace('.', ',')} GB`;
+}
+
+/** "+4 −2" when lines are known, else the size. */
+function fileMeta(f: FileChange): string {
+  if (f.binary) return f.size !== null ? sizeLabel(f.size) : 'binário';
+  if (f.added !== null && f.removed !== null) return [f.added ? `+${f.added}` : '', f.removed ? `−${f.removed}` : ''].filter(Boolean).join(' ') || '0';
+  return f.size !== null ? sizeLabel(f.size) : '';
+}
+
+/** Files the session changed. Refreshes every few seconds while open, and when the state changes. */
+function FilesPanel({ session, selected, onSelect }: { session: SessionInfo; selected: FileChange | null; onSelect: (f: FileChange | null) => void }) {
+  const [res, setRes] = useState<FilesResponse | null>(null);
+  const [error, setError] = useState('');
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 4000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => {
+    let live = true;
+    api.files(session.id).then(
+      (r) => {
+        if (!live) return;
+        setRes(r);
+        setError('');
+        // Keep the open file in step with the list (its numbers change as the agent works).
+        if (selected) {
+          const now = r.files.find((f) => f.path === selected.path);
+          if (!now) onSelect(null);
+          else if (JSON.stringify(now) !== JSON.stringify(selected)) onSelect(now);
+        }
+      },
+      (err: Error) => live && setError(err.message),
+    );
+    return () => {
+      live = false;
+    };
+  }, [session.id, session.state, tick]);
+  const mine = res?.files.filter((f) => !f.before) ?? [];
+  const before = res?.files.filter((f) => f.before) ?? [];
+  const row = (f: FileChange) => {
+    const slash = f.path.lastIndexOf('/');
+    return (
+      <li key={f.path}>
+        <button className={'file-row' + (selected?.path === f.path ? ' on' : '')} aria-current={selected?.path === f.path} onClick={() => onSelect(selected?.path === f.path ? null : f)} title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
+          <span className={'op ' + f.op}>{OP_LABEL[f.op]}</span>
+          <span className="file-path mono">
+            {slash >= 0 && <span className="file-dir">{f.path.slice(0, slash + 1)}</span>}
+            <span className="file-base">{f.path.slice(slash + 1)}</span>
+          </span>
+          <span className="file-meta mono">{fileMeta(f)}</span>
+        </button>
+      </li>
+    );
+  };
+  return (
+    <aside className="side-panel files-panel" aria-label="Arquivos alterados">
+      <h2 className="section-title">
+        Arquivos alterados {res && <span className="count">{mine.length}</span>}
+      </h2>
+      {res && (
+        <p className="muted files-sub">
+          {res.mode === 'git' ? (
+            <>
+              Comparado com <span className="mono">{res.base ?? 'o início'}</span>, o commit do início da sessão{res.branch && res.branch !== 'HEAD' ? <>, em <span className="mono">{res.branch}</span></> : null}. Inclui o que foi commitado depois.
+            </>
+          ) : (
+            <>Pasta sem git: comparada com como estava quando a sessão começou. Mudanças feitas por outros programas nessa pasta também aparecem.</>
+          )}
+        </p>
+      )}
+      {error && <p className="error">{error}</p>}
+      {!res && !error && <p className="muted">Procurando…</p>}
+      {res && mine.length === 0 && <p className="muted">Nada mudou ainda.</p>}
+      {mine.length > 0 && <ul className="file-list">{mine.map(row)}</ul>}
+      {before.length > 0 && (
+        <details className="before">
+          <summary>
+            Já estavam alterados antes <span className="count">{before.length}</span>
+          </summary>
+          <p className="muted files-sub">Mudanças não commitadas que já existiam quando a sessão começou e que ela não mexeu.</p>
+          <ul className="file-list">{before.map(row)}</ul>
+        </details>
+      )}
+      {res?.truncated && <p className="muted files-sub">A pasta é grande demais pra olhar inteira; a lista pode estar incompleta.</p>}
+    </aside>
+  );
+}
+
+interface DiffRow { kind: 'add' | 'del' | 'ctx' | 'hunk' | 'note'; old: number | null; new: number | null; text: string }
+
+/** Unified diff to rows with line numbers; git's header lines are dropped. */
+function diffRows(text: string): DiffRow[] {
+  const rows: DiffRow[] = [];
+  let o = 0;
+  let n = 0;
+  let inHunk = false;
+  for (const line of text.split('\n')) {
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line);
+    if (h) {
+      o = Number(h[1]);
+      n = Number(h[2]);
+      inHunk = true;
+      const at = `linha ${n || o}`;
+      rows.push({ kind: 'hunk', old: null, new: null, text: h[3]!.trim() ? `${at} · ${h[3]!.trim()}` : at });
+      continue;
+    }
+    if (!inHunk) continue;
+    if (line.startsWith('+')) rows.push({ kind: 'add', old: null, new: n++, text: line.slice(1) });
+    else if (line.startsWith('-')) rows.push({ kind: 'del', old: o++, new: null, text: line.slice(1) });
+    else if (line.startsWith('\\')) rows.push({ kind: 'note', old: null, new: null, text: 'sem quebra de linha no fim do arquivo' });
+    else if (line.startsWith(' ')) rows.push({ kind: 'ctx', old: o++, new: n++, text: line.slice(1) });
+    // An empty line is only the end of the text: context lines always start with a space.
+  }
+  return rows;
+}
+
+const MEDIA_EXT: Record<string, 'image' | 'audio' | 'video'> = {
+  png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', avif: 'image', bmp: 'image',
+  mp3: 'audio', wav: 'audio', m4a: 'audio', aac: 'audio', ogg: 'audio', oga: 'audio', flac: 'audio', opus: 'audio',
+  mp4: 'video', m4v: 'video', mov: 'video', webm: 'video',
+};
+
+function mediaKind(path: string): 'image' | 'audio' | 'video' | null {
+  const ext = /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase();
+  return (ext && MEDIA_EXT[ext]) || null;
+}
+
+/** Image, audio or video: as it is now and, for an image changed in git, as it was at the start. */
+function MediaPreview({ sessionId, file, kind }: { sessionId: string; file: FileChange; kind: 'image' | 'audio' | 'video' }) {
+  const [beforeFailed, setBeforeFailed] = useState(false);
+  const [nowFailed, setNowFailed] = useState(false);
+  // The size in the URL makes the browser fetch again when the file changes.
+  const src = (before: boolean) =>
+    `/api/sessions/${sessionId}/media?path=${encodeURIComponent(file.path)}${before ? '&version=before' : `&v=${file.size ?? 0}-${file.added ?? ''}`}`;
+  const hasNow = file.op !== 'deleted';
+  const tryBefore = file.op !== 'added' && !beforeFailed;
+  const el = (before: boolean) =>
+    kind === 'image' ? (
+      <img src={src(before)} alt={before ? 'Antes' : 'Agora'} onError={() => (before ? setBeforeFailed(true) : setNowFailed(true))} />
+    ) : kind === 'audio' ? (
+      <audio controls preload="metadata" src={src(before)} onError={() => (before ? setBeforeFailed(true) : setNowFailed(true))} />
+    ) : (
+      <video controls preload="metadata" src={src(before)} onError={() => (before ? setBeforeFailed(true) : setNowFailed(true))} />
+    );
+  const both = hasNow && tryBefore && kind === 'image';
+  return (
+    <div className={'media ' + kind + (both ? ' two' : '')}>
+      {(both || (!hasNow && tryBefore)) && (
+        <figure>
+          <figcaption>Antes</figcaption>
+          {el(true)}
+        </figure>
+      )}
+      {hasNow && (
+        <figure>
+          {both && <figcaption>Agora</figcaption>}
+          {nowFailed ? <p className="muted">O navegador não conseguiu abrir este arquivo.</p> : el(false)}
+        </figure>
+      )}
+      {!hasNow && !tryBefore && <p className="muted">Arquivo removido. Numa pasta sem git não há cópia do conteúdo que ele tinha.</p>}
+    </div>
+  );
+}
+
+/** One file's diff (or its content, when there is nothing to compare with), over the terminal. */
+function DiffView({ sessionId, file, onClose }: { sessionId: string; file: FileChange; onClose: () => void }) {
+  const [diff, setDiff] = useState<FileDiff | null>(null);
+  const [error, setError] = useState('');
+  const media = mediaKind(file.path);
+  useEffect(() => {
+    if (media) return;
+    let live = true;
+    api.diff(sessionId, file.path).then(
+      (d) => {
+        if (!live) return;
+        setDiff(d);
+        setError('');
+      },
+      (err: Error) => live && setError(err.message),
+    );
+    return () => {
+      live = false;
+    };
+  }, [sessionId, file, media]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const rows = diff?.kind === 'diff' ? diffRows(diff.text) : diff?.kind === 'text' ? diff.text.replace(/\n$/, '').split('\n').map((t, i): DiffRow => ({ kind: 'ctx', old: null, new: i + 1, text: t })) : [];
+  return (
+    <section className="diff-view" aria-label={`Mudanças em ${file.path}`}>
+      <header className="diff-head">
+        <span className={'op ' + file.op}>{OP_LABEL[file.op]}</span>
+        <span className="mono diff-path" title={file.path}>
+          {file.oldPath && <span className="file-dir">{file.oldPath} → </span>}
+          {file.path}
+        </span>
+        <span className="mono muted">{fileMeta(file)}</span>
+        <span className="spacer" />
+        <button className="btn" onClick={onClose}>Voltar ao terminal</button>
+      </header>
+      <div className="diff-body">
+        {media && <MediaPreview key={file.path} sessionId={sessionId} file={file} kind={media} />}
+        {error && <p className="error diff-msg">{error}</p>}
+        {!media && !diff && !error && <p className="muted diff-msg">Carregando…</p>}
+        {diff?.kind === 'binary' && <p className="muted diff-msg">Arquivo binário{file.size !== null ? ` (${sizeLabel(file.size)})` : ''}: sem prévia.</p>}
+        {diff?.kind === 'deleted' && <p className="muted diff-msg">Arquivo removido. Numa pasta sem git não há cópia do conteúdo que ele tinha.</p>}
+        {diff?.kind === 'empty' && <p className="muted diff-msg">Arquivo vazio.</p>}
+        {diff?.kind === 'text' && <p className="muted diff-msg">Pasta sem git: não há versão anterior pra comparar. Este é o conteúdo atual.</p>}
+        {rows.length > 0 && (
+          <table className="diff-table mono">
+            <tbody>
+              {rows.map((r, i) =>
+                r.kind === 'hunk' || r.kind === 'note' ? (
+                  <tr key={i} className={r.kind}>
+                    <td colSpan={3}>{r.text}</td>
+                  </tr>
+                ) : (
+                  <tr key={i} className={r.kind}>
+                    <td className="ln">{r.old ?? ''}</td>
+                    <td className="ln">{r.new ?? ''}</td>
+                    <td className="code">
+                      <span className="sign" aria-hidden="true">{r.kind === 'add' ? '+' : r.kind === 'del' ? '−' : ' '}</span>
+                      {r.text}
+                    </td>
+                  </tr>
+                ),
+              )}
+            </tbody>
+          </table>
+        )}
+        {diff?.truncated && <p className="muted diff-msg">Mostrando só o começo: o arquivo é grande.</p>}
+      </div>
+    </section>
+  );
+}
+
+/** What happened in a session, newest first. Refreshes when its state changes. */
+function Timeline({ session }: { session: SessionInfo }) {
+  const [events, setEvents] = useState<TimelineEvent[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    api.timeline(session.id).then(
+      (e) => live && setEvents(e),
+      (err: Error) => live && setError(err.message),
+    );
+    return () => {
+      live = false;
+    };
+  }, [session.id, session.state, session.stateSince, session.prompt?.question]);
+  const items = (events ?? []).slice().reverse();
+  return (
+    <aside className="side-panel timeline" aria-label="Linha do tempo">
+      <h2 className="section-title">Linha do tempo</h2>
+      {error && <p className="error">{error}</p>}
+      {events && items.length === 0 && <p className="muted">Nada registrado ainda.</p>}
+      <ol className="tl-list">
+        {items.map((e, i) => (
+          <li key={i} className={'tl-item ' + e.kind}>
+            <span className="tl-time mono">{clock(e.at)}</span>
+            <span className="tl-dot" aria-hidden="true" />
+            <span className="tl-text">
+              <span className="tl-what">{eventLabel(e)}</span>
+              {e.text && e.kind !== 'created' && <span className="tl-detail">{e.text}</span>}
+              {e.kind === 'created' && e.text && <span className="tl-detail mono">{e.text}</span>}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p className="muted tl-note">O conteúdo do terminal não é guardado, só os acontecimentos.</p>
+    </aside>
+  );
+}
+
+function eventLabel(e: TimelineEvent): string {
+  switch (e.kind) {
+    case 'created':
+      return 'Sessão iniciada';
+    case 'working':
+      return 'Trabalhando';
+    case 'waiting':
+      return 'Esperou você';
+    case 'turn':
+      return 'Terminou de responder';
+    case 'answered':
+      return 'Você respondeu';
+    case 'message':
+      return e.text ?? 'Mensagem';
+    case 'exited':
+      return e.text ? `Terminou (${e.text})` : 'Terminou';
+    case 'removed':
+      return 'Removida';
+  }
+}
+
+function clock(at: number): string {
+  const d = new Date(at);
+  const today = new Date().toDateString() === d.toDateString();
+  const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return today ? hm : `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hm}`;
+}
+
+const NEW_WS = '__new__';
+
+interface NewSessionProps {
+  workspaces: Workspace[];
+  recentFolders: string[];
+  initialWorkspace: Workspace | null;
+  onCreated: (s: SessionInfo) => void;
+  onCancel: () => void;
+}
+
+function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, onCancel }: NewSessionProps) {
+  const [command, setCommand] = useState('claude');
+  const [cwd, setCwd] = useState(initialWorkspace ? shortPath(initialWorkspace.root) : '~');
+  const [workspaceId, setWorkspaceId] = useState(initialWorkspace?.id ?? '');
+  const [newWsName, setNewWsName] = useState('');
+  const [name, setName] = useState('');
+  const [isolate, setIsolate] = useState(false);
+  const [branch, setBranch] = useState('');
+  const [message, setMessage] = useState('');
+  const [folder, setFolder] = useState<FolderInfo | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // Is the folder there, and in a git repository? Decides whether a worktree is possible.
+  useEffect(() => {
+    let live = true;
+    const t = window.setTimeout(() => {
+      api.folder(cwd).then(
+        (f) => live && setFolder(f),
+        () => live && setFolder(null),
+      );
+    }, 250);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [cwd]);
+
+  const canIsolate = !!folder?.repo;
+  const agent = /^\s*(claude|codex)(\s|$)/.test(command);
+  const program = command.trim() ? command.trim().split(/\s+/)[0]! : 'shell';
+  const ws = workspaces.find((w) => w.id === workspaceId) ?? null;
+
+  const pickWorkspace = (id: string) => {
+    setWorkspaceId(id);
+    const w = workspaces.find((x) => x.id === id);
+    if (w) setCwd(shortPath(w.root));
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      let wsId: string | null = workspaceId || null;
+      if (workspaceId === NEW_WS) {
+        if (!newWsName.trim()) throw new Error('Dê um nome ao workspace novo');
+        wsId = (await api.createWorkspace(newWsName, cwd)).id;
+      }
+      onCreated(
+        await api.create({
+          command,
+          cwd,
+          name,
+          workspaceId: wsId,
+          worktree: isolate && canIsolate ? { branch } : null,
+          message: agent ? message : '',
+        }),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao criar');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="session-view">
+      <header className="toolbar">
+        <h1>Nova sessão</h1>
+      </header>
+      <form className="launcher" onSubmit={submit}>
+        <div className="form">
+          <div className="field">
+            <span className="label">O que rodar</span>
+            <div className="chips" role="group" aria-label="Atalhos de programa">
+              {PRESETS.map((p) => (
+                <button type="button" key={p.label} className={'chip' + (command === p.command ? ' on' : '')} aria-pressed={command === p.command} onClick={() => setCommand(p.command)}>
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <label className="sr-only" htmlFor="cmd">Comando</label>
+            <input id="cmd" className="input mono" value={command} onChange={(e) => setCommand(e.target.value)} placeholder="Vazio abre um shell" />
+          </div>
+
+          <div className="field">
+            <label className="label" htmlFor="cwd">Pasta</label>
+            <div className="input-row">
+              <input id="cwd" className="input mono" value={cwd} onChange={(e) => setCwd(e.target.value)} required />
+              <PickFolderButton start={cwd} onPicked={(p) => setCwd(shortPath(p))} />
+            </div>
+            {folder && !folder.exists && <span className="hint warn">Pasta não encontrada.</span>}
+            {recentFolders.length > 0 && (
+              <div className="recent">
+                <span className="muted">Recentes:</span>
+                {recentFolders.map((f) => (
+                  <button type="button" key={f} className="link mono" onClick={() => setCwd(shortPath(f))}>
+                    {shortPath(f)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="row2">
+            <div className="field">
+              <label className="label" htmlFor="ws">Workspace</label>
+              <select id="ws" className="input" value={workspaceId} onChange={(e) => pickWorkspace(e.target.value)}>
+                <option value="">Nenhum</option>
+                {workspaces.map((w) => (
+                  <option key={w.id} value={w.id}>{w.name}</option>
+                ))}
+                <option value={NEW_WS}>Novo workspace…</option>
+              </select>
+              {workspaceId === NEW_WS && (
+                <>
+                  <label className="sr-only" htmlFor="wsname">Nome do workspace novo</label>
+                  <input id="wsname" className="input" value={newWsName} onChange={(e) => setNewWsName(e.target.value)} placeholder="Ex.: Pagamentos" autoFocus />
+                  <span className="hint">A pasta acima vira a pasta do workspace.</span>
+                </>
+              )}
+            </div>
+            <div className="field">
+              <label className="label" htmlFor="name">Nome <span className="muted">(opcional)</span></label>
+              <input id="name" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Retry do webhook" />
+            </div>
+          </div>
+
+          <div className="field">
+            <label className={'check' + (canIsolate ? '' : ' disabled')}>
+              <input type="checkbox" checked={isolate && canIsolate} disabled={!canIsolate} onChange={(e) => setIsolate(e.target.checked)} />
+              <span>
+                Isolar em worktree
+                <span className="hint">
+                  {canIsolate
+                    ? `Cópia de trabalho separada do repositório, a partir de ${folder!.repo!.branch || 'HEAD'}. Seu checkout não muda.`
+                    : 'Só para pastas dentro de um repositório git.'}
+                </span>
+              </span>
+            </label>
+            {isolate && canIsolate && (
+              <>
+                <label className="sr-only" htmlFor="branch">Branch</label>
+                <input id="branch" className="input mono" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="Branch (vazio: torre/<nome>)" />
+              </>
+            )}
+          </div>
+
+          {agent && (
+            <div className="field">
+              <label className="label" htmlFor="msg">Primeira mensagem <span className="muted">(opcional)</span></label>
+              <textarea id="msg" className="input" rows={3} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="O que você quer que ele faça" />
+            </div>
+          )}
+
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="actions">
+            <button type="button" className="btn" onClick={onCancel}>Cancelar</button>
+            <button type="submit" className="btn primary" disabled={busy}>{busy ? 'Iniciando…' : 'Iniciar sessão'}</button>
+          </div>
+        </div>
+
+        <aside className="summary" aria-label="Resumo">
+          <h2 className="section-title">Resumo</h2>
+          <dl>
+            <dt>Programa</dt>
+            <dd className="mono">{program}</dd>
+            <dt>Pasta</dt>
+            <dd className="mono">{isolate && canIsolate ? `worktree de ${shortPath(folder!.repo!.root)}` : cwd}</dd>
+            <dt>Workspace</dt>
+            <dd>{workspaceId === NEW_WS ? newWsName || 'novo' : ws?.name ?? 'nenhum'}</dd>
+            <dt>Estado detectado por</dt>
+            <dd>{/^\s*claude(\s|$)/.test(command) ? 'hooks do Claude e tela' : 'sinais do terminal e tela'}</dd>
+            <dt>Sobrevive a reinício</dt>
+            <dd>Sim, via tmux</dd>
+          </dl>
+        </aside>
+      </form>
+    </div>
+  );
+}
+
+/** Asking for you, or something happened there that you have not looked at. */
+function needsYou(s: SessionInfo): boolean {
+  return s.state === 'waiting' || s.unseen;
+}
+
+function stateLabel(s: SessionInfo): string {
+  switch (s.state) {
+    case 'working':
+      return 'Trabalhando';
+    case 'waiting':
+      return s.waitReason === 'turn' ? 'Sua vez' : 'Esperando você';
+    case 'idle':
+      return 'Parada';
+    case 'done':
+      return s.exitCode === 0 ? 'Pronta' : 'Encerrada';
+    case 'failed':
+      return `Falhou (${s.exitCode})`;
+  }
+}
+
+function programLabel(s: SessionInfo): string {
+  return s.command || 'shell';
+}
+
+function where(s: SessionInfo): string {
+  return `${programLabel(s)}, ${s.worktree ? `⎇ ${s.worktree.branch}` : shortPath(s.cwd)}`;
+}
+
+/** Sessions by workspace, in workspace order; those without one last. */
+function groupSessions(sessions: SessionInfo[], workspaces: Workspace[]): { ws: Workspace | null; items: SessionInfo[] }[] {
+  const groups: { ws: Workspace | null; items: SessionInfo[] }[] = workspaces.map((ws) => ({ ws, items: sessions.filter((s) => s.workspaceId === ws.id) }));
+  const known = new Set(workspaces.map((w) => w.id));
+  const rest = sessions.filter((s) => !s.workspaceId || !known.has(s.workspaceId));
+  if (rest.length || !workspaces.length) groups.push({ ws: null, items: rest });
+  return groups;
+}
+
+function ago(now: number, then: number, suffix = true): string {
+  const s = Math.max(0, Math.round((now - then) / 1000));
+  if (s < 10) return 'agora';
+  const v = s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`;
+  return suffix ? `há ${v}` : v;
+}
+
+function shortPath(p: string): string {
+  const home = /^\/Users\/[^/]+/.exec(p)?.[0];
+  return home ? '~' + p.slice(home.length) : p;
+}

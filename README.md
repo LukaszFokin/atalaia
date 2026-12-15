@@ -1,0 +1,163 @@
+# Atalaia
+
+App de Mac (e página no navegador) para ver e controlar várias sessões de terminal (agentes de IA, shells, comandos) rodando na sua máquina.
+
+Estado atual: **etapa 7** (app nativo).
+
+Por dentro alguns nomes antigos ficaram, de propósito, para não derrubar sessões abertas: a pasta `~/.torre`, o tmux `-L torre` e as variáveis `TORRE_*`.
+
+- Cria, lista e encerra sessões; terminal ao vivo no navegador; sessões sobrevivem quando o daemon reinicia (moram num tmux próprio).
+- Visão geral com o estado de cada sessão: **Trabalhando** (saída chegando), **Parada** (quieta), **Esperando você** (o programa tocou o sino ou mandou notificação de terminal: OSC 9, 777 ou 99), **Pronta** e **Falhou**.
+- "Precisa de você": sessões esperando você, e as que pararam depois de trabalhar, terminaram ou falharam sem você estar olhando.
+- Sons próprios do Atalaia (gerados por ele, em `~/.torre/sounds`): dois tons subindo pra "esperando você", dois descendo pra "falhou", um curto pra "terminou" ou "parou". Tocam no Mac com `afplay`.
+- Sessões `claude` abertas pelo Atalaia rodam com `--settings ~/.torre/claude-settings.json`, que liga hooks do Claude Code (`UserPromptSubmit`, `Notification`, `Stop`) e o sino como reserva. O hook (`~/.torre/claude-hook.mjs`) grava o evento numa opção do painel no tmux e o daemon lê. Assim o Atalaia sabe quando o Claude começou, quando pediu permissão (**Esperando você**) e quando terminou de responder (**Sua vez**). Seu `~/.claude/settings.json` não muda.
+- Perguntas na tela: menus (`Enter to select`, `Esc to cancel` na última linha) e confirmações (`[y/N]`, `(s/n)` na linha do cursor) contam como **Esperando você**, para qualquer programa.
+- Resposta rápida na visão geral: as opções do menu viram botões (o Atalaia navega com as setas e confirma com Enter, uma tecla por vez); sem opções, uma caixa de texto envia a resposta e Enter. Se a pergunta mudou desde que a página carregou, o Atalaia recusa em vez de digitar na pergunta errada.
+- Workspaces: grupos com nome, cor e pasta (ex.: "Fábrica", "Pagamentos"). A barra lateral agrupa as sessões por workspace. Clicar no nome de um workspace (na barra lateral ou nos botões da visão geral) mostra só as sessões dele; "Ver todas" volta. Apagar um workspace não mexe nas sessões, só tira o grupo.
+- Renomear e mover: clique no nome da sessão, no topo, para renomear (Enter salva, Esc cancela). Ao lado, o seletor de workspace move a sessão para outro workspace ou para nenhum.
+- Lançador: programa (atalhos Claude Code, Codex, Shell), pasta (digitada, das recentes, ou pelo botão "Escolher…", que abre o seletor de pastas do Mac), workspace (ou um novo na hora), nome, primeira mensagem (Claude e Codex recebem como argumento) e resumo do que vai rodar.
+- Worktree: em pasta dentro de um repositório git, "Isolar em worktree" cria uma cópia de trabalho em `~/.torre/worktrees/`, num branch novo (`torre/<nome>-xxxx` ou o que você escrever), a partir do branch atual, e abre a sessão na mesma subpasta. Seu checkout não muda. Ao remover a sessão, você escolhe apagar ou manter a pasta; se tiver mudança não commitada, o git não deixa apagar e o Atalaia avisa onde ficou. O branch fica.
+- Histórico em SQLite (`~/.torre/torre.db`, só seu usuário lê): sessões, workspaces, "não visto" (sobrevive a reinício) e a linha do tempo de cada sessão: iniciada, trabalhando, esperou você (com a pergunta), terminou de responder, você respondeu (com a opção), terminou (com o código). O conteúdo do terminal não é guardado.
+- Arquivos alterados: botão "Arquivos" na sessão lista o que mudou desde que ela começou (Novo, Alterado, Removido, Renomeado, com +/− linhas ou tamanho), atualizando sozinho. Clicar mostra o diff por cima do terminal (Esc volta).
+  - Em repositório git: compara com o commit do início da sessão, então o que o agente commitou também aparece. Arquivos que já estavam alterados antes de a sessão começar ficam num grupo à parte, a não ser que a sessão mexa neles de novo.
+  - Em pasta sem git: no início o Atalaia guarda a lista de arquivos da pasta (`~/.torre/baselines/<sessão>.gz`, só nomes, apagada junto com a sessão) e depois compara com ela e com a data de modificação. Sem versão anterior, um arquivo alterado mostra o conteúdo atual em vez de diff. Mudanças feitas por outros programas na mesma pasta também aparecem.
+  - Só arquivos da lista podem ser abertos por aí. Ignora `.git`, `node_modules`, `__pycache__`, `.venv`, `.DS_Store`.
+  - Imagem, áudio e vídeo (png, jpg, gif, webp, mp3, wav, m4a, mp4, mov, webm…) abrem como mídia em vez de diff. Imagem alterada num repositório git aparece lado a lado, Antes e Agora. Vídeo e áudio dá pra pular para qualquer ponto.
+- Terminal de uso diário:
+  - **Shell na hora** (⌥T ou o botão "Shell"): abre na pasta onde a sessão aberta está agora (segue o `cd`), no mesmo workspace. O nome do shell acompanha a pasta, como aba de terminal. `exit` (ou Ctrl-D) fecha o shell e tira ele da lista; shell em worktree fica, pra você decidir o que fazer com a pasta.
+  - **Tela dividida**: até 4 terminais. ⌥D divide o painel em foco lado a lado e ⌥⇧D em cima e embaixo, cada um com um shell novo na mesma pasta (botões ao lado de "Dividir" fazem o mesmo). ⇧ + clique numa sessão da barra lateral abre ela ao lado. ⌥[ e ⌥] trocam de painel; **⌃⌘ + setas** vão pro painel daquele lado. **⌘Enter** maximiza o painel em foco (os outros continuam abertos atrás, sem mudar de tamanho) e de novo volta à divisão; o botão ⤢ no topo do painel faz o mesmo. Dividir, fechar ou trocar de painel também volta à divisão. O ✕ no topo do painel tira ele da tela (a sessão continua rodando). O painel com borda azul tem o teclado, e a barra de cima (Arquivos, Linha do tempo, Encerrar) é dele. A divisão fica salva.
+  - **⌥W fecha o terminal, mas pergunta antes**: Enter encerra a sessão (finaliza o que roda nela; pasta de worktree fica), "Só tirar da tela" deixa ela rodando na barra lateral, Esc cancela.
+  - **⌥1 a ⌥9** vão pras sessões da barra lateral, na ordem; ⌥0 volta pra visão geral; ⌥N abre o lançador.
+  - **⌘K** limpa a tela e o histórico do terminal (o Atalaia manda Ctrl-L pro programa e apaga o histórico no tmux). **⌘F** busca no histórico (Enter vai pros mais antigos, Shift-Enter pros mais novos, Esc fecha).
+  - Copiar a seleção com ⌘C e colar com ⌘V.
+  - ⌥/ ou "Atalhos" mostra a lista. No navegador ⌘T, ⌘W e ⌘1–9 são do navegador e a página não consegue pegar, por isso lá os atalhos usam ⌥ (Option). No app eles usam ⌘ (e ⌥ continua valendo).
+- **App Atalaia** (`~/Applications/Atalaia.app`): janela própria, já logada, com menus Sessão, Editar, Ir e Ver (⌘T shell novo, ⌘D dividir lado a lado, ⌘⇧D dividir em cima e embaixo, ⌘W fechar o terminal (pergunta antes), ⌘N lançador, ⌘1–9 sessões, ⌘0 visão geral, ⌘[ ⌘] e ⌃⌘ + setas painéis, ⌘Enter maximizar, ⌘K limpar, ⌘F buscar, ⌘/ atalhos, ⌘R recarregar). Fechar a janela não fecha o app: ele fica na barra de menu.
+  - Ícone na barra de menu (a torre) com quantas sessões precisam de você; o menu lista as sessões por grupo e clicar numa abre ela na janela. O mesmo número aparece no ícone do Dock.
+  - Avisos nativos do macOS em nome do Atalaia (clicar abre a sessão). Se você negar a permissão, os avisos continuam vindo pelo `osascript`.
+  - Se o daemon não estiver rodando, a janela mostra "Ligar o Atalaia", que instala o daemon como serviço (abaixo) e conecta sozinha quando ele sobe.
+  - "Abrir ao entrar no Mac" no menu Atalaia.
+- Avisos: quando algo acontece numa sessão que você não está vendo. Se a página tiver permissão de notificação ("Avisar pelo navegador"), o aviso vem por ela e clicar abre a sessão. Sem página com permissão, o macOS mostra o aviso (`osascript`).
+
+## Requisitos
+
+- macOS com Node 26 ou mais novo (`brew install node`)
+- tmux (`brew install tmux`)
+- Para o app: ferramentas de linha de comando do Xcode (`xcode-select --install`)
+
+## Instalar em outro Mac
+
+```bash
+git clone git@github.com:LukaszFokin/atalaia.git ~/Documents/atalaia
+cd ~/Documents/atalaia
+npm run update
+npm run service -- install
+npm run app
+```
+
+`npm run update` põe a pasta na última release, instala as dependências e faz o build. Depois disso, o daemon sobe sozinho quando você entra no Mac e o app fica em `~/Applications`.
+
+## Versões e atualizações
+
+Cada versão é uma release no GitHub (tag `vX.Y.Z`). As outras máquinas só recebem releases, nunca o que está no meio do caminho no `main`.
+
+- **Publicar** (na máquina onde você desenvolve, no `main`, sem mudança pendente): `npm run release` (correção), `npm run release -- minor` (novidade) ou `npm run release -- major`. Confere tipos, build e testes, aumenta a versão, cria a tag e envia. O GitHub roda tudo de novo num Mac, compila o app e só então publica a release com as notas geradas dos commits.
+- **Atualizar** (nas outras máquinas): `npm run update`. Baixa a última release, reinstala dependências, refaz o build, reinicia o serviço do daemon (as sessões continuam vivas) e recompila e reabre o app, se estiverem instalados. Para voltar a uma versão: `npm run update -- v0.7.0`.
+- A versão aparece no rodapé da barra lateral e em Atalaia › Sobre o Atalaia.
+
+## CI
+
+- A cada push no `main` e em pull request: tipos, build, testes e `npm audit` (falha com vulnerabilidade alta ou crítica), num runner Linux.
+- A cada release: tudo de novo num runner macOS, mais a compilação do app.
+- O Dependabot abre pull requests semanais com atualizações de dependências e mensais das actions.
+
+## Rodar
+
+```bash
+npm install
+npm run build
+npm start
+```
+
+O daemon mostra um link de login que vale uma vez, por 10 minutos. Depois de usado, o navegador fica logado por 30 dias e basta `http://127.0.0.1:4477`.
+
+Para entrar de novo (outro navegador, login vencido, depois de "Sair deste navegador"):
+
+```bash
+npm run open
+```
+
+Isso pede ao daemon um link novo e abre no navegador. `npm run open -- --print` só mostra o link.
+
+App (precisa das ferramentas de linha de comando do Xcode, `xcode-select --install`):
+
+```bash
+npm run app
+```
+
+Compila e instala `~/Applications/Atalaia.app` e abre. O app guarda o caminho desta pasta e do `node`; se mover a pasta, rode de novo. Ícones: `app/icon.png` (Dock e Finder, 1024×1024 com a margem do macOS) e `app/AtalaiaTemplate.png` / `@2x` (barra de menu, preto em fundo transparente; o macOS pinta conforme o tema). A página usa `web/public/favicon.png`.
+
+Daemon como serviço do macOS (sobe quando você entra no Mac e volta se cair), em vez de `npm start` num terminal:
+
+```bash
+npm run service -- install
+```
+
+`npm run service -- status` diz se está rodando; `npm run service -- uninstall` tira. O log fica em `~/.torre/daemon.log`. O serviço roda o código desta pasta: depois de atualizar, `npm run service -- install` de novo reinicia. As sessões não caem quando o daemon reinicia.
+
+Desenvolvimento com recarga da interface: `npm run dev` num terminal e `npm run dev:web` em outro, e use o link que o daemon mostra (porta 5173).
+
+## Testes
+
+```bash
+npm test
+npm run check
+```
+
+## Como funciona
+
+- `daemon/`: servidor Node. Fala com um tmux só dele (`tmux -L torre`) em control mode, guarda nada do conteúdo dos terminais em disco.
+- `web/`: React + xterm.js.
+- `shared/`: tipos das mensagens entre os dois.
+- `app/`: o app do Mac em Swift (AppKit + WKWebView), um arquivo só. A janela mostra a mesma página do navegador; os menus chamam `window.atalaia.run(...)` na página.
+- `daemon/src/service.ts`: instala o daemon no launchd (`~/Library/LaunchAgents/local.atalaia.daemon.plist`).
+
+## Segurança
+
+O daemon dá acesso a um shell na sua máquina, então:
+
+- escuta só em `127.0.0.1`;
+- recusa `Host` que não seja o dele (bloqueia DNS rebinding);
+- o navegador entra por um link de uso único (código aleatório, vale 10 minutos, usado uma vez). O link vira um cookie de login aleatório (`HttpOnly`, `SameSite=Strict`, 30 dias), guardado no banco só como hash; "Sair deste navegador" apaga ele. O token fixo nunca vai para URL nem para o navegador;
+- o token (`~/.torre/token`) só serve para programas locais (`npm run open`, o app) pedirem um link novo, e **nunca trafega**: o daemon primeiro prova que conhece o token (responde um número aleatório do cliente com HMAC), e só então o pedido vai assinado com um número de uso único que só o daemon rodando aceita, uma vez (some quando ele reinicia). Se outro programa ocupar a porta enquanto o daemon está fora do ar, ele não recebe nada que sirva; o app mostra "Outro programa está na porta do Atalaia" e o `npm run open` se recusa. Os dois só abrem links que sejam de login deste daemon. (`Authorization: Bearer <token>` continua aceito para scripts e testes.);
+- o app só aceita mensagens da página do próprio daemon (mesmo esquema, host e porta, quadro principal); só a tela "Ligar o Atalaia", que é do próprio app, pode instalar o serviço. Links externos abrem no navegador; `file:` e outros esquemas são ignorados;
+- exige `Origin` própria em WebSocket e em qualquer requisição que muda algo (bloqueia outros sites); `X-Frame-Options: DENY` e CSP sem script inline;
+- arquivos e mídia: só caminhos da lista de mudanças da sessão, sem seguir links simbólicos, tipos de mídia de uma lista fechada (sem SVG/HTML) e servidos com `CSP: sandbox`;
+- comandos externos (tmux, git, osascript, afplay) sempre com lista de argumentos, nunca por shell. O git que o Atalaia roda sozinho nas pastas das sessões vai com `core.fsmonitor` desligado e sem conversores de diff, para um repositório não conseguir executar programas por configuração;
+- `~/.torre` fica com permissão só sua (`700`) a cada início, e o link de login não vai para o `daemon.log` do serviço.
+
+Risco conhecido e aceito: navegadores não separam cookies por porta, então um outro servidor que você abrir em `127.0.0.1` (qualquer porta) recebe o cookie de login do Atalaia. Na prática são seus próprios servidores de desenvolvimento; a alternativa (um nome próprio como `atalaia.localhost`) não funciona igual em todos os navegadores e no app. "Sair deste navegador" invalida o cookie na hora.
+
+Revisão de segurança feita em 15/12/2026 (daemon, página, app e dependências; `npm audit` sem vulnerabilidades).
+
+Para trocar o token: apague `~/.torre/token` e reinicie. Logins de navegador continuam valendo; para derrubar todos, apague também `~/.torre/torre.db` (perde o histórico) ou use "Sair deste navegador" em cada um.
+
+## Pendências
+
+- **Tempo no estado** zera quando o daemon reinicia (o "não visto" e a linha do tempo não).
+- **Sessões que terminaram antes de um reinício** somem da lista: o tmux só guarda as vivas. O histórico delas fica no banco, mas ainda não tem tela.
+- **Pasta sem git**: "Alterado" não tem diff, só o conteúdo atual (não há cópia do antes). Pasta gigante (mais de 200 mil itens) é olhada em parte e a lista avisa que pode estar incompleta.
+- **Branches de worktree** ficam no repositório depois de remover a worktree. Apague com `git branch -d` quando quiser.
+- **Mídia em pasta sem git** mostra só o Agora (não há cópia do antes). SVG não abre como imagem (pode carregar script).
+- **App sem assinatura da Apple** (assinado só localmente): roda neste Mac; para outro Mac precisaria de conta de desenvolvedor.
+- **Ficou para depois:** adaptador próprio do Codex (o CLI não está instalado aqui; as perguntas do Codex na tela já são pegas pelos padrões de "Esperando você") e classificador com IA do estado das sessões (gastaria tokens a cada mudança e nenhum caso real pediu até agora).
+
+## Variáveis
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `TORRE_PORT` | `4477` | porta do daemon |
+| `TORRE_HOME` | `~/.torre` | token, config do tmux, banco, worktrees e listas de arquivos do início das sessões |
+| `TORRE_TMUX_SOCKET` | `torre` | nome do servidor tmux |
+| `TORRE_NOTIFY` | ligado | `off` desliga os avisos do macOS |
+| `TORRE_SOUND` | ligado | `off` desliga os sons do Atalaia |
+| `ATALAIA_DEBUG` | desligado | `1` faz o app escrever o que carrega no stderr |

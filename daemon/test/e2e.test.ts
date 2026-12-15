@@ -1,0 +1,599 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { homedir, tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { after, before, test } from 'node:test';
+import WebSocket from 'ws';
+import { loadConfig, type Config } from '../src/config.ts';
+import { createGateway } from '../src/gateway.ts';
+import { installClaudeAdapter } from '../src/adapters.ts';
+import { Auth, requestSignature } from '../src/auth.ts';
+import { isLoginLink, localRequest, NotAtalaia } from '../src/client.ts';
+import { Notifier } from '../src/notify.ts';
+import { SessionManager } from '../src/sessions.ts';
+import { tmux } from '../src/tmux/server.ts';
+import { Store } from '../src/store.ts';
+import type { FileDiff, FilesResponse, Notice, SessionInfo, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
+
+// Runs a real daemon against a throwaway tmux server (own socket, own home).
+let cfg: Config;
+let sessions: SessionManager;
+let server: ReturnType<typeof createGateway>;
+let base: string;
+let home: string;
+let hookScript: string;
+let store: Store;
+let auth: Auth;
+let login: string;
+const systemNotices: Notice[] = [];
+const pickerStarts: (string | null)[] = [];
+let pickerAnswer: string | null = null;
+
+before(async () => {
+  home = mkdtempSync(join(tmpdir(), 'torre-test-'));
+  const port = 40000 + Math.floor(Math.random() * 20000);
+  cfg = loadConfig({ ...process.env, TORRE_HOME: home, TORRE_PORT: String(port), TORRE_TMUX_SOCKET: 'torre-test-' + process.pid, TORRE_DEV: '' });
+  const tmuxPath = execFileSync('/bin/sh', ['-c', 'command -v tmux'], { encoding: 'utf8' }).trim();
+  const claudeSettings = installClaudeAdapter(home, tmuxPath);
+  hookScript = join(home, 'claude-hook.mjs');
+  store = new Store(join(home, 'torre.db'));
+  sessions = new SessionManager(cfg.tmux, { claudeSettings, store, worktreesDir: join(home, 'worktrees'), baselinesDir: join(home, 'baselines') });
+  await sessions.start(200);
+  const notifier = new Notifier('auto', { system: (n) => systemNotices.push(n) });
+  sessions.on('notice', (n) => notifier.notify(n));
+  auth = new Auth(cfg.token, store);
+  login = auth.newLogin();
+  server = createGateway(cfg, sessions, notifier, auth, async (start) => {
+    pickerStarts.push(start);
+    return pickerAnswer;
+  });
+  await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
+  base = `http://127.0.0.1:${port}`;
+});
+
+after(() => {
+  sessions.stop();
+  server.close();
+  store.close();
+  try {
+    execFileSync('tmux', ['-L', cfg.tmux.socket, 'kill-server'], { stdio: 'ignore' });
+  } catch {}
+  rmSync(home, { recursive: true, force: true });
+});
+
+const cookie = () => `torre_auth=${login}`;
+
+test('rejects requests without the auth cookie', async () => {
+  const res = await fetch(`${base}/api/sessions`);
+  assert.equal(res.status, 401);
+});
+
+test('rejects a foreign Host header (DNS rebinding)', async () => {
+  // fetch() will not let us override Host, so use a raw request.
+  const status = await new Promise<number>((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port: cfg.port, path: '/api/sessions', headers: { Host: 'evil.example:80', Cookie: cookie() } }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(status, 403);
+});
+
+test('login: the token never works in a URL; a one-time link works once', async () => {
+  for (const q of [`token=${cfg.token}`, 'code=nope', '']) {
+    const r = await fetch(`${base}/auth?${q}`, { redirect: 'manual' });
+    assert.equal(r.status, 401, q);
+  }
+  const noBearer = await fetch(`${base}/api/login-link`, { method: 'POST', headers: { Authorization: 'Bearer errado' } });
+  assert.equal(noBearer.status, 401);
+  // A program on this Mac with the token file asks for a link (no Origin needed).
+  const link = await fetch(`${base}/api/login-link`, { method: 'POST', headers: { Authorization: `Bearer ${cfg.token}` } });
+  assert.equal(link.status, 200);
+  const { url } = (await link.json()) as { url: string };
+  assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/auth\?code=[\w-]{20,}$/);
+  assert.ok(!url.includes(cfg.token));
+  const first = await fetch(url, { redirect: 'manual' });
+  assert.equal(first.status, 302);
+  const set = first.headers.get('set-cookie') ?? '';
+  assert.match(set, /HttpOnly; SameSite=Strict/);
+  const browser = /torre_auth=([^;]+)/.exec(set)![1]!;
+  assert.ok(!set.includes(cfg.token), 'the cookie is not the token');
+  assert.equal((await fetch(url, { redirect: 'manual' })).status, 401, 'a link works only once');
+
+  const ok = await fetch(`${base}/api/sessions`, { headers: { Cookie: `torre_auth=${browser}` } });
+  assert.equal(ok.status, 200);
+  const old = await fetch(`${base}/api/sessions`, { headers: { Cookie: `torre_auth=${cfg.token}` } });
+  assert.equal(old.status, 401, 'the old cookie (the token itself) no longer works');
+
+  const out = await fetch(`${base}/api/logout`, { method: 'POST', headers: { Cookie: `torre_auth=${browser}`, Origin: base } });
+  assert.equal(out.status, 204);
+  assert.equal((await fetch(`${base}/api/sessions`, { headers: { Cookie: `torre_auth=${browser}` } })).status, 401, 'logged out');
+});
+
+test('local programs: the daemon proves itself first, then each request is signed once', async () => {
+  // The client helper: a login link, without the token on the wire.
+  const res = await localRequest(base, cfg.token, 'POST', '/api/login-link');
+  assert.equal(res.status, 200);
+  const { url } = (await res.json()) as { url: string };
+  assert.ok(isLoginLink(url, base));
+  assert.ok(!isLoginLink('/Users/Shared/x.command', base), 'anything else is refused');
+  assert.ok(!isLoginLink(`${base}/auth?code=x' && rm`, base));
+
+  // A daemon that does not know the token cannot pass as Atalaia.
+  await assert.rejects(localRequest(base, 'outro-token', 'GET', '/api/sessions'), NotAtalaia);
+
+  // By hand: a signature works once, only for its method and path, only with a nonce from this daemon.
+  const hello = async () => ((await (await fetch(`${base}/api/hello?c=abcdefghijklmnop1234`)).json()) as { nonce: string }).nonce;
+  const signed = (nonce: string, method: string, path: string, token = cfg.token) => ({ Authorization: `Atalaia ${nonce}.${requestSignature(token, nonce, method, path)}` });
+  let n = await hello();
+  assert.equal((await fetch(`${base}/api/sessions`, { headers: signed(n, 'GET', '/api/sessions') })).status, 200);
+  assert.equal((await fetch(`${base}/api/sessions`, { headers: signed(n, 'GET', '/api/sessions') })).status, 401, 'replay');
+  n = await hello();
+  assert.equal((await fetch(`${base}/api/workspaces`, { headers: signed(n, 'GET', '/api/sessions') })).status, 401, 'other path');
+  n = await hello();
+  assert.equal((await fetch(`${base}/api/sessions`, { headers: signed(n, 'GET', '/api/sessions', 'errado') })).status, 401, 'wrong token');
+  assert.equal((await fetch(`${base}/api/sessions`, { headers: signed('naoemitidonaoemitido', 'GET', '/api/sessions') })).status, 401, 'nonce not issued here');
+  assert.equal((await fetch(`${base}/api/hello?c=x`)).status, 400);
+});
+
+test('rejects a POST from another origin even with the cookie', async () => {
+  const res = await fetch(`${base}/api/sessions`, {
+    method: 'POST',
+    headers: { Cookie: cookie(), Origin: 'https://evil.example', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cwd: '/tmp', command: 'cat' }),
+  });
+  assert.equal(res.status, 403);
+});
+
+test('rejects a WebSocket from another origin', async () => {
+  const ws = new WebSocket(`ws://127.0.0.1:${cfg.port}/ws/events`, { headers: { Cookie: cookie(), Origin: 'https://evil.example' } });
+  const status = await new Promise<number>((resolve) => {
+    ws.on('unexpected-response', (_req, res) => resolve(res.statusCode ?? 0));
+    ws.on('open', () => resolve(101));
+    ws.on('error', () => {});
+  });
+  assert.equal(status, 403);
+});
+
+test('creates a session, streams output, takes input with accents, reports exit', async () => {
+  const create = await fetch(`${base}/api/sessions`, {
+    method: 'POST',
+    headers: { Cookie: cookie(), Origin: base, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cwd: '/tmp', command: "echo pronto; read linha; echo \"recebi:$linha\"; exit 3", name: 'teste' }),
+  });
+  assert.equal(create.status, 201);
+  const { session } = (await create.json()) as { session: { id: string; name: string } };
+  assert.equal(session.name, 'teste');
+
+  const ws = new WebSocket(`ws://127.0.0.1:${cfg.port}/ws/term/${session.id}`, { headers: { Cookie: cookie(), Origin: base } });
+  let screen = '';
+  let exitCode: number | null | undefined;
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) screen += data.toString();
+    else {
+      const msg = JSON.parse(data.toString());
+      if (msg.t === 'exited') exitCode = msg.code;
+    }
+  });
+  await new Promise((r) => ws.on('open', r));
+  ws.send(JSON.stringify({ t: 'resize', cols: 100, rows: 30 }));
+
+  await waitFor(() => screen.includes('pronto'), 'prompt output');
+  ws.send(JSON.stringify({ t: 'input', data: 'olá ção\r' }));
+  await waitFor(() => screen.includes('recebi:olá ção'), 'echoed input');
+  await waitFor(() => exitCode !== undefined, 'exit notice');
+  assert.equal(exitCode, 3);
+
+  const list = (await (await fetch(`${base}/api/sessions`, { headers: { Cookie: cookie() } })).json()) as { sessions: Array<{ id: string; status: string; exitCode: number }> };
+  const s = list.sessions.find((x) => x.id === session.id);
+  assert.equal(s?.status, 'exited');
+  assert.equal(s?.exitCode, 3);
+  ws.close();
+
+  const del = await fetch(`${base}/api/sessions/${session.id}`, { method: 'DELETE', headers: { Cookie: cookie(), Origin: base } });
+  assert.equal(del.status, 200);
+});
+
+test('reconnecting to a full-screen app shows its screen, not the shell behind it', async () => {
+  const create = await fetch(`${base}/api/sessions`, {
+    method: 'POST',
+    headers: { Cookie: cookie(), Origin: base, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cwd: '/tmp', command: "echo NORMAL-LINE; printf '\\033[?1049h\\033[HTELA-ALT'; sleep 30" }),
+  });
+  const { session } = (await create.json()) as { session: { id: string } };
+  await new Promise((r) => setTimeout(r, 1500));
+  const ws = new WebSocket(`ws://127.0.0.1:${cfg.port}/ws/term/${session.id}`, { headers: { Cookie: cookie(), Origin: base } });
+  let snapshot = '';
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) snapshot += data.toString();
+  });
+  await new Promise((r) => ws.on('open', r));
+  ws.send(JSON.stringify({ t: 'resize', cols: 80, rows: 24 }));
+  await waitFor(() => snapshot.includes('TELA-ALT'), 'alternate screen content');
+  const altAt = snapshot.indexOf('\x1b[?1049h');
+  assert.ok(altAt !== -1, 'switches to the alternate screen');
+  assert.ok(snapshot.indexOf('TELA-ALT') > altAt, 'draws the app after switching');
+  ws.close();
+});
+
+async function createSession(command: string): Promise<string> {
+  const res = await fetch(`${base}/api/sessions`, {
+    method: 'POST',
+    headers: { Cookie: cookie(), Origin: base, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cwd: '/tmp', command }),
+  });
+  assert.equal(res.status, 201);
+  return ((await res.json()) as { session: SessionInfo }).session.id;
+}
+
+async function getSession(id: string): Promise<SessionInfo | undefined> {
+  const res = await fetch(`${base}/api/sessions`, { headers: { Cookie: cookie() } });
+  return ((await res.json()) as { sessions: SessionInfo[] }).sessions.find((s) => s.id === id);
+}
+
+async function waitForSession(id: string, cond: (s: SessionInfo) => boolean, what: string): Promise<SessionInfo> {
+  let last: SessionInfo | undefined;
+  await waitFor(() => !!last && cond(last), what, 8000, async () => {
+    last = await getSession(id);
+  });
+  return last!;
+}
+
+test('a bell marks the session as waiting and unseen, notifies, and clears when you look and answer', async () => {
+  const id = await createSession("sleep 1; printf 'Posso apagar a pasta? '; printf '\\a'; read r; echo ok; sleep 30");
+  const s = await waitForSession(id, (s) => s.state === 'waiting', 'waiting state');
+  assert.equal(s.unseen, true);
+  assert.match(s.lastLine, /Posso apagar a pasta\?/);
+  await waitFor(() => systemNotices.some((n) => n.sessionId === id), 'system notification');
+  const n = systemNotices.find((n) => n.sessionId === id)!;
+  assert.equal(n.kind, 'waiting');
+  assert.match(n.title, /esperando você/);
+
+  const ws = new WebSocket(`ws://127.0.0.1:${cfg.port}/ws/term/${id}`, { headers: { Cookie: cookie(), Origin: base } });
+  await new Promise((r) => ws.on('open', r));
+  ws.send(JSON.stringify({ t: 'resize', cols: 80, rows: 24 }));
+  await waitForSession(id, (s) => !s.unseen, 'seen after opening');
+  ws.send(JSON.stringify({ t: 'input', data: 'sim\r' }));
+  await waitForSession(id, (s) => s.state !== 'waiting', 'answered');
+  ws.close();
+});
+
+test('a confirmation left on screen counts as waiting even without a bell', async () => {
+  const id = await createSession("sleep 0.5; printf 'Apagar 3 arquivos? [y/N] '; read r; echo feito; sleep 30");
+  const s = await waitForSession(id, (s) => s.state === 'waiting', 'waiting from screen');
+  assert.equal(s.notice, 'Apagar 3 arquivos? [y/N]');
+  await waitFor(() => systemNotices.some((n) => n.sessionId === id && n.kind === 'waiting'), 'notice');
+});
+
+test('Claude hooks: Stop means your turn, a permission Notification means a question', async () => {
+  const hook = (json: string) => `echo '${json}' | node '${hookScript}'`;
+  const id = await createSession(
+    `sleep 0.5; ${hook('{"hook_event_name":"UserPromptSubmit"}')}; sleep 1; ${hook('{"hook_event_name":"Stop"}')}; sleep 2; ` +
+      `${hook('{"hook_event_name":"UserPromptSubmit"}')}; sleep 1; ${hook('{"hook_event_name":"Notification","message":"Claude needs your permission to use Bash","notification_type":"permission_prompt"}')}; sleep 30`,
+  );
+  await waitForSession(id, (s) => s.state === 'waiting' && s.waitReason === 'turn', 'your turn');
+  await waitFor(() => systemNotices.some((n) => n.sessionId === id && n.kind === 'turn'), 'turn notice');
+  const s = await waitForSession(id, (s) => s.waitReason === 'ask', 'permission question');
+  assert.equal(s.notice, 'Claude needs your permission to use Bash');
+});
+
+test('quick reply picks a choice, refuses an answer for a question that changed, and sends text', async () => {
+  const id = await createSession("sleep 0.5; printf 'Apagar? [y/N] '; read r; echo \"resp=$r\"; sleep 1; printf 'Nome do episódio?\\a'; read n; echo \"nome=$n\"; sleep 30");
+  const s = await waitForSession(id, (s) => s.prompt?.options.length === 2, 'prompt with options');
+  assert.deepEqual(s.prompt!.options, [{ label: 'Sim' }, { label: 'Não' }]);
+  const post = (body: unknown) =>
+    fetch(`${base}/api/sessions/${id}/reply`, {
+      method: 'POST',
+      headers: { Cookie: cookie(), Origin: base, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const stale = await post({ option: 0, label: 'Outra coisa' });
+  assert.equal(stale.status, 400);
+  assert.match(((await stale.json()) as { error: string }).error, /pergunta mudou/);
+  assert.equal((await post({ option: 0, label: 'Sim' })).status, 204);
+  await waitForSession(id, (s) => s.state === 'waiting' && s.notice === null && /Nome do episódio/.test(s.lastLine), 'second question');
+  assert.equal((await post({ text: 'Romeu 12' })).status, 204);
+  const done = await waitForSession(id, (s) => s.lastLine === 'nome=Romeu 12', 'text answer');
+  assert.match(done.lastLine, /nome=Romeu 12/);
+  const screen = execFileSync('tmux', ['-L', cfg.tmux.socket, 'capture-pane', '-p', '-t', '=' + id + ':'], { encoding: 'utf8' });
+  assert.match(screen, /resp=y/);
+});
+
+test('a page that shows notifications gets them instead of macOS', async () => {
+  const events = new WebSocket(`ws://127.0.0.1:${cfg.port}/ws/events`, { headers: { Cookie: cookie(), Origin: base } });
+  const received: Notice[] = [];
+  events.on('message', (data) => {
+    const msg = JSON.parse(data.toString()) as { t: string } & Notice;
+    if (msg.t === 'notify') received.push(msg);
+  });
+  await new Promise((r) => events.on('open', r));
+  events.send(JSON.stringify({ t: 'notifications', enabled: true }));
+  const before = systemNotices.length;
+  const id = await createSession("sleep 1; printf '\\033]9;Preciso de você\\007'; sleep 30");
+  await waitFor(() => received.some((n) => n.sessionId === id), 'page notification');
+  assert.equal(received.find((n) => n.sessionId === id)!.body, 'Preciso de você');
+  assert.equal(systemNotices.length, before, 'macOS stays quiet while a page handles it');
+  assert.equal((await getSession(id))!.notice, 'Preciso de você');
+  events.close();
+});
+
+test('a command that fails unwatched shows as failed and unseen', async () => {
+  const id = await createSession('sleep 0.5; echo deu ruim; exit 2');
+  const s = await waitForSession(id, (s) => s.status === 'exited', 'exit');
+  assert.equal(s.state, 'failed');
+  await waitForSession(id, (s) => s.unseen && s.lastLine === 'deu ruim', 'unseen with last line');
+});
+
+test('a new daemon picks up sessions left running in tmux', async () => {
+  const create = await fetch(`${base}/api/sessions`, {
+    method: 'POST',
+    headers: { Cookie: cookie(), Origin: base, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cwd: '/tmp', command: 'sleep 30', name: 'sobrevive' }),
+  });
+  const { session } = (await create.json()) as { session: { id: string } };
+  const second = new SessionManager(cfg.tmux);
+  await second.start(10_000);
+  try {
+    const found = second.list().find((s) => s.id === session.id);
+    assert.equal(found?.name, 'sobrevive');
+    assert.equal(found?.status, 'running');
+  } finally {
+    second.stop();
+  }
+});
+
+async function api<T>(method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
+  const res = await fetch(base + path, {
+    method,
+    headers: { Cookie: cookie(), Origin: base, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  return { status: res.status, data: (text ? JSON.parse(text) : undefined) as T };
+}
+
+function gitRepo(): string {
+  const dir = join(home, 'repo-' + Math.random().toString(36).slice(2, 8));
+  mkdirSync(join(dir, 'src'), { recursive: true });
+  const git = (...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  writeFileSync(join(dir, 'src', 'a.txt'), 'a\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'init');
+  return dir;
+}
+
+test('workspaces: create, assign a session, remember it across a restart, delete', async () => {
+  const bad = await api<{ error: string }>('POST', '/api/workspaces', { name: 'X', root: join(home, 'nao-existe') });
+  assert.equal(bad.status, 400);
+  const { data } = await api<{ workspace: Workspace }>('POST', '/api/workspaces', { name: 'Fábrica', root: home });
+  const ws = data.workspace;
+  assert.equal(ws.name, 'Fábrica');
+  const created = await api<{ session: SessionInfo }>('POST', '/api/sessions', { cwd: home, command: 'sleep 30', name: 'no ws', workspaceId: ws.id });
+  assert.equal(created.data.session.workspaceId, ws.id);
+  const list = await api<{ workspaces: Workspace[]; recentFolders: string[] }>('GET', '/api/workspaces');
+  assert.ok(list.data.workspaces.some((w) => w.id === ws.id));
+  assert.equal(list.data.recentFolders[0], realpathSync(home));
+
+  const second = new SessionManager(cfg.tmux, { store: new Store(join(home, 'torre.db')) });
+  await second.start(10_000);
+  try {
+    assert.equal(second.list().find((s) => s.id === created.data.session.id)?.workspaceId, ws.id);
+  } finally {
+    second.stop();
+  }
+
+  assert.equal((await api('DELETE', `/api/workspaces/${ws.id}`)).status, 204);
+  assert.equal((await getSession(created.data.session.id))?.workspaceId, null);
+});
+
+test('a session in its own worktree runs on a new branch in the same subfolder, and removal can delete it', async () => {
+  const repo = gitRepo();
+  const folder = await api<{ exists: boolean; repo: { root: string; branch: string } | null }>('GET', `/api/folder?path=${encodeURIComponent(join(repo, 'src'))}`);
+  assert.equal(folder.data.repo?.branch, 'main');
+  const plain = await api<{ repo: unknown }>('GET', `/api/folder?path=${encodeURIComponent(home)}`);
+  assert.equal(plain.data.repo, null);
+  const refused = await api<{ error: string }>('POST', '/api/sessions', { cwd: home, command: 'sleep 30', worktree: {} });
+  assert.equal(refused.status, 400);
+  assert.match(refused.data.error, /não é um repositório git/);
+
+  const { data, status } = await api<{ session: SessionInfo }>('POST', '/api/sessions', {
+    cwd: join(repo, 'src'),
+    command: 'pwd; git branch --show-current; sleep 30',
+    name: 'Retry do webhook',
+    worktree: {},
+  });
+  assert.equal(status, 201, JSON.stringify(data));
+  const s = data.session;
+  assert.ok(s.worktree, 'has a worktree');
+  assert.match(s.worktree.branch, /^torre\/retry-do-webhook-/);
+  assert.ok(s.worktree.path.startsWith(join(home, 'worktrees')));
+  assert.equal(s.cwd, join(s.worktree.path, 'src'));
+  assert.ok(existsSync(join(s.worktree.path, 'src', 'a.txt')));
+  await waitForSession(s.id, (x) => x.lastLine === s.worktree!.branch, 'runs on the new branch');
+  // Your checkout is untouched.
+  assert.equal(execFileSync('git', ['-C', repo, 'branch', '--show-current'], { encoding: 'utf8' }).trim(), 'main');
+
+  const taken = await api<{ error: string }>('POST', '/api/sessions', { cwd: repo, command: 'true', worktree: { branch: 'main' } });
+  assert.equal(taken.status, 400, 'a branch checked out elsewhere is refused');
+
+  const removed = await api<{ worktreeKept: string | null }>('DELETE', `/api/sessions/${s.id}?worktree=remove`);
+  assert.equal(removed.data.worktreeKept, null);
+  assert.ok(!existsSync(s.worktree.path), 'worktree folder removed');
+});
+
+test('a worktree with changes not committed is kept when removing', async () => {
+  const repo = gitRepo();
+  const { data } = await api<{ session: SessionInfo }>('POST', '/api/sessions', { cwd: repo, command: 'sleep 30', worktree: { branch: 'feature/x' } });
+  const wt = data.session.worktree!;
+  assert.equal(wt.branch, 'feature/x');
+  writeFileSync(join(wt.path, 'src', 'a.txt'), 'mudou\n');
+  const removed = await api<{ worktreeKept: string | null }>('DELETE', `/api/sessions/${data.session.id}?worktree=remove`);
+  assert.match(removed.data.worktreeKept ?? '', /ficou em .*: tem mudança não commitada\.$/);
+  assert.ok(existsSync(wt.path));
+});
+
+test('the timeline records start, waiting with the question, your answer and the end', async () => {
+  const id = await createSession("sleep 1; printf 'Continuar? [y/N] '; read r; echo r=$r; sleep 1.5; exit 3");
+  const s = await waitForSession(id, (s) => s.state === 'waiting' && (s.prompt?.options.length ?? 0) > 0, 'waiting with options');
+  assert.equal((await api('POST', `/api/sessions/${id}/reply`, { option: 0, label: s.prompt!.options[0]!.label })).status, 204);
+  await waitForSession(id, (s) => s.state === 'failed', 'exit 3');
+  const { data } = await api<{ events: TimelineEvent[] }>('GET', `/api/sessions/${id}/timeline`);
+  const kinds = data.events.map((e) => e.kind);
+  assert.equal(kinds[0], 'created');
+  const waiting = data.events.find((e) => e.kind === 'waiting');
+  assert.match(waiting?.text ?? '', /Continuar\?/);
+  assert.equal(data.events.find((e) => e.kind === 'answered')?.text, 'Sim');
+  assert.equal(data.events.at(-1)?.kind, 'exited');
+  assert.equal(data.events.at(-1)?.text, 'código 3');
+  assert.ok(data.events.every((e) => !/r=y/.test(e.text ?? '')), 'terminal output is not stored');
+});
+
+async function waitFor(cond: () => boolean, what: string, ms = 8000, refresh?: () => Promise<void>): Promise<void> {
+  const end = Date.now() + ms;
+  for (;;) {
+    await refresh?.();
+    if (cond()) return;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+test('files: what a session changed, its diff, and nothing outside the list', async () => {
+  const folder = join(home, 'pasta-' + Math.random().toString(36).slice(2, 8));
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'velho.txt'), 'x\n');
+  await new Promise((r) => setTimeout(r, 30));
+  const { data } = await api<{ session: SessionInfo }>('POST', '/api/sessions', { cwd: folder, command: "printf 'oi\\n' > novo.txt; sleep 30" });
+  const id = data.session.id;
+  let files: FilesResponse | null = null;
+  for (let i = 0; i < 40 && !files?.files.length; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    files = (await api<FilesResponse>('GET', `/api/sessions/${id}/files`)).data;
+  }
+  assert.equal(files!.mode, 'folder');
+  assert.deepEqual(files!.files.map((f) => [f.path, f.op, f.added]), [['novo.txt', 'added', 1]]);
+  const diff = await api<FileDiff>('GET', `/api/sessions/${id}/diff?path=novo.txt`);
+  assert.equal(diff.data.kind, 'diff');
+  assert.match(diff.data.text, /^\+oi$/m);
+  const outside = await api<{ error: string }>('GET', `/api/sessions/${id}/diff?path=${encodeURIComponent('velho.txt')}`);
+  assert.equal(outside.status, 400);
+  const baseline = join(home, 'baselines', id + '.gz');
+  assert.ok(existsSync(baseline));
+  await api('DELETE', `/api/sessions/${id}`);
+  assert.ok(!existsSync(baseline), 'start list deleted with the session');
+});
+
+test('media: served with byte ranges, sandboxed, only for changed files', async () => {
+  const folder = join(home, 'midia-' + Math.random().toString(36).slice(2, 8));
+  mkdirSync(folder);
+  await new Promise((r) => setTimeout(r, 30));
+  const { data } = await api<{ session: SessionInfo }>('POST', '/api/sessions', { cwd: folder, command: 'sleep 30' });
+  writeFileSync(join(folder, 'clipe.mp4'), Buffer.from('0123456789'));
+  const url = `${base}/api/sessions/${data.session.id}/media?path=clipe.mp4`;
+  const whole = await fetch(url, { headers: { Cookie: cookie() } });
+  assert.equal(whole.status, 200);
+  assert.equal(whole.headers.get('content-type'), 'video/mp4');
+  assert.match(whole.headers.get('content-security-policy') ?? '', /sandbox/);
+  assert.equal(await whole.text(), '0123456789');
+  const part = await fetch(url, { headers: { Cookie: cookie(), Range: 'bytes=2-5' } });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), 'bytes 2-5/10');
+  assert.equal(await part.text(), '2345');
+  const tail = await fetch(url, { headers: { Cookie: cookie(), Range: 'bytes=-3' } });
+  assert.equal(await tail.text(), '789');
+  const bad = await fetch(url, { headers: { Cookie: cookie(), Range: 'bytes=20-' } });
+  assert.equal(bad.status, 416);
+  const other = await fetch(`${base}/api/sessions/${data.session.id}/media?path=${encodeURIComponent('../../etc/hosts')}`, { headers: { Cookie: cookie() } });
+  assert.equal(other.status, 400);
+  const noAuth = await fetch(url);
+  assert.equal(noAuth.status, 401);
+  await api('DELETE', `/api/sessions/${data.session.id}`);
+});
+
+test('a shell beside a session opens where that session is now, in its workspace; exit closes it; clear wipes history', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'torre-beside-')));
+  mkdirSync(join(dir, 'sub'));
+  const ws = await api<{ workspace: { id: string } }>('POST', '/api/workspaces', { name: 'Lado', root: dir });
+  const first = await api<{ session: SessionInfo }>('POST', '/api/sessions', { cwd: dir, command: '', workspaceId: ws.data.workspace.id });
+  const a = first.data.session;
+  assert.equal(a.name, basename(dir), 'a shell is named after its folder');
+  await api('POST', `/api/sessions/${a.id}/reply`, { text: 'cd sub' });
+  const real = join(dir, 'sub');
+  let beside: SessionInfo | undefined;
+  await waitFor(() => beside?.cwd === real, 'shell beside, in the folder the first one moved to', 8000, async () => {
+    beside = (await api<{ session: SessionInfo }>('POST', '/api/sessions', { cwd: '/', beside: a.id })).data.session;
+    if (beside.cwd !== real) await api('DELETE', `/api/sessions/${beside.id}`);
+  });
+  assert.equal(beside!.name, 'sub');
+  const moved = await waitForSession(a.id, (s) => s.folder === real, 'first shell follows its cd');
+  assert.equal(moved.name, 'sub', 'an unnamed shell is named after the folder it is in now');
+  assert.equal(moved.cwd, dir, 'cwd stays where it started');
+  assert.equal(beside!.workspaceId, ws.data.workspace.id);
+  const unknown = await api<{ error: string }>('POST', '/api/sessions', { cwd: '/', beside: 'snope' });
+  assert.equal(unknown.status, 400);
+
+  // Clear: the scrollback goes, the shell stays.
+  const term = new WebSocket(`ws://127.0.0.1:${cfg.port}/ws/term/${beside!.id}`, { headers: { Cookie: cookie(), Origin: base } });
+  let screen = '';
+  term.on('message', (data, isBinary) => {
+    if (isBinary) screen += data.toString();
+  });
+  await new Promise((r) => term.on('open', r));
+  term.send(JSON.stringify({ t: 'resize', cols: 80, rows: 10 }));
+  term.send(JSON.stringify({ t: 'input', data: 'for i in $(seq 1 40); do echo linha-$i; done\r' }));
+  await waitFor(() => screen.includes('linha-40'), 'output');
+  term.send(JSON.stringify({ t: 'clear' }));
+  await new Promise((r) => setTimeout(r, 600));
+  const history = await tmux(cfg.tmux, ['capture-pane', '-p', '-S', '-200', '-t', '=' + beside!.id + ':']);
+  assert.ok(!history.includes('linha-1\n'), 'history cleared');
+  term.close();
+
+  // exit closes a plain shell: it leaves the list instead of staying as "Pronta".
+  await api('POST', `/api/sessions/${beside!.id}/reply`, { text: 'exit' });
+  let gone = false;
+  await waitFor(() => gone, 'shell removed after exit', 8000, async () => {
+    gone = !(await getSession(beside!.id));
+  });
+  await api('DELETE', `/api/sessions/${a.id}`);
+  await api('DELETE', `/api/workspaces/${ws.data.workspace.id}`);
+});
+
+test('rename and move a session; a renamed shell keeps its name after cd', async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'torre-rename-')));
+  const ws = (await api<{ workspace: Workspace }>('POST', '/api/workspaces', { name: 'Destino', root: dir })).data.workspace;
+  const s = (await api<{ session: SessionInfo }>('POST', '/api/sessions', { cwd: dir, command: '' })).data.session;
+  const renamed = await api<{ session: SessionInfo }>('PATCH', `/api/sessions/${s.id}`, { name: '  Build   do app ' });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.data.session.name, 'Build do app');
+  assert.equal((await api('PATCH', `/api/sessions/${s.id}`, { name: '   ' })).status, 400);
+  assert.equal((await api('PATCH', `/api/sessions/${s.id}`, { workspaceId: 'wnope' })).status, 400);
+  const moved = await api<{ session: SessionInfo }>('PATCH', `/api/sessions/${s.id}`, { workspaceId: ws.id });
+  assert.equal(moved.data.session.workspaceId, ws.id);
+  assert.equal(moved.data.session.name, 'Build do app', 'moving keeps the name');
+  assert.equal(store.session(s.id)?.workspaceId, ws.id, 'saved');
+  await api('POST', `/api/sessions/${s.id}/reply`, { text: 'cd /' });
+  const after = await waitForSession(s.id, (x) => x.folder === '/', 'cd');
+  assert.equal(after.name, 'Build do app', 'a name you gave stays');
+  const out = await api<{ session: SessionInfo }>('PATCH', `/api/sessions/${s.id}`, { workspaceId: null });
+  assert.equal(out.data.session.workspaceId, null);
+  assert.equal((await api('PATCH', '/api/sessions/snope', { name: 'x' })).status, 400);
+  await api('DELETE', `/api/sessions/${s.id}`);
+  await api('DELETE', `/api/workspaces/${ws.id}`);
+});
+
+test('pick-folder asks the picker on this machine and returns its answer; cancel is null', async () => {
+  pickerAnswer = '/tmp/escolhida';
+  const r = await api<{ path: string | null }>('POST', '/api/pick-folder', { start: '~/Documents' });
+  assert.equal(r.data.path, '/tmp/escolhida');
+  assert.equal(pickerStarts.at(-1), join(homedir(), 'Documents'));
+  pickerAnswer = null;
+  assert.equal((await api<{ path: string | null }>('POST', '/api/pick-folder', {})).data.path, null);
+  assert.equal(pickerStarts.at(-1), null);
+  const foreign = await fetch(`${base}/api/pick-folder`, { method: 'POST', headers: { Cookie: cookie(), Origin: 'http://evil.example', 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(foreign.status, 403, 'other sites cannot open the dialog');
+});

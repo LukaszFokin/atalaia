@@ -1,0 +1,161 @@
+import { chmodSync, existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import type { TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
+
+/**
+ * What Torre remembers between runs, in SQLite (~/.torre/torre.db, readable only by you).
+ * Terminal contents are never stored: only session facts, states and the questions asked.
+ */
+export interface SessionRecord {
+  id: string;
+  name: string;
+  cwd: string;
+  command: string;
+  createdAt: number;
+  workspaceId: string | null;
+  worktree: string | null;
+  worktreeRoot: string | null;
+  branch: string | null;
+  unseen: boolean;
+}
+
+const MAX_EVENTS_PER_SESSION = 500;
+
+export class Store {
+  private db: DatabaseSync;
+
+  constructor(path: string) {
+    const fresh = path !== ':memory:' && !existsSync(path);
+    this.db = new DatabaseSync(path);
+    if (fresh) chmodSync(path, 0o600);
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS workspaces (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, root TEXT NOT NULL, color TEXT NOT NULL, created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, cwd TEXT NOT NULL, command TEXT NOT NULL,
+        created_at INTEGER NOT NULL, workspace_id TEXT, worktree TEXT, worktree_root TEXT, branch TEXT,
+        unseen INTEGER NOT NULL DEFAULT 0, ended_at INTEGER, exit_code INTEGER, removed_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT
+      );
+      CREATE INDEX IF NOT EXISTS events_by_session ON events (session_id, id);
+      CREATE TABLE IF NOT EXISTS baselines (session_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS logins (hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+    `);
+  }
+
+  /** How a session's folder was at its start (see changes.ts), as JSON. */
+  saveBaseline(sessionId: string, data: unknown): void {
+    this.db.prepare('INSERT OR REPLACE INTO baselines (session_id, data) VALUES (?, ?)').run(sessionId, JSON.stringify(data));
+  }
+
+  baseline<T>(sessionId: string): T | null {
+    const row = this.db.prepare('SELECT data FROM baselines WHERE session_id = ?').get(sessionId) as { data: string } | undefined;
+    return row ? (JSON.parse(row.data) as T) : null;
+  }
+
+  removeBaseline(sessionId: string): void {
+    this.db.prepare('DELETE FROM baselines WHERE session_id = ?').run(sessionId);
+  }
+
+  /** Browser logins, by hash of the cookie (see auth.ts). */
+  addLogin(hash: string, createdAt: number, expiresAt: number): void {
+    this.db.prepare('INSERT OR REPLACE INTO logins (hash, created_at, expires_at) VALUES (?, ?, ?)').run(hash, createdAt, expiresAt);
+  }
+
+  loginExpiry(hash: string): number | null {
+    const row = this.db.prepare('SELECT expires_at AS e FROM logins WHERE hash = ?').get(hash) as { e: number } | undefined;
+    return row ? row.e : null;
+  }
+
+  removeLogin(hash: string): void {
+    this.db.prepare('DELETE FROM logins WHERE hash = ?').run(hash);
+  }
+
+  /** Drops expired logins, and all but the newest `keep` (each link opened makes one). */
+  pruneLogins(now: number, keep = 50): void {
+    this.db.prepare('DELETE FROM logins WHERE expires_at <= ?').run(now);
+    this.db.prepare('DELETE FROM logins WHERE hash NOT IN (SELECT hash FROM logins ORDER BY created_at DESC LIMIT ?)').run(keep);
+  }
+
+  close(): void {
+    if (this.db.isOpen) this.db.close();
+  }
+
+  workspaces(): Workspace[] {
+    return this.db
+      .prepare('SELECT id, name, root, color, created_at AS createdAt FROM workspaces ORDER BY created_at')
+      .all() as unknown as Workspace[];
+  }
+
+  addWorkspace(w: Workspace): void {
+    this.db.prepare('INSERT INTO workspaces (id, name, root, color, created_at) VALUES (?, ?, ?, ?, ?)').run(w.id, w.name, w.root, w.color, w.createdAt);
+  }
+
+  removeWorkspace(id: string): void {
+    this.db.prepare('UPDATE sessions SET workspace_id = NULL WHERE workspace_id = ?').run(id);
+    this.db.prepare('DELETE FROM workspaces WHERE id = ?').run(id);
+  }
+
+  saveSession(r: SessionRecord): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO sessions (id, name, cwd, command, created_at, workspace_id, worktree, worktree_root, branch, unseen)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(r.id, r.name, r.cwd, r.command, r.createdAt, r.workspaceId, r.worktree, r.worktreeRoot, r.branch, r.unseen ? 1 : 0);
+  }
+
+  session(id: string): SessionRecord | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT id, name, cwd, command, created_at AS createdAt, workspace_id AS workspaceId, worktree,
+                worktree_root AS worktreeRoot, branch, unseen FROM sessions WHERE id = ?`,
+      )
+      .get(id) as (Omit<SessionRecord, 'unseen'> & { unseen: number }) | undefined;
+    return row ? { ...row, unseen: row.unseen === 1 } : undefined;
+  }
+
+  updateSession(id: string, r: { name: string; workspaceId: string | null }): void {
+    this.db.prepare('UPDATE sessions SET name = ?, workspace_id = ? WHERE id = ?').run(r.name, r.workspaceId, id);
+  }
+
+  setUnseen(id: string, unseen: boolean): void {
+    this.db.prepare('UPDATE sessions SET unseen = ? WHERE id = ?').run(unseen ? 1 : 0, id);
+  }
+
+  setEnded(id: string, at: number, code: number | null): void {
+    this.db.prepare('UPDATE sessions SET ended_at = ?, exit_code = ? WHERE id = ?').run(at, code, id);
+  }
+
+  setRemoved(id: string, at: number): void {
+    this.db.prepare('UPDATE sessions SET removed_at = ? WHERE id = ?').run(at, id);
+  }
+
+  /** Folders sessions were started in, most recent first. */
+  recentFolders(limit = 6): string[] {
+    const rows = this.db
+      .prepare('SELECT cwd, MAX(created_at) AS last FROM sessions WHERE worktree IS NULL GROUP BY cwd ORDER BY last DESC LIMIT ?')
+      .all(limit) as { cwd: string }[];
+    return rows.map((r) => r.cwd);
+  }
+
+  /** Adds an event unless it repeats the previous one. */
+  addEvent(sessionId: string, at: number, kind: TimelineEvent['kind'], text: string | null = null): void {
+    const last = this.db.prepare('SELECT kind, text FROM events WHERE session_id = ? ORDER BY id DESC LIMIT 1').get(sessionId) as
+      | { kind: string; text: string | null }
+      | undefined;
+    if (last && last.kind === kind && last.text === text) return;
+    this.db.prepare('INSERT INTO events (session_id, at, kind, text) VALUES (?, ?, ?, ?)').run(sessionId, at, kind, text);
+    this.db
+      .prepare('DELETE FROM events WHERE session_id = ? AND id <= (SELECT id FROM events WHERE session_id = ? ORDER BY id DESC LIMIT 1 OFFSET ?)')
+      .run(sessionId, sessionId, MAX_EVENTS_PER_SESSION);
+  }
+
+  events(sessionId: string): TimelineEvent[] {
+    return this.db.prepare('SELECT at, kind, text FROM events WHERE session_id = ? ORDER BY id').all(sessionId) as unknown as TimelineEvent[];
+  }
+}

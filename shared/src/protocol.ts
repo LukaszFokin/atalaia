@@ -1,0 +1,170 @@
+// Types shared by the daemon and the web app. Type-only: nothing here exists at runtime.
+
+export type SessionStatus = 'running' | 'exited';
+
+/**
+ * What a session is doing, as the overview shows it.
+ * working: output is coming. idle: quiet. waiting: the program asked for you (bell or notification).
+ * done / failed: the program ended (failed = non-zero exit code).
+ */
+export type SessionState = 'working' | 'idle' | 'waiting' | 'done' | 'failed';
+
+export interface SessionInfo {
+  id: string;
+  name: string;
+  /** The folder it started in (what "Arquivos" compares against). */
+  cwd: string;
+  /** The folder its program is in now: follows cd. */
+  folder: string;
+  command: string;
+  createdAt: number;
+  status: SessionStatus;
+  exitCode: number | null;
+  state: SessionState;
+  /** When the session entered its current state (ms since epoch). */
+  stateSince: number;
+  /** Something happened (asked for you, stopped after work, ended) that you have not looked at yet. */
+  unseen: boolean;
+  /** Last line with words on the screen. */
+  lastLine: string;
+  /** What the program said when it asked for you, if anything. */
+  notice: string | null;
+  /** When waiting: 'ask' (a question or permission) or 'turn' (an agent finished and it is your move). */
+  waitReason: 'ask' | 'turn' | null;
+  /** When waiting on a question shown on screen: the question and the choices it offers. */
+  prompt: { question: string; options: { label: string }[] } | null;
+  workspaceId: string | null;
+  /** Set when the session runs in its own git worktree. */
+  worktree: { path: string; branch: string } | null;
+}
+
+/** A named group of sessions with a home folder, e.g. "Fábrica" or "Pagamentos". */
+export interface Workspace {
+  id: string;
+  name: string;
+  root: string;
+  color: string;
+  createdAt: number;
+}
+
+export interface CreateWorkspaceRequest {
+  name: string;
+  root: string;
+}
+
+/** One line of a session's history. Terminal contents are never kept, only what happened. */
+export interface TimelineEvent {
+  at: number;
+  kind: 'created' | 'working' | 'waiting' | 'turn' | 'answered' | 'message' | 'exited' | 'removed';
+  text: string | null;
+}
+
+/** A file that changed since the session started. Paths are relative to FilesResponse.root. */
+export interface FileChange {
+  path: string;
+  /** For a rename, the path it had before. */
+  oldPath: string | null;
+  op: 'added' | 'modified' | 'deleted' | 'renamed';
+  /** Lines added and removed; null when unknown (binary, or a folder without git). */
+  added: number | null;
+  removed: number | null;
+  /** Size now in bytes; null when deleted. */
+  size: number | null;
+  binary: boolean;
+  /** Already changed (not committed) when the session started, so not necessarily the session's work. */
+  before: boolean;
+}
+
+/**
+ * What changed in a session's folder since it started.
+ * git: compared with the commit checked out at the start (committed work included).
+ * folder (no git): compared with the list of files at the start, and modification times.
+ */
+export interface FilesResponse {
+  mode: 'git' | 'folder';
+  root: string;
+  since: number;
+  /** git: short id of the commit compared with. */
+  base: string | null;
+  branch: string | null;
+  files: FileChange[];
+  /** The folder was too big to look at whole; the list may miss files. */
+  truncated: boolean;
+}
+
+/** One file's change. diff: unified diff. text: content now (no earlier version to compare with). */
+export interface FileDiff {
+  path: string;
+  kind: 'diff' | 'text' | 'binary' | 'deleted' | 'empty';
+  text: string;
+  /** Cut to the first part because it is big. */
+  truncated: boolean;
+}
+
+/** Answer to "is this folder in a git repository?", for the launcher's worktree option. */
+export interface FolderInfo {
+  exists: boolean;
+  repo: { root: string; branch: string } | null;
+}
+
+/**
+ * A quick answer from the overview. `option` picks a choice of the prompt; `label` must still match
+ * it, so an answer meant for an old question is never typed into a new one.
+ */
+export type ReplyRequest = { text: string } | { option: number; label: string };
+
+export interface CreateSessionRequest {
+  name?: string;
+  cwd: string;
+  /** Empty means an interactive login shell. */
+  command?: string;
+  workspaceId?: string | null;
+  /** Run in a new git worktree of the folder's repository, on this branch (default torre/<name>). */
+  worktree?: { branch?: string } | null;
+  /** First message for an agent (claude, codex), passed on its command line. */
+  message?: string;
+  /** Open beside this session: in the folder it is in now, and in its workspace. Overrides cwd. */
+  beside?: string;
+}
+
+/** Rename a session or move it to another workspace (null: no workspace). */
+export interface UpdateSessionRequest {
+  name?: string;
+  workspaceId?: string | null;
+}
+
+/** Messages the browser sends on /ws/term/:id (text frames). */
+export type TermClientMessage =
+  | { t: 'input'; data: string }
+  | { t: 'resize'; cols: number; rows: number }
+  /** Whether the person can see this terminal right now (tab visible and window focused). */
+  | { t: 'visible'; value: boolean }
+  /** Clear the screen and the scrollback, like ⌘K in Terminal. */
+  | { t: 'clear' };
+
+/**
+ * Messages the daemon sends on /ws/term/:id.
+ * Terminal output travels as binary frames (raw bytes); these are the text frames.
+ */
+export type TermServerMessage =
+  | { t: 'exited'; code: number | null }
+  | { t: 'error'; message: string };
+
+/** Something worth interrupting you for. */
+export interface Notice {
+  sessionId: string;
+  title: string;
+  body: string;
+  kind: 'waiting' | 'turn' | 'stopped' | 'done' | 'failed';
+}
+
+/** Messages the daemon sends on /ws/events. */
+export type EventsServerMessage =
+  | { t: 'sessions'; sessions: SessionInfo[] }
+  | { t: 'workspaces'; workspaces: Workspace[]; recentFolders: string[] }
+  | ({ t: 'notify' } & Notice);
+
+/** Messages the browser sends on /ws/events. */
+export type EventsClientMessage =
+  /** This page shows system notifications itself, so the daemon need not. */
+  { t: 'notifications'; enabled: boolean };

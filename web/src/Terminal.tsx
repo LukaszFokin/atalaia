@@ -1,0 +1,249 @@
+import { FitAddon } from '@xterm/addon-fit';
+import { SearchAddon } from '@xterm/addon-search';
+import { Terminal as XTerm } from '@xterm/xterm';
+import '@xterm/xterm/css/xterm.css';
+import { useEffect, useRef, useState } from 'react';
+import type { TermClientMessage, TermServerMessage } from '../../shared/src/protocol.ts';
+import { wsUrl } from './api.ts';
+import { isAppShortcut } from './keys.ts';
+
+interface Props {
+  sessionId: string;
+  /** The pane that gets the keyboard; only it answers clear and find. */
+  focused: boolean;
+  /** You clicked or tabbed into this terminal. */
+  onFocus?: () => void;
+  onExited?: (code: number | null) => void;
+}
+
+/** Ask the focused terminal to clear or to open its search (sent by the shortcuts in App). */
+export type TermCommand = 'clear' | 'find' | 'focus';
+export function termCommand(cmd: TermCommand): void {
+  window.dispatchEvent(new CustomEvent<TermCommand>('torre:term', { detail: cmd }));
+}
+
+const SEARCH_COLORS = {
+  matchBackground: '#3a3216',
+  matchOverviewRuler: '#d29922',
+  activeMatchBackground: '#7a5a12',
+  activeMatchColorOverviewRuler: '#f0b429',
+};
+
+/** A live terminal bound to one session. Remount (key) to switch sessions. */
+export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
+  const host = useRef<HTMLDivElement>(null);
+  const exitedRef = useRef(onExited);
+  exitedRef.current = onExited;
+  const focusRef = useRef(onFocus);
+  focusRef.current = onFocus;
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
+  const termRef = useRef<XTerm | null>(null);
+  const searchRef = useRef<SearchAddon | null>(null);
+  const sendRef = useRef<(msg: TermClientMessage) => void>(() => {});
+  const [finding, setFinding] = useState(false);
+
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return;
+    const term = new XTerm({
+      fontFamily: '"SF Mono", Menlo, Monaco, monospace',
+      fontSize: 13,
+      lineHeight: 1.2,
+      cursorBlink: true,
+      scrollback: 5000,
+      allowProposedApi: true, // search highlights use decorations
+      theme: {
+        background: '#0a0c0f',
+        foreground: '#c9ced6',
+        cursor: '#e8eaed',
+        selectionBackground: '#26324a',
+      },
+    });
+    const fit = new FitAddon();
+    const search = new SearchAddon();
+    term.loadAddon(fit);
+    term.loadAddon(search);
+    term.open(el);
+    fit.fit();
+    // Torre's own shortcuts (⌥T, ⌘K…) are handled by the page; the terminal must not type them.
+    term.attachCustomKeyEventHandler((e) => !isAppShortcut(e));
+    termRef.current = term;
+    searchRef.current = search;
+
+    const ws = new WebSocket(wsUrl(`/ws/term/${sessionId}`));
+    ws.binaryType = 'arraybuffer';
+    // Keys typed before the connection opens (right after ⌥T, say) wait for it instead of being lost.
+    let early: string[] = [];
+    const send = (msg: TermClientMessage) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+      else if (msg.t === 'input' && ws.readyState === WebSocket.CONNECTING) early.push(msg.data);
+    };
+    sendRef.current = send;
+    // Tell the daemon whether you can see this terminal: it only notifies about sessions you are not watching.
+    const visible = () => document.visibilityState === 'visible' && document.hasFocus();
+    let lastVisible: boolean | null = null;
+    const reportVisible = () => {
+      const v = visible();
+      if (v === lastVisible) return;
+      lastVisible = v;
+      send({ t: 'visible', value: v });
+    };
+    ws.onopen = () => {
+      send({ t: 'resize', cols: term.cols, rows: term.rows });
+      if (early.length) send({ t: 'input', data: early.join('') });
+      early = [];
+      if (focusedRef.current) term.focus();
+      reportVisible();
+    };
+    document.addEventListener('visibilitychange', reportVisible);
+    window.addEventListener('focus', reportVisible);
+    window.addEventListener('blur', reportVisible);
+    ws.onmessage = (ev) => {
+      if (ev.data instanceof ArrayBuffer) {
+        term.write(new Uint8Array(ev.data));
+        return;
+      }
+      const msg = JSON.parse(String(ev.data)) as TermServerMessage;
+      if (msg.t === 'exited') exitedRef.current?.(msg.code);
+      if (msg.t === 'error') term.write(`\r\n\x1b[31m${msg.message}\x1b[0m\r\n`);
+    };
+    ws.onclose = () => term.write('\r\n\x1b[90m[conexão encerrada]\x1b[0m\r\n');
+
+    const dataSub = term.onData((data) => send({ t: 'input', data }));
+    const onTextareaFocus = () => focusRef.current?.();
+    term.textarea?.addEventListener('focus', onTextareaFocus);
+
+    let pending: number | undefined;
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(pending);
+      pending = window.setTimeout(() => {
+        const before = `${term.cols}x${term.rows}`;
+        fit.fit();
+        if (`${term.cols}x${term.rows}` !== before) send({ t: 'resize', cols: term.cols, rows: term.rows });
+      }, 60);
+    });
+    observer.observe(el);
+
+    return () => {
+      document.removeEventListener('visibilitychange', reportVisible);
+      window.removeEventListener('focus', reportVisible);
+      window.removeEventListener('blur', reportVisible);
+      term.textarea?.removeEventListener('focus', onTextareaFocus);
+      observer.disconnect();
+      window.clearTimeout(pending);
+      dataSub.dispose();
+      ws.onclose = null;
+      ws.close();
+      term.dispose();
+      termRef.current = null;
+      searchRef.current = null;
+      sendRef.current = () => {};
+    };
+  }, [sessionId]);
+
+  // The focused pane takes the keyboard.
+  useEffect(() => {
+    if (focused && !finding) termRef.current?.focus();
+  }, [focused, finding]);
+
+  // Clear and find go to the focused terminal only.
+  useEffect(() => {
+    if (!focused) return;
+    const onCommand = (e: Event) => {
+      const cmd = (e as CustomEvent<TermCommand>).detail;
+      if (cmd === 'clear') {
+        termRef.current?.clear();
+        sendRef.current({ t: 'clear' });
+      } else if (cmd === 'find') {
+        setFinding(true);
+      } else if (cmd === 'focus') {
+        termRef.current?.focus();
+      }
+    };
+    window.addEventListener('torre:term', onCommand);
+    return () => window.removeEventListener('torre:term', onCommand);
+  }, [focused]);
+
+  return (
+    <div className="term-box">
+      <div ref={host} className="term-host" />
+      {finding && searchRef.current && (
+        <FindBar
+          search={searchRef.current}
+          onClose={() => {
+            searchRef.current?.clearDecorations();
+            termRef.current?.clearSelection();
+            setFinding(false);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Search the scrollback: Enter goes to older matches, Shift-Enter to newer ones, Esc closes. */
+function FindBar({ search, onClose }: { search: SearchAddon; onClose: () => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const [result, setResult] = useState<{ index: number; count: number } | null>(null);
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.select();
+    // Again after the frame: the terminal may grab the keyboard back while the key is still down.
+    const raf = requestAnimationFrame(() => input.current?.focus());
+    const sub = search.onDidChangeResults(({ resultIndex, resultCount }) => setResult({ index: resultIndex, count: resultCount }));
+    return () => {
+      cancelAnimationFrame(raf);
+      sub.dispose();
+    };
+  }, [search]);
+  // Re-focus the field when ⌘F is pressed again while it is open.
+  useEffect(() => {
+    const again = (e: Event) => {
+      if ((e as CustomEvent<TermCommand>).detail === 'find') input.current?.select();
+    };
+    window.addEventListener('torre:term', again);
+    return () => window.removeEventListener('torre:term', again);
+  }, []);
+  const opts = { decorations: SEARCH_COLORS };
+  // Newest output is at the bottom, so searching starts there and Enter walks up to older lines.
+  const find = (q: string, dir: 'up' | 'down') => {
+    if (!q) {
+      search.clearDecorations();
+      setResult(null);
+      return;
+    }
+    if (dir === 'up') search.findPrevious(q, opts);
+    else search.findNext(q, opts);
+  };
+  const label = !query ? '' : !result || result.count === 0 ? 'nada' : result.index < 0 ? `${result.count}+` : `${result.index + 1} de ${result.count}`;
+  return (
+    <div className="find-bar" role="search">
+      <input
+        ref={input}
+        value={query}
+        placeholder="Buscar no terminal"
+        aria-label="Buscar no terminal"
+        spellCheck={false}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          find(e.target.value, 'up');
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            onClose();
+          } else if (e.key === 'Enter') {
+            e.preventDefault();
+            find(query, e.shiftKey ? 'down' : 'up');
+          }
+        }}
+      />
+      <span className="find-count muted" aria-live="polite">{label}</span>
+      <button className="btn quiet small" onClick={() => find(query, 'up')} title="Mais antigo (Enter)" aria-label="Mais antigo">↑</button>
+      <button className="btn quiet small" onClick={() => find(query, 'down')} title="Mais novo (Shift-Enter)" aria-label="Mais novo">↓</button>
+      <button className="btn quiet small" onClick={onClose} title="Fechar (Esc)" aria-label="Fechar busca">✕</button>
+    </div>
+  );
+}

@@ -1,0 +1,140 @@
+// The terminals on screen, as a tree of splits: each split cuts its space in half, side by side
+// ('v', a vertical line between them) or one above the other ('h'). At most MAX_PANES terminals.
+// Kept in localStorage across reloads.
+
+export type Dir = 'v' | 'h';
+export type Node = { t: 'pane'; id: string } | { t: 'split'; dir: Dir; a: Node; b: Node };
+export interface Layout {
+  root: Node | null;
+  /** The session whose pane has the keyboard. */
+  focus: string | null;
+}
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export const MAX_PANES = 4;
+const KEY = 'torre.layout';
+
+/** The sessions on screen, in reading order (left to right, top to bottom). */
+export function leaves(n: Node | null): string[] {
+  if (!n) return [];
+  return n.t === 'pane' ? [n.id] : [...leaves(n.a), ...leaves(n.b)];
+}
+
+/** Where each pane goes, in percent of the whole area. */
+export function rects(n: Node | null, r: Rect = { x: 0, y: 0, w: 100, h: 100 }, out = new Map<string, Rect>()): Map<string, Rect> {
+  if (!n) return out;
+  if (n.t === 'pane') {
+    out.set(n.id, r);
+    return out;
+  }
+  if (n.dir === 'v') {
+    rects(n.a, { ...r, w: r.w / 2 }, out);
+    rects(n.b, { ...r, x: r.x + r.w / 2, w: r.w / 2 }, out);
+  } else {
+    rects(n.a, { ...r, h: r.h / 2 }, out);
+    rects(n.b, { ...r, y: r.y + r.h / 2, h: r.h / 2 }, out);
+  }
+  return out;
+}
+
+function map(n: Node, f: (leaf: { t: 'pane'; id: string }) => Node): Node {
+  return n.t === 'pane' ? f(n) : { ...n, a: map(n.a, f), b: map(n.b, f) };
+}
+
+/**
+ * Show a session. Already on screen: it gets the keyboard. With `split`, the focused pane is cut in
+ * two and the session goes in the new half. Otherwise it takes the focused pane's place.
+ */
+export function place(l: Layout, id: string, split: Dir | null): Layout {
+  const ids = leaves(l.root);
+  if (ids.includes(id)) return { ...l, focus: id };
+  if (!l.root) return { root: { t: 'pane', id }, focus: id };
+  const target = l.focus && ids.includes(l.focus) ? l.focus : ids[0]!;
+  if (split && ids.length < MAX_PANES) {
+    return { root: map(l.root, (p) => (p.id === target ? { t: 'split', dir: split, a: p, b: { t: 'pane', id } } : p)), focus: id };
+  }
+  return { root: map(l.root, (p) => (p.id === target ? { t: 'pane', id } : p)), focus: id };
+}
+
+function without(n: Node, id: string): Node | null {
+  if (n.t === 'pane') return n.id === id ? null : n;
+  const a = without(n.a, id);
+  const b = without(n.b, id);
+  if (!a) return b;
+  if (!b) return a;
+  return { ...n, a, b };
+}
+
+/** Take a pane off the screen; its half goes to its neighbour, and so does the keyboard. */
+export function unplace(l: Layout, id: string): Layout {
+  const ids = leaves(l.root);
+  const i = ids.indexOf(id);
+  if (i < 0 || !l.root) return l;
+  const root = without(l.root, id);
+  const left = leaves(root);
+  const focus = l.focus === id ? left[Math.min(i, left.length - 1)] ?? null : l.focus;
+  return { root, focus };
+}
+
+function valid(n: unknown, depth = 0): n is Node {
+  if (!n || typeof n !== 'object' || depth > MAX_PANES) return false;
+  const x = n as Record<string, unknown>;
+  if (x.t === 'pane') return typeof x.id === 'string';
+  return x.t === 'split' && (x.dir === 'v' || x.dir === 'h') && valid(x.a, depth + 1) && valid(x.b, depth + 1);
+}
+
+/** A saved layout; the older flat list of panes becomes side-by-side splits. */
+export function parseLayout(text: string | null): Layout {
+  try {
+    const l = JSON.parse(text ?? '') as { root?: unknown; panes?: unknown; focus?: unknown };
+    let root: Node | null = null;
+    if (valid(l.root) && leaves(l.root).length <= MAX_PANES) root = l.root;
+    else if (Array.isArray(l.panes) && l.panes.every((p) => typeof p === 'string')) {
+      for (const id of (l.panes as string[]).slice(0, MAX_PANES)) {
+        root = root ? { t: 'split', dir: 'v', a: root, b: { t: 'pane', id } } : { t: 'pane', id };
+      }
+    }
+    const ids = leaves(root);
+    return { root, focus: typeof l.focus === 'string' && ids.includes(l.focus) ? l.focus : ids[0] ?? null };
+  } catch {
+    return { root: null, focus: null };
+  }
+}
+
+export const loadLayout = (): Layout => parseLayout(localStorage.getItem(KEY));
+export const saveLayout = (l: Layout): void => localStorage.setItem(KEY, JSON.stringify(l));
+
+export type Arrow = 'left' | 'right' | 'up' | 'down';
+
+/**
+ * The pane next to `from` in that direction: among the panes on that side that share some of its
+ * edge, the nearest, then the one sharing the most. Null at the edge of the screen.
+ */
+export function neighbour(l: Layout, from: string, dir: Arrow): string | null {
+  const all = rects(l.root);
+  const f = all.get(from);
+  if (!f) return null;
+  const eps = 0.001;
+  let best: { id: string; dist: number; overlap: number } | null = null;
+  for (const [id, r] of all) {
+    if (id === from) continue;
+    const horizontal = dir === 'left' || dir === 'right';
+    const dist =
+      dir === 'left' ? f.x - (r.x + r.w)
+      : dir === 'right' ? r.x - (f.x + f.w)
+      : dir === 'up' ? f.y - (r.y + r.h)
+      : r.y - (f.y + f.h);
+    if (dist < -eps) continue;
+    const overlap = horizontal
+      ? Math.min(f.y + f.h, r.y + r.h) - Math.max(f.y, r.y)
+      : Math.min(f.x + f.w, r.x + r.w) - Math.max(f.x, r.x);
+    if (overlap <= eps) continue;
+    if (!best || dist < best.dist - eps || (Math.abs(dist - best.dist) <= eps && overlap > best.overlap)) best = { id, dist, overlap };
+  }
+  return best?.id ?? null;
+}

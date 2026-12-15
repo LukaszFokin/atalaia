@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState } from 'react';
+import type {
+  CreateSessionRequest,
+  EventsClientMessage,
+  EventsServerMessage,
+  FileDiff,
+  FilesResponse,
+  FolderInfo,
+  Notice,
+  ReplyRequest,
+  UpdateSessionRequest,
+  SessionInfo,
+  TimelineEvent,
+  Workspace,
+} from '../../shared/src/protocol.ts';
+
+export type Connection = 'connecting' | 'open' | 'closed' | 'unauthorized';
+
+export function wsUrl(path: string): string {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${location.host}${path}`;
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    credentials: 'same-origin',
+  });
+  if (res.status === 204) return undefined as T;
+  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
+  return data;
+}
+
+export const api = {
+  create: (req: CreateSessionRequest) => call<{ session: SessionInfo }>('POST', '/api/sessions', req).then((r) => r.session),
+  kill: (id: string, removeWorktree = false) =>
+    call<{ worktreeKept: string | null }>('DELETE', `/api/sessions/${id}${removeWorktree ? '?worktree=remove' : ''}`),
+  update: (id: string, req: UpdateSessionRequest) => call<{ session: SessionInfo }>('PATCH', `/api/sessions/${id}`, req).then((r) => r.session),
+  /** Opens the Mac's folder dialog; null when you cancel. */
+  pickFolder: (start: string) => call<{ path: string | null }>('POST', '/api/pick-folder', { start }).then((r) => r.path),
+  reply: (id: string, req: ReplyRequest) => call<void>('POST', `/api/sessions/${id}/reply`, req),
+  logout: () => call<void>('POST', '/api/logout'),
+  files: (id: string) => call<FilesResponse>('GET', `/api/sessions/${id}/files`),
+  diff: (id: string, path: string) => call<FileDiff>('GET', `/api/sessions/${id}/diff?path=${encodeURIComponent(path)}`),
+  timeline: (id: string) => call<{ events: TimelineEvent[] }>('GET', `/api/sessions/${id}/timeline`).then((r) => r.events),
+  folder: (path: string) => call<FolderInfo>('GET', `/api/folder?path=${encodeURIComponent(path)}`),
+  createWorkspace: (name: string, root: string) => call<{ workspace: Workspace }>('POST', '/api/workspaces', { name, root }).then((r) => r.workspace),
+  removeWorkspace: (id: string) => call<void>('DELETE', `/api/workspaces/${id}`),
+};
+
+/** Re-render every `ms` so relative times stay current. */
+export function useNow(ms = 10_000): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), ms);
+    return () => window.clearInterval(t);
+  }, [ms]);
+  return now;
+}
+
+export type NotifyPermission = NotificationPermission | 'unsupported';
+
+const notifyPermission = (): NotifyPermission => ('Notification' in window ? Notification.permission : 'unsupported');
+
+/**
+ * Live session list over /ws/events, reconnecting while the daemon restarts.
+ * When this page may show system notifications it tells the daemon, which then sends notices here
+ * instead of showing them through macOS; clicking one opens the session.
+ */
+export function useSessions(onOpen: (id: string) => void): {
+  sessions: SessionInfo[];
+  workspaces: Workspace[];
+  recentFolders: string[];
+  connection: Connection;
+  permission: NotifyPermission;
+  askPermission: () => void;
+} {
+  const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [recentFolders, setRecentFolders] = useState<string[]>([]);
+  const [connection, setConnection] = useState<Connection>('connecting');
+  const [permission, setPermission] = useState<NotifyPermission>(notifyPermission);
+  const wsRef = useRef<WebSocket | null>(null);
+  const openRef = useRef(onOpen);
+  openRef.current = onOpen;
+
+  const announce = () => {
+    const ws = wsRef.current;
+    const msg: EventsClientMessage = { t: 'notifications', enabled: notifyPermission() === 'granted' };
+    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  };
+
+  const askPermission = () => {
+    if (!('Notification' in window)) return;
+    void Notification.requestPermission().then((p) => {
+      setPermission(p);
+      announce();
+    });
+  };
+
+  const show = (n: Notice) => {
+    // While you are looking at this page it already shows what changed.
+    if (document.visibilityState === 'visible' && document.hasFocus()) return;
+    if (notifyPermission() !== 'granted') return;
+    const note = new Notification(n.title, { body: n.body, tag: n.sessionId, silent: true }); // the daemon plays Torre's own sound
+    note.onclick = () => {
+      window.focus();
+      openRef.current(n.sessionId);
+      note.close();
+    };
+  };
+
+  useEffect(() => {
+    let ws: WebSocket | null = null;
+    let retry: number | undefined;
+    let delay = 500;
+    let stopped = false;
+
+    const connect = async () => {
+      // A WebSocket refused at the door gives no status, so ask over HTTP first.
+      const probe = await fetch('/api/sessions', { credentials: 'same-origin' }).catch(() => null);
+      if (stopped) return;
+      if (probe?.status === 401) {
+        setConnection('unauthorized');
+        return;
+      }
+      ws = new WebSocket(wsUrl('/ws/events'));
+      wsRef.current = ws;
+      ws.onopen = () => {
+        delay = 500;
+        announce();
+      };
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(String(ev.data)) as EventsServerMessage;
+        // "open" only once the list is here, so nothing reads an empty list as "every session is gone".
+        if (msg.t === 'sessions') {
+          setSessions(msg.sessions);
+          setConnection('open');
+        }
+        else if (msg.t === 'workspaces') {
+          setWorkspaces(msg.workspaces);
+          setRecentFolders(msg.recentFolders);
+        }
+        else if (msg.t === 'notify') show(msg);
+      };
+      ws.onclose = () => {
+        if (stopped) return;
+        setConnection('closed');
+        retry = window.setTimeout(connect, delay);
+        delay = Math.min(delay * 2, 5000);
+      };
+    };
+    void connect();
+    return () => {
+      stopped = true;
+      window.clearTimeout(retry);
+      ws?.close();
+    };
+  }, []);
+
+  return { sessions, workspaces, recentFolders, connection, permission, askPermission };
+}

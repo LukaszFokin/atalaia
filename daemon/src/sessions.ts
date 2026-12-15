@@ -1,0 +1,685 @@
+import { randomBytes } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { realpath, rm, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, join, relative, resolve } from 'node:path';
+import type { CreateSessionRequest, UpdateSessionRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
+import { Changes, fallbackBaseline, takeBaseline, type Baseline, type Media } from './changes.ts';
+import { addWorktree, GitError, removeWorktree, repoInfo, slug } from './git.ts';
+import type { Store } from './store.ts';
+import { commandToRun } from './adapters.ts';
+import { Activity, findPrompt, lastMeaningfulLine, type ActivityEvent, type ActivityTiming, type ScreenPrompt } from './activity.ts';
+import { ControlClient } from './tmux/control.ts';
+import { quoteArg, toHexKeys } from './tmux/escape.ts';
+import { isNoServer, tmux, type TmuxOptions } from './tmux/server.ts';
+
+/** One browser terminal watching a session. */
+export interface Subscriber {
+  sendBytes(bytes: Buffer): void;
+  sendMessage(msg: TermServerMessage): void;
+}
+
+/** The fixed facts about a session; state comes from Live. */
+type BaseInfo = Pick<SessionInfo, 'id' | 'name' | 'cwd' | 'folder' | 'command' | 'createdAt' | 'status' | 'exitCode'>;
+
+interface Live {
+  info: BaseInfo;
+  paneId: string | null;
+  client: ControlClient | null;
+  /** visible: the person can see this terminal now. */
+  subs: Map<Subscriber, { ready: boolean; visible: boolean }>;
+  activity: Activity;
+  exitedAt: number;
+  /** A shell you did not name: its name follows the folder it is in, like a terminal tab. */
+  autoName: boolean;
+  unseen: boolean;
+  lastLine: string;
+  /** Text of the screen (plus a little history) as of the last capture. Kept in memory only. */
+  screen: string[];
+  /** Question and choices on screen, if any. */
+  prompt: ScreenPrompt | null;
+  /** Time of the last agent hook applied (see adapters.ts). */
+  hookAt: number;
+  /** Output arrived since lastLine was read. */
+  dirty: boolean;
+  meta: { workspaceId: string | null; worktree: string | null; worktreeRoot: string | null; branch: string | null };
+  /** Last state written to the timeline. */
+  recorded: string;
+  /** What changed in its folder; made when first asked for (or at creation). */
+  changes: Changes | null;
+}
+
+const COLORS = ['#8b7cf6', '#38bdf8', '#fb7185', '#f59e0b', '#34d399', '#e879f9', '#a3e635'];
+
+const SEP = '\u001f';
+const INPUT_CHUNK = 512;
+
+/**
+ * Owns the sessions in Torre's tmux server.
+ * Events: 'changed' (the list or a state changed), 'notice' (Notice: something worth interrupting
+ * you for, only when you are not already looking at that session), 'error'.
+ */
+export class SessionManager extends EventEmitter {
+  private sessions = new Map<string, Live>();
+  private timer: NodeJS.Timeout | null = null;
+  private polling = false;
+  private loaded = false;
+  private readonly tmuxOpts: TmuxOptions;
+  private readonly timing: ActivityTiming | undefined;
+  private readonly claudeSettings: string | null;
+  private readonly store: Store | null;
+  private readonly worktreesDir: string | null;
+  private readonly baselinesDir: string | null;
+
+  constructor(
+    tmuxOpts: TmuxOptions,
+    opts: { timing?: ActivityTiming; claudeSettings?: string | null; store?: Store | null; worktreesDir?: string | null; baselinesDir?: string | null } = {},
+  ) {
+    super();
+    this.tmuxOpts = tmuxOpts;
+    this.timing = opts.timing;
+    this.claudeSettings = opts.claudeSettings ?? null;
+    this.store = opts.store ?? null;
+    this.worktreesDir = opts.worktreesDir ?? null;
+    this.baselinesDir = opts.baselinesDir ?? null;
+  }
+
+  // ---- workspaces (emit 'workspaces' when they change)
+
+  workspaces(): Workspace[] {
+    return this.store?.workspaces() ?? [];
+  }
+
+  recentFolders(): string[] {
+    return this.store?.recentFolders() ?? [];
+  }
+
+  async addWorkspace(name: string, root: string): Promise<Workspace> {
+    if (!this.store) throw new UserError('Workspaces precisam do banco');
+    const clean = String(name ?? '').trim().slice(0, 60);
+    if (!clean) throw new UserError('Dê um nome ao workspace');
+    const given = expandHome(String(root ?? '').trim() || '~');
+    if (!(await stat(given).catch(() => null))?.isDirectory()) throw new UserError(`Pasta não encontrada: ${given}`);
+    const dir = await realpath(given);
+    const used = this.store.workspaces().map((w) => w.color);
+    const color = COLORS.find((c) => !used.includes(c)) ?? COLORS[used.length % COLORS.length]!;
+    const w: Workspace = { id: 'w' + randomBytes(4).toString('hex'), name: clean, root: dir, color, createdAt: Date.now() };
+    this.store.addWorkspace(w);
+    this.emit('workspaces');
+    return w;
+  }
+
+  removeWorkspace(id: string): void {
+    this.store?.removeWorkspace(id);
+    for (const live of this.sessions.values()) if (live.meta.workspaceId === id) live.meta.workspaceId = null;
+    this.emit('workspaces');
+    this.emit('changed');
+  }
+
+  timeline(id: string): TimelineEvent[] {
+    return this.store?.events(id) ?? [];
+  }
+
+  /** Pick up sessions a previous run left in our tmux server, then start polling. */
+  async start(pollMs = 1000): Promise<void> {
+    // tmux reads its config only when the server starts; re-apply it to a server that is already up.
+    await tmux(this.tmuxOpts, ['source-file', this.tmuxOpts.configPath]).catch(() => {});
+    let out = '';
+    try {
+      out = await tmux(this.tmuxOpts, ['list-sessions', '-F', ['#{session_name}', '#{@torre_name}', '#{@torre_cwd}', '#{@torre_cmd}', '#{@torre_created}', '#{@torre_autoname}'].join(SEP)]);
+    } catch (err) {
+      if (!isNoServer(err)) throw err;
+    }
+    for (const line of out.split('\n')) {
+      if (!line) continue;
+      const [id, name, cwd, command, created, autoName] = line.split(SEP);
+      if (!id || !created) continue;
+      const live = this.track({ id, name: name || id, cwd: cwd ?? '', folder: cwd ?? '', command: command ?? '', createdAt: Number(created), status: 'running', exitCode: null });
+      live.autoName = autoName === '1';
+      const rec = this.store?.session(id);
+      if (rec) {
+        live.unseen = rec.unseen;
+        live.meta = { workspaceId: rec.workspaceId, worktree: rec.worktree, worktreeRoot: rec.worktreeRoot, branch: rec.branch };
+      }
+    }
+    await this.poll();
+    this.loaded = true;
+    this.timer = setInterval(() => void this.poll(), pollMs);
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    for (const s of this.sessions.values()) {
+      s.client?.close();
+      s.changes?.close();
+    }
+  }
+
+  /** Files changed in a session's folder since it started. */
+  async files(id: string): Promise<FilesResponse> {
+    return (await this.changesOf(id)).list();
+  }
+
+  /** One changed file: its diff, or its content when there is no earlier version. */
+  async fileDiff(id: string, path: string): Promise<FileDiff> {
+    const changes = await this.changesOf(id);
+    try {
+      return await changes.diff(path);
+    } catch (err) {
+      throw new UserError((err as Error).message);
+    }
+  }
+
+  /** A changed image, audio or video file: now, or (git) as it was at the start. */
+  async fileMedia(id: string, path: string, before: boolean): Promise<Media> {
+    const changes = await this.changesOf(id);
+    try {
+      return await changes.media(path, before);
+    } catch (err) {
+      throw new UserError((err as Error).message);
+    }
+  }
+
+  private async changesOf(id: string): Promise<Changes> {
+    const live = this.sessions.get(id);
+    if (!live) throw new UserError('Sessão não existe');
+    if (!live.changes) {
+      const b = this.store?.baseline<Baseline>(id) ?? (await fallbackBaseline(live.info.cwd, live.info.createdAt));
+      live.changes ??= new Changes(b);
+    }
+    return live.changes;
+  }
+
+  list(): SessionInfo[] {
+    return [...this.sessions.values()].map((s) => this.view(s)).sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  has(id: string): boolean {
+    return this.sessions.has(id);
+  }
+
+  async create(req: CreateSessionRequest): Promise<SessionInfo> {
+    const beside = req.beside ? this.sessions.get(req.beside) : undefined;
+    if (req.beside && !beside) throw new UserError('Sessão não existe');
+    let cwd = expandHome((beside ? await this.currentFolder(beside) : req.cwd ?? '').trim() || '~');
+    const st = await stat(cwd).catch(() => null);
+    if (!st?.isDirectory()) throw new UserError(`Pasta não encontrada: ${cwd}`);
+    cwd = await realpath(cwd); // git reports real paths (/private/var, not /var)
+    const command = (req.command ?? '').trim();
+    const id = 's' + randomBytes(4).toString('hex');
+    const autoName = !(req.name ?? '').trim() && !command;
+    const name = (req.name ?? '').trim() || (command ? command.split(/\s+/)[0]! : folderName(cwd));
+    const wantedWs = beside && req.workspaceId === undefined ? beside.meta.workspaceId : req.workspaceId;
+    const workspaceId = wantedWs && this.workspaces().some((w) => w.id === wantedWs) ? wantedWs : null;
+    const meta: Live['meta'] = { workspaceId, worktree: null, worktreeRoot: null, branch: null };
+    if (req.worktree) {
+      const repo = await repoInfo(cwd);
+      if (!repo) throw new UserError('Essa pasta não é um repositório git; não dá pra isolar em worktree.');
+      if (!this.worktreesDir) throw new UserError('Worktrees não configuradas');
+      const branch = (req.worktree.branch ?? '').trim() || `torre/${slug(name)}-${id.slice(1, 5)}`;
+      try {
+        const wt = await addWorktree(repo.root, this.worktreesDir, name, branch);
+        // Keep the same subfolder inside the new checkout.
+        cwd = join(wt.path, relative(repo.root, cwd));
+        Object.assign(meta, { worktree: wt.path, worktreeRoot: repo.root, branch: wt.branch });
+      } catch (err) {
+        if (err instanceof GitError) throw new UserError(err.message);
+        throw err;
+      }
+    }
+    const message = (req.message ?? '').trim();
+    const agent = /^\s*(claude|codex)(\s|$)/.test(command);
+    const full = command && message && agent ? `${command} ${shellQuote(message)}` : command;
+    const shell = this.tmuxOpts.env.SHELL || '/bin/zsh';
+    const run = full ? [shell, '-l', '-i', '-c', commandToRun(full, this.claudeSettings)] : [shell, '-l', '-i'];
+    const createdAt = Date.now();
+    // How the folder is now, to show later what the session changed. Never blocks the start.
+    const baseline = this.baselinesDir
+      ? await takeBaseline(cwd, createdAt, join(this.baselinesDir, id + '.gz')).catch((err: Error) => {
+          this.emit('error', err);
+          return null;
+        })
+      : null;
+    await tmux(this.tmuxOpts, [
+      'new-session', '-d', '-s', id, '-c', cwd, '-x', '120', '-y', '32', '--', ...run,
+      ';', 'set-option', '-t', '=' + id + ':', '@torre_name', name,
+      ';', 'set-option', '-t', '=' + id + ':', '@torre_cwd', cwd,
+      ';', 'set-option', '-t', '=' + id + ':', '@torre_cmd', command,
+      ';', 'set-option', '-t', '=' + id + ':', '@torre_created', String(createdAt),
+      ';', 'set-option', '-t', '=' + id + ':', '@torre_autoname', autoName ? '1' : '0',
+    ]);
+    const live = this.track({ id, name, cwd, folder: cwd, command, createdAt, status: 'running', exitCode: null });
+    live.meta = meta;
+    live.autoName = autoName;
+    if (baseline) {
+      live.changes = new Changes(baseline);
+      this.store?.saveBaseline(id, baseline);
+    }
+    this.store?.saveSession({ id, name, cwd, command, createdAt, ...meta, unseen: false });
+    this.store?.addEvent(id, createdAt, 'created', meta.worktree ? `${command || 'shell'} (worktree ${meta.branch})` : command || 'shell');
+    if (full !== command) this.store?.addEvent(id, createdAt, 'message', 'Primeira mensagem enviada');
+    await this.refreshPane(live);
+    this.emit('changed');
+    if (meta.worktree) this.emit('workspaces'); // recent folders
+    return this.view(live);
+  }
+
+  /**
+   * Ends and forgets a session. With removeWorktree, also removes its worktree; git refuses when it
+   * has uncommitted changes, and then the worktree is kept and the reason returned.
+   */
+  async kill(id: string, opts: { removeWorktree?: boolean } = {}): Promise<{ worktreeKept: string | null }> {
+    const live = this.sessions.get(id);
+    if (!live) throw new UserError('Sessão não existe');
+    live.client?.close();
+    this.sessions.delete(id);
+    await tmux(this.tmuxOpts, ['kill-session', '-t', '=' + id]).catch(() => {});
+    for (const sub of live.subs.keys()) sub.sendMessage({ t: 'exited', code: live.info.exitCode });
+    this.store?.addEvent(id, Date.now(), 'removed');
+    this.store?.setRemoved(id, Date.now());
+    if (live.changes) await live.changes.discard();
+    else {
+      const b = this.store?.baseline<Baseline>(id);
+      if (b?.manifest) await rm(b.manifest, { force: true });
+    }
+    this.store?.removeBaseline(id);
+    this.emit('changed');
+    let worktreeKept: string | null = null;
+    if (opts.removeWorktree && live.meta.worktree && live.meta.worktreeRoot) {
+      await removeWorktree(live.meta.worktreeRoot, live.meta.worktree).catch((err: Error) => {
+        worktreeKept = `A pasta da worktree ficou em ${tildePath(live.meta.worktree!)}: ${err.message}.`;
+      });
+    }
+    return { worktreeKept };
+  }
+
+  /** Rename a session (it stops following its folder) or move it to another workspace. */
+  async update(id: string, req: UpdateSessionRequest): Promise<SessionInfo> {
+    const live = this.sessions.get(id);
+    if (!live) throw new UserError('Sessão não existe');
+    const opts: string[] = [];
+    if (req.name !== undefined) {
+      const name = String(req.name).replace(/\s+/g, ' ').trim();
+      if (!name) throw new UserError('O nome não pode ficar vazio.');
+      if (name.length > 80) throw new UserError('Nome longo demais (até 80 letras).');
+      live.info.name = name;
+      live.autoName = false;
+      opts.push('@torre_name', name, '@torre_autoname', '0');
+    }
+    if (req.workspaceId !== undefined) {
+      const ws = req.workspaceId;
+      if (ws !== null && !this.workspaces().some((w) => w.id === ws)) throw new UserError('Workspace não existe');
+      live.meta.workspaceId = ws;
+    }
+    for (let i = 0; i < opts.length; i += 2) {
+      await tmux(this.tmuxOpts, ['set-option', '-t', '=' + id + ':', opts[i]!, opts[i + 1]!]).catch(() => {});
+    }
+    this.store?.updateSession(id, { name: live.info.name, workspaceId: live.meta.workspaceId });
+    this.emit('changed');
+    return this.view(live);
+  }
+
+  /** The folder a session's program is in now (it may have cd'd since it started). */
+  private async currentFolder(live: Live): Promise<string> {
+    if (live.info.status !== 'running' || !live.paneId) return live.info.cwd;
+    const out = await tmux(this.tmuxOpts, ['display-message', '-p', '-t', live.paneId, '#{pane_current_path}']).catch(() => '');
+    return out.trim() || live.info.cwd;
+  }
+
+  /** Clear the screen and the scrollback, like ⌘K in Terminal: the program redraws (Ctrl-L), then the history goes. */
+  async clear(id: string): Promise<void> {
+    const live = this.sessions.get(id);
+    if (!live?.paneId || live.info.status !== 'running') return;
+    await this.input(id, '\x0c');
+    // After the redraw: tmux keeps what a clear pushed off the screen, so drop the history last.
+    await new Promise((r) => setTimeout(r, 150));
+    await this.ensureClient(live).command(`clear-history -t ${live.paneId}`);
+  }
+
+  /** Attach a browser terminal: resize to its size, send a snapshot of the screen, then stream. */
+  async subscribe(id: string, sub: Subscriber, cols: number, rows: number): Promise<void> {
+    const live = this.sessions.get(id);
+    if (!live) throw new UserError('Sessão não existe');
+    live.subs.set(sub, { ready: false, visible: true });
+    const client = this.ensureClient(live);
+    await this.resize(id, cols, rows);
+    if (!live.paneId) await this.refreshPane(live);
+    const pane = live.paneId;
+    if (!pane) throw new UserError('Sessão sem terminal');
+    const [state] = await client.command(`display-message -p -t ${pane} ${quoteArg('#{alternate_on} #{cursor_x} #{cursor_y}')}`);
+    const [alt, cx, cy] = (state ?? '0 0 0').split(' ').map(Number);
+    // With a full-screen app open (alternate screen), tmux's -a capture is the saved *normal*
+    // screen. Replay that first, then switch to the alternate screen and draw what is visible.
+    let snapshot: string;
+    if (alt) {
+      const normal = await client.command(`capture-pane -p -e -a -t ${pane}`);
+      const visible = await client.command(`capture-pane -p -e -t ${pane}`);
+      snapshot = normal.join('\r\n') + '\x1b[0m\x1b[?1049h\x1b[H\x1b[2J' + visible.join('\r\n');
+    } else {
+      snapshot = (await client.command(`capture-pane -p -e -S -2000 -t ${pane}`)).join('\r\n');
+    }
+    snapshot += '\x1b[0m' + `\x1b[${(cy ?? 0) + 1};${(cx ?? 0) + 1}H`;
+    const entry = live.subs.get(sub);
+    if (!entry) return;
+    sub.sendBytes(Buffer.from(snapshot, 'utf8'));
+    entry.ready = true;
+    this.markSeen(live);
+    if (live.info.status === 'exited') sub.sendMessage({ t: 'exited', code: live.info.exitCode });
+  }
+
+  unsubscribe(id: string, sub: Subscriber): void {
+    this.sessions.get(id)?.subs.delete(sub);
+  }
+
+  /** The browser says whether this terminal is on screen; looking at it clears its "unseen" mark. */
+  setVisible(id: string, sub: Subscriber, visible: boolean): void {
+    const live = this.sessions.get(id);
+    const entry = live?.subs.get(sub);
+    if (!live || !entry) return;
+    entry.visible = visible;
+    if (visible && entry.ready) this.markSeen(live);
+  }
+
+  async resize(id: string, cols: number, rows: number): Promise<void> {
+    const live = this.sessions.get(id);
+    if (!live) return;
+    const c = clamp(Math.floor(cols), 10, 500);
+    const r = clamp(Math.floor(rows), 4, 300);
+    live.activity.resized(Date.now());
+    await this.ensureClient(live).command(`refresh-client -C ${c}x${r}`);
+  }
+
+  async input(id: string, data: string): Promise<void> {
+    const live = this.sessions.get(id);
+    if (!live?.paneId || live.info.status !== 'running') return;
+    const client = this.ensureClient(live);
+    const before = live.activity.state;
+    live.activity.input(Date.now());
+    if (live.activity.state !== before) this.emit('changed');
+    this.markSeen(live);
+    const bytes = Buffer.from(data, 'utf8');
+    for (let i = 0; i < bytes.length; i += INPUT_CHUNK) {
+      await client.command(`send-keys -t ${live.paneId} -H ${toHexKeys(bytes.subarray(i, i + INPUT_CHUNK))}`);
+    }
+  }
+
+  private view(l: Live): SessionInfo {
+    const exited = l.info.status === 'exited';
+    return {
+      ...l.info,
+      state: exited ? (l.info.exitCode ? 'failed' : 'done') : l.activity.state,
+      stateSince: exited ? l.exitedAt : l.activity.since,
+      unseen: l.unseen,
+      lastLine: l.lastLine,
+      notice: exited ? null : l.activity.notice,
+      workspaceId: l.meta.workspaceId,
+      worktree: l.meta.worktree && l.meta.branch ? { path: l.meta.worktree, branch: l.meta.branch } : null,
+      waitReason: exited ? null : l.activity.waitReason,
+      prompt:
+        !exited && l.activity.state === 'waiting' && l.prompt
+          ? { question: l.prompt.question, options: l.prompt.options.map((o) => ({ label: o.label })) }
+          : null,
+    };
+  }
+
+  private watched(live: Live): boolean {
+    for (const s of live.subs.values()) if (s.ready && s.visible) return true;
+    return false;
+  }
+
+  private markSeen(live: Live): void {
+    if (!live.unseen) return;
+    live.unseen = false;
+    this.store?.setUnseen(live.info.id, false);
+    this.emit('changed');
+  }
+
+  /** Something happened that you may want to know about: mark it and tell, unless you are looking. */
+  private async attention(live: Live, kind: Notice['kind'], text: string | null = null): Promise<void> {
+    if (this.watched(live)) return;
+    await this.capture(live);
+    live.unseen = true;
+    this.store?.setUnseen(live.info.id, true);
+    const name = live.info.name;
+    const title =
+      kind === 'waiting' ? `${name} está esperando você`
+      : kind === 'turn' ? `${name} terminou de responder`
+      : kind === 'stopped' ? `${name} parou`
+      : kind === 'done' ? `${name} terminou`
+      : `${name} falhou${live.info.exitCode !== null ? ` (código ${live.info.exitCode})` : ''}`;
+    this.emit('changed');
+    this.emit('notice', { sessionId: live.info.id, title, body: text || live.lastLine, kind } satisfies Notice);
+  }
+
+  /**
+   * Read the screen to refresh lastLine. Returns true when it changed.
+   * Includes some history: when a program ends, tmux scrolls its output up to show "Pane is dead".
+   */
+  private async capture(live: Live): Promise<boolean> {
+    if (!live.paneId || !live.client || live.client.isClosed) return false;
+    live.dirty = false;
+    const lines = await live.client.command(`capture-pane -p -J -S -50 -t ${live.paneId}`).catch(() => null);
+    if (!lines) return false;
+    live.screen = lines;
+    live.prompt = findPrompt(lines);
+    const line = lastMeaningfulLine(lines);
+    if (line === live.lastLine) return false;
+    live.lastLine = line;
+    return true;
+  }
+
+  /** Writes state changes to the timeline: working, waiting (with the question), your turn, ended. */
+  private record(live: Live): void {
+    if (!this.store) return;
+    const v = this.view(live);
+    const key = v.state === 'waiting' ? `waiting:${v.waitReason}:${v.prompt?.question ?? v.notice ?? ''}` : v.state;
+    if (key === live.recorded) return;
+    live.recorded = key;
+    const at = v.stateSince || Date.now();
+    if (v.state === 'working') this.store.addEvent(v.id, at, 'working');
+    else if (v.state === 'waiting' && v.waitReason === 'turn') this.store.addEvent(v.id, at, 'turn');
+    else if (v.state === 'waiting') this.store.addEvent(v.id, at, 'waiting', v.prompt?.question ?? v.notice);
+    else if (v.state === 'done' || v.state === 'failed') this.store.addEvent(v.id, at, 'exited', v.exitCode === null ? null : `código ${v.exitCode}`);
+  }
+
+  /** Applies the latest agent hook, once. Returns true when the state changed. */
+  private applyHook(live: Live, raw: string): boolean {
+    let h: { e?: unknown; m?: unknown; k?: unknown; t?: unknown };
+    try {
+      h = JSON.parse(raw);
+    } catch {
+      return false;
+    }
+    const t = Number(h.t);
+    if (!Number.isFinite(t) || t <= live.hookAt) return false;
+    live.hookAt = t;
+    const before = live.activity.state;
+    const ev = live.activity.hook(String(h.e ?? ''), String(h.m ?? ''), String(h.k ?? ''), Date.now());
+    // Hooks found when the daemon starts set the state but are old news.
+    if (this.loaded) this.onActivity(live, ev);
+    return live.activity.state !== before;
+  }
+
+  /** A quick answer from the overview: free text plus Enter, or one of the prompt's choices. */
+  async reply(id: string, req: ReplyRequest): Promise<void> {
+    const live = this.sessions.get(id);
+    if (!live) throw new UserError('Sessão não existe');
+    if (live.info.status !== 'running') throw new UserError('A sessão já terminou');
+    if ('text' in req) {
+      const text = String(req.text ?? '').replace(/[\r\n]+/g, ' ').trim();
+      if (!text) throw new UserError('Resposta vazia');
+      if (text.length > 4000) throw new UserError('Resposta longa demais');
+      this.record(live);
+      this.store?.addEvent(id, Date.now(), 'message', 'Você enviou uma mensagem pela visão geral');
+      // Enter goes separately: some programs (Claude Code) read a burst ending in Enter as a paste.
+      await this.input(id, text);
+      await new Promise((r) => setTimeout(r, 150));
+      return this.input(id, '\r');
+    }
+    // Read the screen now: the answer must match the question that is up at this moment.
+    await this.capture(live);
+    const option = live.prompt?.options[Number(req.option)];
+    if (!option || option.label !== req.label) throw new UserError('A pergunta mudou. Abra a sessão para ver.');
+    this.record(live);
+    this.store?.addEvent(id, Date.now(), 'answered', option.label);
+    // One key at a time, like a person: menus may read a burst of keys as a single one.
+    const keys = option.keys.match(/\x1b\[[A-D]|[\s\S]/g) ?? [];
+    for (const [i, key] of keys.entries()) {
+      if (i) await new Promise((r) => setTimeout(r, 60));
+      await this.input(id, key);
+    }
+  }
+
+  private onActivity(live: Live, ev: ActivityEvent | null): void {
+    if (!ev) return;
+    void this.attention(live, ev.kind, ev.kind === 'waiting' ? ev.text : null).catch((err) => this.emit('error', err));
+  }
+
+  private track(info: BaseInfo): Live {
+    const live: Live = {
+      info,
+      paneId: null,
+      client: null,
+      subs: new Map(),
+      activity: new Activity(Date.now(), this.timing),
+      exitedAt: 0,
+      autoName: false,
+      unseen: false,
+      lastLine: '',
+      meta: { workspaceId: null, worktree: null, worktreeRoot: null, branch: null },
+      recorded: '',
+      changes: null,
+      screen: [],
+      prompt: null,
+      hookAt: 0,
+      dirty: true,
+    };
+    this.sessions.set(info.id, live);
+    this.ensureClient(live);
+    return live;
+  }
+
+  private ensureClient(live: Live): ControlClient {
+    if (live.client && !live.client.isClosed) return live.client;
+    const client = new ControlClient(this.tmuxOpts, live.info.id);
+    client.on('output', (pane: string, bytes: Buffer) => {
+      if (live.paneId && pane !== live.paneId) return;
+      for (const [sub, st] of live.subs) if (st.ready) sub.sendBytes(bytes);
+      live.dirty = true;
+      const before = live.activity.state;
+      const ev = live.activity.output(bytes, Date.now());
+      if (live.activity.state !== before) this.emit('changed');
+      this.onActivity(live, ev);
+    });
+    live.client = client;
+    return client;
+  }
+
+  private async refreshPane(live: Live): Promise<void> {
+    const out = await tmux(this.tmuxOpts, ['display-message', '-p', '-t', '=' + live.info.id + ':', '#{pane_id}']).catch(() => '');
+    live.paneId = out.trim() || live.paneId;
+  }
+
+  /** Read pane state for all sessions: exit status, pane ids, sessions killed outside Torre. */
+  private async poll(): Promise<void> {
+    if (this.polling) return;
+    this.polling = true;
+    try {
+      let out = '';
+      try {
+        out = await tmux(this.tmuxOpts, ['list-panes', '-a', '-F', ['#{session_name}', '#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', '#{pane_dead_time}', '#{pane_current_path}', '#{@torre_hook}'].join(SEP)]);
+      } catch (err) {
+        if (!isNoServer(err)) throw err;
+      }
+      const seen = new Set<string>();
+      const ended: Live[] = [];
+      const closed: Live[] = [];
+      const now = Date.now();
+      let changed = false;
+      for (const line of out.split('\n')) {
+        const [id, pane, dead, code, deadTime, path, hook] = line.split(SEP);
+        const live = id ? this.sessions.get(id) : undefined;
+        if (!live || seen.has(live.info.id)) continue;
+        seen.add(live.info.id);
+        live.paneId = pane || live.paneId;
+        if (hook && live.info.status === 'running' && this.applyHook(live, hook)) changed = true;
+        if (path && dead !== '1' && path !== live.info.folder) {
+          live.info.folder = path;
+          if (live.autoName) live.info.name = folderName(path);
+          changed = true;
+        }
+        if (dead === '1' && live.info.status !== 'exited') {
+          live.info.status = 'exited';
+          live.info.exitCode = code === '' || code === undefined ? null : Number(code);
+          live.exitedAt = Number(deadTime) ? Number(deadTime) * 1000 : now;
+          this.store?.setEnded(live.info.id, live.exitedAt, live.info.exitCode);
+          for (const sub of live.subs.keys()) sub.sendMessage({ t: 'exited', code: live.info.exitCode });
+          // A plain shell that ended was closed by you (exit, Ctrl-D): it goes, like a terminal tab.
+          // Worktree shells stay, so you choose what happens to the folder.
+          if (!live.info.command && !live.meta.worktree) closed.push(live);
+          else if (this.loaded) ended.push(live);
+          changed = true;
+        }
+      }
+      for (const [id, live] of this.sessions) {
+        if (seen.has(id)) continue;
+        live.client?.close();
+        for (const sub of live.subs.keys()) sub.sendMessage({ t: 'exited', code: live.info.exitCode });
+        this.sessions.delete(id);
+        changed = true;
+      }
+      for (const live of this.sessions.values()) {
+        if (live.info.status === 'running') {
+          const before = live.activity.state;
+          const ev = live.activity.tick(now);
+          if (live.activity.state !== before) changed = true;
+          this.onActivity(live, ev);
+        }
+        if (live.dirty && (await this.capture(live))) changed = true;
+        if (live.info.status === 'running') {
+          // A menu or confirmation left on screen means it waits for you, even without a bell.
+          const before = live.activity.state;
+          const ev = live.activity.screen(live.prompt?.question ?? null, Date.now());
+          if (live.activity.state !== before) changed = true;
+          this.onActivity(live, ev);
+        }
+        this.record(live);
+      }
+      for (const live of ended) void this.attention(live, live.info.exitCode ? 'failed' : 'done').catch((err) => this.emit('error', err));
+      for (const live of closed) void this.kill(live.info.id).catch((err) => this.emit('error', err));
+      if (changed) this.emit('changed');
+    } catch (err) {
+      this.emit('error', err);
+    } finally {
+      this.polling = false;
+    }
+  }
+}
+
+/** A shell's name for its folder, like a terminal tab: "~" at home, else the folder's own name. */
+function folderName(path: string): string {
+  return path === homedir() ? '~' : basename(path) || '/';
+}
+
+/** An error whose message is safe and useful to show the person. */
+export class UserError extends Error {}
+
+function shellQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/** `/Users/you/x` as `~/x`, for messages. */
+export function tildePath(p: string): string {
+  const home = homedir();
+  return p === home || p.startsWith(home + '/') ? '~' + p.slice(home.length) : p;
+}
+
+export function expandHome(p: string): string {
+  if (p === '~') return homedir();
+  if (p.startsWith('~/')) return resolve(homedir(), p.slice(2));
+  return resolve(p);
+}
+
+function clamp(n: number, lo: number, hi: number): number {
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : lo;
+}
