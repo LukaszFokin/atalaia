@@ -508,9 +508,10 @@ export class SessionManager extends EventEmitter {
     if (this.watched(live)) return;
     // A plain shell has nothing to report: it is not working for you, you are working in it.
     if (!live.agent && !live.info.command && live.info.status === 'running') return;
-    await this.capture(live);
+    // Unseen before reading the screen: the new state is already visible, and must never show unmarked.
     live.unseen = true;
     this.store?.setUnseen(live.info.id, true);
+    await this.capture(live);
     const name = live.info.name;
     const title =
       kind === 'waiting' ? `${name} está esperando você`
