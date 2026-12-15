@@ -34,7 +34,7 @@ Por dentro alguns nomes antigos ficaram, de propósito, para não derrubar sess�
 - **App Atalaia** (`~/Applications/Atalaia.app`): janela própria, já logada, com menus Sessão, Editar, Ir e Ver (⌘T shell novo, ⌘D dividir lado a lado, ⌘⇧D dividir em cima e embaixo, ⌘W fechar o terminal (pergunta antes), ⌘N lançador, ⌘1–9 sessões, ⌘0 visão geral, ⌘[ ⌘] e ⌃⌘ + setas painéis, ⌘Enter maximizar, ⌘K limpar, ⌘F buscar, ⌘/ atalhos, ⌘R recarregar). Fechar a janela não fecha o app: ele fica na barra de menu.
   - Ícone na barra de menu (a torre) com quantas sessões precisam de você; o menu lista as sessões por grupo e clicar numa abre ela na janela. O mesmo número aparece no ícone do Dock.
   - Avisos nativos do macOS em nome do Atalaia (clicar abre a sessão). Se você negar a permissão, os avisos continuam vindo pelo `osascript`.
-  - Se o daemon não estiver rodando, a janela mostra "Ligar o Atalaia", que instala o daemon como serviço (abaixo) e conecta sozinha quando ele sobe.
+  - Se o daemon não estiver rodando, o app liga ele sozinho ao abrir: instala ou reinicia o serviço (abaixo), mostrando cada passo na tela (`node daemon/src/service.ts start`), e entra quando ele responde. Se der errado, a tela mostra o erro e o fim do `daemon.log` (por exemplo, "tmux não está instalado"), com "Tentar de novo" e "Abrir o log".
   - "Abrir ao entrar no Mac" no menu Atalaia.
 - Avisos: quando algo acontece numa sessão que você não está vendo. Se a página tiver permissão de notificação ("Avisar pelo navegador"), o aviso vem por ela e clicar abre a sessão. Sem página com permissão, o macOS mostra o aviso (`osascript`).
 
@@ -102,7 +102,7 @@ Daemon como serviço do macOS (sobe quando você entra no Mac e volta se cair), 
 npm run service -- install
 ```
 
-`npm run service -- status` diz se está rodando; `npm run service -- uninstall` tira. O log fica em `~/.torre/daemon.log`. O serviço roda o código desta pasta: depois de atualizar, `npm run service -- install` de novo reinicia. As sessões não caem quando o daemon reinicia.
+`npm run service -- install` só diz "ligado" depois que o daemon responde; se ele não subir, mostra o motivo, tirado do log. `npm run service -- status` diz se está rodando; `npm run service -- uninstall` tira. O log fica em `~/.torre/daemon.log`. O serviço roda o código desta pasta: depois de atualizar, `npm run service -- install` de novo reinicia. As sessões não caem quando o daemon reinicia.
 
 Desenvolvimento com recarga da interface: `npm run dev` num terminal e `npm run dev:web` em outro, e use o link que o daemon mostra (porta 5173).
 
@@ -129,7 +129,7 @@ O daemon dá acesso a um shell na sua máquina, então:
 - recusa `Host` que não seja o dele (bloqueia DNS rebinding);
 - o navegador entra por um link de uso único (código aleatório, vale 10 minutos, usado uma vez). O link vira um cookie de login aleatório (`HttpOnly`, `SameSite=Strict`, 30 dias), guardado no banco só como hash; "Sair deste navegador" apaga ele. O token fixo nunca vai para URL nem para o navegador;
 - o token (`~/.torre/token`) só serve para programas locais (`npm run open`, o app) pedirem um link novo, e **nunca trafega**: o daemon primeiro prova que conhece o token (responde um número aleatório do cliente com HMAC), e só então o pedido vai assinado com um número de uso único que só o daemon rodando aceita, uma vez (some quando ele reinicia). Se outro programa ocupar a porta enquanto o daemon está fora do ar, ele não recebe nada que sirva; o app mostra "Outro programa está na porta do Atalaia" e o `npm run open` se recusa. Os dois só abrem links que sejam de login deste daemon. (`Authorization: Bearer <token>` continua aceito para scripts e testes.);
-- o app só aceita mensagens da página do próprio daemon (mesmo esquema, host e porta, quadro principal); só a tela "Ligar o Atalaia", que é do próprio app, pode instalar o serviço. Links externos abrem no navegador; `file:` e outros esquemas são ignorados;
+- o app só aceita mensagens da página do próprio daemon (mesmo esquema, host e porta, quadro principal); só a tela de inicialização, que é do próprio app, pode ligar o serviço ou abrir o log. Links externos abrem no navegador; `file:` e outros esquemas são ignorados;
 - exige `Origin` própria em WebSocket e em qualquer requisição que muda algo (bloqueia outros sites); `X-Frame-Options: DENY` e CSP sem script inline;
 - arquivos e mídia: só caminhos da lista de mudanças da sessão, sem seguir links simbólicos, tipos de mídia de uma lista fechada (sem SVG/HTML) e servidos com `CSP: sandbox`;
 - comandos externos (tmux, git, osascript, afplay) sempre com lista de argumentos, nunca por shell. O git que o Atalaia roda sozinho nas pastas das sessões vai com `core.fsmonitor` desligado e sem conversores de diff, para um repositório não conseguir executar programas por configuração;

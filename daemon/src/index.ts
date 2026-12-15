@@ -13,11 +13,17 @@ const cfg = loadConfig();
 // The hook script calls tmux by full path: Claude may run hooks with a PATH that lacks Homebrew.
 const tmuxPath = (() => {
   try {
-    return execFileSync('/bin/sh', ['-c', 'command -v tmux'], { env: cfg.tmux.env, encoding: 'utf8' }).trim() || 'tmux';
+    return execFileSync('/bin/sh', ['-c', 'command -v tmux'], { env: cfg.tmux.env, encoding: 'utf8' }).trim();
   } catch {
-    return 'tmux';
+    return '';
   }
 })();
+if (!tmuxPath) {
+  // Without tmux there is nothing to run sessions in. Say so plainly; it lands in daemon.log and
+  // in what `npm run service -- install` (and the app's "Ligar o Atalaia") shows.
+  console.error(`[atalaia] tmux não encontrado (PATH=${cfg.tmux.env?.PATH ?? process.env.PATH}). Instale com: brew install tmux`);
+  process.exit(1);
+}
 const claudeSettings = installClaudeAdapter(cfg.home, tmuxPath);
 const store = new Store(join(cfg.home, 'torre.db'));
 const sessions = new SessionManager(cfg.tmux, { claudeSettings, store, worktreesDir: join(cfg.home, 'worktrees'), baselinesDir: join(cfg.home, 'baselines') });

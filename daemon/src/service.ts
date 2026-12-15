@@ -2,8 +2,10 @@
 //   node src/service.ts install    write ~/Library/LaunchAgents/local.atalaia.daemon.plist and start it
 //   node src/service.ts uninstall  stop it and remove the file
 //   node src/service.ts status     say whether it is installed and running
+//   node src/service.ts start      make the daemon answer: install or restart it as needed, saying each
+//                                  step on stdout (the app shows them) and what went wrong on stderr
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,10 +71,61 @@ function running(): boolean {
   return r.ok && /state = running/.test(r.out);
 }
 
+/** The end of the daemon's log written since `from` (a byte offset), to say why it did not start. */
+function logSince(file: string, from: number): string {
+  try {
+    const text = readFileSync(file, 'utf8').slice(from);
+    return text.trim().split('\n').slice(-12).join('\n');
+  } catch {
+    return '';
+  }
+}
+
 async function portBusy(): Promise<boolean> {
-  const port = Number(process.env.TORRE_PORT) || 4477;
   const res = await fetch(`http://127.0.0.1:${port}/`).catch(() => null);
   return res !== null;
+}
+
+const port = Number(process.env.TORRE_PORT) || 4477;
+const logFile = join(torreHome, 'daemon.log');
+const logSize = (): number => (existsSync(logFile) ? statSync(logFile).size : 0);
+
+/** tmux as the daemon will find it (with this PATH, which goes into the plist), or ''. */
+function findTmux(): string {
+  try {
+    return execFileSync('/bin/sh', ['-c', 'command -v tmux'], { encoding: 'utf8' }).trim();
+  } catch {
+    return '';
+  }
+}
+
+/** Write the plist and (re)load it in launchd. Returns an error message, or '' when launchd took it. */
+async function load(installed: boolean, step: (s: string) => void): Promise<string> {
+  mkdirSync(dirname(plistPath), { recursive: true });
+  mkdirSync(torreHome, { recursive: true, mode: 0o700 });
+  step(`Gravando ${plistPath.replace(homedir(), '~')}`);
+  writeFileSync(plistPath, plist({ node: process.execPath, daemonDir, path: process.env.PATH || '/usr/bin:/bin', logFile }));
+  if (installed) {
+    step(`launchctl bootout ${domain}/${LABEL}`);
+    launchctl('bootout', `${domain}/${LABEL}`);
+    // bootout returns before launchd is done; bootstrapping too soon fails with an I/O error.
+    for (let i = 0; i < 50 && launchctl('print', `${domain}/${LABEL}`).ok; i++) await sleep(100);
+  }
+  step(`launchctl bootstrap ${domain}`);
+  let r = launchctl('bootstrap', domain, plistPath);
+  for (let i = 0; i < 5 && !r.ok; i++) {
+    await sleep(500);
+    r = launchctl('bootstrap', domain, plistPath);
+  }
+  return r.ok ? '' : `O launchd recusou o serviço: ${r.out.trim()}`;
+}
+
+/** Wait for the daemon to answer; on timeout, the reason from its log. */
+async function answers(logStart: number, seconds: number): Promise<string> {
+  for (let i = 0; i < seconds * 4 && !(await portBusy()); i++) await sleep(250);
+  if (await portBusy()) return '';
+  const log = logSince(logFile, logStart);
+  return `O daemon não respondeu em ${seconds} segundos.${log ? `\n\nFim do log (${logFile.replace(homedir(), '~')}):\n${log}` : `\nNada no log (${logFile.replace(homedir(), '~')}).`}`;
 }
 
 async function main(action: string | undefined): Promise<number> {
@@ -83,24 +136,52 @@ async function main(action: string | undefined): Promise<number> {
         console.error('Já tem um Atalaia rodando nessa porta (provavelmente `npm start` num terminal). Pare ele (Ctrl-C) e tente de novo.');
         return 1;
       }
-      mkdirSync(dirname(plistPath), { recursive: true });
-      mkdirSync(torreHome, { recursive: true, mode: 0o700 });
-      writeFileSync(plistPath, plist({ node: process.execPath, daemonDir, path: process.env.PATH || '/usr/bin:/bin', logFile: join(torreHome, 'daemon.log') }));
-      if (installed) {
-        launchctl('bootout', `${domain}/${LABEL}`);
-        // bootout returns before launchd is done; bootstrapping too soon fails with an I/O error.
-        for (let i = 0; i < 50 && launchctl('print', `${domain}/${LABEL}`).ok; i++) await sleep(100);
-      }
-      let r = launchctl('bootstrap', domain, plistPath);
-      for (let i = 0; i < 5 && !r.ok; i++) {
-        await sleep(500);
-        r = launchctl('bootstrap', domain, plistPath);
-      }
-      if (!r.ok) {
-        console.error(`launchctl recusou: ${r.out.trim()}`);
+      const logStart = logSize();
+      const error = (await load(installed, () => {})) || (await answers(logStart, 10));
+      if (error) {
+        console.error(error);
         return 1;
       }
-      console.log(`Atalaia ligado: sobe sozinho quando você entra no Mac. Log em ${join(torreHome, 'daemon.log')}.`);
+      console.log(`Atalaia ligado: sobe sozinho quando você entra no Mac. Log em ${logFile}.`);
+      return 0;
+    }
+    case 'start': {
+      const step = (s: string) => console.log(s);
+      step(`Procurando o daemon em 127.0.0.1:${port}`);
+      if (await portBusy()) {
+        step('Já está respondendo');
+        return 0;
+      }
+      const tmux = findTmux();
+      if (!tmux) {
+        console.error(`O tmux não está instalado (ou não está no PATH).\n\nInstale no Terminal com:\n  brew install tmux\n\nPATH: ${process.env.PATH}`);
+        return 1;
+      }
+      step(`tmux: ${tmux}`);
+      step(`node ${process.version}: ${process.execPath}`);
+      const installed = launchctl('print', `${domain}/${LABEL}`).ok;
+      const logStart = logSize();
+      if (installed && running()) {
+        step('Serviço já está no launchd; esperando ele terminar de subir');
+        const error = await answers(logStart, 5);
+        if (!error) {
+          step('Pronto');
+          return 0;
+        }
+      }
+      step(installed ? 'Reiniciando o serviço' : 'Instalando o serviço (sobe sozinho quando você entrar no Mac)');
+      const error = await load(installed, step);
+      if (error) {
+        console.error(error);
+        return 1;
+      }
+      step(`Esperando o daemon responder em http://127.0.0.1:${port}`);
+      const late = await answers(logStart, 15);
+      if (late) {
+        console.error(late);
+        return 1;
+      }
+      step('Pronto');
       return 0;
     }
     case 'uninstall': {

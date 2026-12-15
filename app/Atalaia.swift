@@ -62,6 +62,7 @@ func hmacHex(_ key: String, _ text: String) -> String {
 final class Daemon {
     let base: URL
     let tokenPath: String
+    let logPath: String
 
     init() {
         let env = ProcessInfo.processInfo.environment
@@ -69,6 +70,7 @@ final class Daemon {
         let port = Int(env["TORRE_PORT"] ?? "") ?? 4477
         base = URL(string: "http://127.0.0.1:\(port)")!
         tokenPath = home + "/token"
+        logPath = home + "/daemon.log"
     }
 
     /**
@@ -148,23 +150,66 @@ enum Service {
     static var repo: String? { Bundle.main.object(forInfoDictionaryKey: "AtalaiaRepo") as? String }
     static var node: String? { Bundle.main.object(forInfoDictionaryKey: "AtalaiaNode") as? String }
 
-    static func run(_ action: String) -> (ok: Bool, output: String) {
-        guard let repo, let node else { return (false, "Este app não sabe onde está a pasta do Atalaia.") }
-        let p = Process()
-        // Through your login shell, so the service gets your PATH (Homebrew's tmux), not the
-        // bare one an app opened from the Finder has.
-        let shell = String(cString: getpwuid(getuid()).pointee.pw_shell)
-        p.executableURL = URL(fileURLWithPath: shell.isEmpty ? "/bin/zsh" : shell)
-        p.arguments = ["-l", "-c", "exec \"$0\" \"$@\"", node, repo + "/daemon/src/service.ts", action]
-        p.currentDirectoryURL = URL(fileURLWithPath: repo + "/daemon")
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = out
-        do { try p.run() } catch { return (false, error.localizedDescription) }
-        p.waitUntilExit()
-        let text = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return (p.terminationStatus == 0, text.trimmingCharacters(in: .whitespacesAndNewlines))
+    /**
+     * Run `service.ts <action>` through your login shell (so it gets your PATH, with Homebrew's
+     * tmux, not the bare one an app opened from the Finder has). Each line it prints is a step,
+     * passed to `line` as it comes; `done` gets whether it worked and what it said on stderr.
+     */
+    static func stream(_ action: String, line: @escaping (String) -> Void, done: @escaping (Bool, String) -> Void) {
+        guard let repo, let node else {
+            done(false, "Este app não sabe onde está a pasta do Atalaia. Compile de novo com `npm run app` na pasta do Atalaia.")
+            return
+        }
+        DispatchQueue.global().async {
+            let p = Process()
+            let shell = String(cString: getpwuid(getuid()).pointee.pw_shell)
+            p.executableURL = URL(fileURLWithPath: shell.isEmpty ? "/bin/zsh" : shell)
+            p.arguments = ["-l", "-c", "exec \"$0\" \"$@\"", node, repo + "/daemon/src/service.ts", action]
+            p.currentDirectoryURL = URL(fileURLWithPath: repo + "/daemon")
+            let out = Pipe(), err = Pipe()
+            p.standardOutput = out
+            p.standardError = err
+            do { try p.run() } catch {
+                let text = "Não consegui rodar \(node): \(error.localizedDescription)"
+                DispatchQueue.main.async { done(false, text) }
+                return
+            }
+            // stderr on its own thread, so a chatty one cannot block stdout.
+            var errData = Data()
+            let errDone = DispatchGroup()
+            errDone.enter()
+            DispatchQueue.global().async {
+                errData = err.fileHandleForReading.readDataToEndOfFile()
+                errDone.leave()
+            }
+            var buf = Data()
+            func emit(_ bytes: Data) {
+                let text = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+                if !text.isEmpty { DispatchQueue.main.async { line(text) } }
+            }
+            while true {
+                let chunk = out.fileHandleForReading.availableData
+                if chunk.isEmpty { break }
+                buf.append(chunk)
+                while let nl = buf.firstIndex(of: 10) {
+                    emit(buf[buf.startIndex..<nl])
+                    buf.removeSubrange(buf.startIndex...nl)
+                }
+            }
+            emit(buf)
+            p.waitUntilExit()
+            errDone.wait()
+            let ok = p.terminationStatus == 0
+            let text = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            DispatchQueue.main.async { done(ok, text.isEmpty && !ok ? "O comando terminou com erro \(p.terminationStatus) sem dizer por quê." : text) }
+        }
     }
+}
+
+/** A string as a JavaScript literal, to hand text to the app's own pages. */
+func jsString(_ s: String) -> String {
+    let data = (try? JSONSerialization.data(withJSONObject: [s])) ?? Data("[\"\"]".utf8)
+    return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
 }
 
 // MARK: - Pages the app shows itself
@@ -179,15 +224,57 @@ func impostorPage(port: Int) -> String { """
 """ }
 
 
-let offlinePage = """
+/** Shown while the app turns the daemon on: the steps as they run, and the error if it fails. */
+let startupPage = """
 <!doctype html><html lang="pt-BR"><meta charset="utf-8">
-<body style="margin:0;height:100vh;display:grid;place-items:center;background:#0f1115;color:#e8eaed;font:14px/1.5 -apple-system,BlinkMacSystemFont,sans-serif">
-<main style="max-width:440px;padding:24px">
-<h1 style="font-size:18px;margin:0 0 8px">O Atalaia não está rodando</h1>
-<p style="color:#c3c8d0;margin:0 0 16px">O daemon é o programa que guarda as sessões. Ligue ele aqui; ele passa a subir sozinho quando você entrar no Mac.</p>
-<button onclick="webkit.messageHandlers.atalaia.postMessage({t:'start'})" style="font:inherit;background:#3b74f0;color:#fff;border:0;border-radius:6px;padding:8px 16px;cursor:pointer">Ligar o Atalaia</button>
-<p id="msg" style="color:#8b929c;margin:12px 0 0">Tentando conectar de novo a cada poucos segundos…</p>
+<style>
+body{margin:0;height:100vh;display:grid;place-items:center;background:#0f1115;color:#e8eaed;font:14px/1.5 -apple-system,BlinkMacSystemFont,sans-serif}
+main{width:min(560px,90vw);padding:24px}
+h1{font-size:18px;margin:0 0 4px;display:flex;align-items:center;gap:10px}
+.sub{color:#8b929c;margin:0 0 18px}
+.spin{width:14px;height:14px;border:2px solid #2a2f38;border-top-color:#3b74f0;border-radius:50%;animation:r .8s linear infinite}
+@keyframes r{to{transform:rotate(360deg)}}
+ol{list-style:none;margin:0;padding:12px 14px;background:#151820;border:1px solid #232833;border-radius:8px;font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace;color:#c3c8d0;max-height:40vh;overflow:auto}
+li{white-space:pre-wrap;word-break:break-all;padding-left:18px;position:relative}
+li::before{position:absolute;left:0;content:"›";color:#3b74f0}
+li.done{color:#8b929c}li.done::before{content:"✓";color:#3fb950}
+li.bad::before{content:"✕";color:#f85149}
+pre{display:none;margin:12px 0 0;padding:12px 14px;background:#1d1214;border:1px solid #4a2326;border-radius:8px;color:#ffb4ae;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-word;max-height:36vh;overflow:auto;user-select:text}
+.actions{display:none;gap:8px;margin-top:16px}
+button{font:inherit;border:0;border-radius:6px;padding:7px 14px;cursor:pointer;background:#232833;color:#e8eaed}
+button.primary{background:#3b74f0;color:#fff}
+.failed pre,.failed .actions{display:block}.failed .actions{display:flex}.failed .spin{display:none}
+</style>
+<body>
+<main>
+<h1><span class="spin"></span><span id="title">Iniciando o Atalaia</span></h1>
+<p class="sub" id="sub">Ligando o serviço que guarda as sessões. Ele passa a subir sozinho quando você entrar no Mac.</p>
+<ol id="steps"></ol>
+<pre id="err"></pre>
+<div class="actions">
+<button class="primary" onclick="webkit.messageHandlers.atalaia.postMessage({t:'start'})">Tentar de novo</button>
+<button onclick="webkit.messageHandlers.atalaia.postMessage({t:'openLog'})">Abrir o log</button>
+</div>
 </main>
+<script>
+const list = document.getElementById('steps');
+function mark(c) { const last = list.lastElementChild; if (last) last.className = c; }
+function step(text) {
+  mark('done');
+  const li = document.createElement('li');
+  li.textContent = text;
+  list.appendChild(li);
+  list.scrollTop = list.scrollHeight;
+}
+function done() { mark('done'); document.getElementById('title').textContent = 'Pronto'; }
+function fail(text) {
+  mark('bad');
+  document.body.classList.add('failed');
+  document.getElementById('title').textContent = 'Não consegui iniciar o Atalaia';
+  document.getElementById('sub').textContent = 'O que foi feito e o erro, abaixo. Corrija e tente de novo.';
+  document.getElementById('err').textContent = text;
+}
+</script>
 """
 
 // MARK: - App
@@ -202,6 +289,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     var online = false
     var loggingIn = false
     var showingImpostor = false
+    /** `service.ts start` is running, or failed (its page shows why until you try again). */
+    var starting = false
+    var startFailed = false
+    var startPageReady = false
+    var startQueue: [String] = []
     var notifyAllowed = false
     /** Notifications shown for the page, by the page's own id, so a click can reach it. */
     var shown: [String: String] = [:]
@@ -322,15 +414,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 self.web.load(URLRequest(url: try await self.daemon.loginLink(session: session)))
             } catch {
                 debug("login link failed: \(error)")
-                self.showOffline()
+                self.daemonDown()
             }
         }
     }
 
-    func showOffline() {
+    /** Nothing answers: turn the daemon on, unless that is under way or just failed (the page says why). */
+    func daemonDown() {
+        if starting || startFailed { return }
+        startDaemon()
+    }
+
+    /** Show the startup page and run `service.ts start`, its steps appearing as they run. */
+    func startDaemon() {
+        if starting { return }
+        starting = true
+        startFailed = false
         online = false
         showingImpostor = false
-        web.loadHTMLString(offlinePage, baseURL: nil)
+        startPageReady = false
+        startQueue = []
+        debug("start daemon")
+        web.loadHTMLString(startupPage, baseURL: nil)
+        Service.stream("start", line: { text in
+            debug("start: \(text)")
+            self.startPage("step(\(jsString(text)))")
+        }, done: { ok, error in
+            debug("start done ok=\(ok) \(error)")
+            self.starting = false
+            if ok {
+                self.startPage("done()")
+                self.refresh()
+            } else {
+                self.startFailed = true
+                self.startPage("fail(\(jsString(error)))")
+            }
+        })
+    }
+
+    /** Run JS in the startup page, once it has loaded. */
+    func startPage(_ js: String) {
+        if startPageReady { web.evaluateJavaScript(js, completionHandler: nil) } else { startQueue.append(js) }
     }
 
     /** Something answers on the port but cannot prove it is Atalaia: show nothing of it. */
@@ -367,6 +491,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
         }
         if webView.url?.host == "127.0.0.1" { online = true }
+        if webView.url?.absoluteString == "about:blank" && (starting || startFailed) && !startPageReady {
+            startPageReady = true
+            for js in startQueue { webView.evaluateJavaScript(js, completionHandler: nil) }
+            startQueue = []
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -374,7 +503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         debug("fail \(e.domain) \(e.code) \(e.localizedDescription)")
         // Cancelled by us (a 401 that turned into a login) is not "offline".
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
-        showOffline()
+        daemonDown()
     }
 
     /** This daemon's own pages (scheme, host and port), the only ones that stay in the window. */
@@ -405,9 +534,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         guard message.frameInfo.isMainFrame, let body = message.body as? [String: Any], let t = body["t"] as? String else { return }
         let origin = message.frameInfo.securityOrigin
         let fromDaemon = origin.protocol == daemon.base.scheme && origin.host == daemon.base.host && origin.port == (daemon.base.port ?? 0)
-        // The offline page is the app's own HTML (no origin); only it may turn the daemon on.
+        // The startup page is the app's own HTML (no origin); only it may turn the daemon on.
         let fromOffline = origin.host.isEmpty && web.url.map { $0.absoluteString == "about:blank" } ?? true
-        if t == "start" ? !fromOffline : !fromDaemon { return }
+        let own = t == "start" || t == "openLog"
+        if own ? !fromOffline : !fromDaemon {
+            debug("ignored \(t) from \(origin.protocol)://\(origin.host):\(origin.port) url=\(web.url?.absoluteString ?? "nil")")
+            return
+        }
         switch t {
         case "notify":
             guard let id = body["id"] as? String else { return }
@@ -428,18 +561,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         case "log":
             debug("page \(body["text"] as? String ?? "")")
         case "start":
-            DispatchQueue.global().async {
-                let result = Service.run("install")
-                DispatchQueue.main.async {
-                    if result.ok {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.refresh() }
-                    } else {
-                        let alert = NSAlert()
-                        alert.messageText = "Não consegui ligar o Atalaia"
-                        alert.informativeText = result.output
-                        alert.runModal()
-                    }
-                }
+            startDaemon()
+        case "openLog":
+            if FileManager.default.fileExists(atPath: daemon.logPath) {
+                NSWorkspace.shared.open(URL(fileURLWithPath: daemon.logPath))
             }
         default:
             break
@@ -475,7 +600,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 return
             }
             // Nothing answers yet: say so instead of an empty window.
-            if list == nil && self.web?.url == nil { self.showOffline() }
+            if list == nil && self.web?.url == nil { self.daemonDown() }
+            // It answers again (say, after you fixed what the startup page showed): back to normal.
+            if list != nil { self.startFailed = false }
             // The daemon proved itself: load the page if the window is not showing it yet.
             if list != nil && !self.loggingIn && !self.isDaemon(self.web?.url) { self.loadHome() }
         }
