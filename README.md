@@ -47,6 +47,8 @@ Por dentro alguns nomes antigos ficaram, de propósito, para não derrubar sess�
 ## Instalar em outro Mac
 
 ```bash
+brew install node tmux
+xcode-select --install   # se ainda não tiver; só para o app
 git clone git@github.com:LukaszFokin/atalaia.git ~/Documents/atalaia
 cd ~/Documents/atalaia
 npm run update
@@ -54,7 +56,7 @@ npm run service -- install
 npm run app
 ```
 
-`npm run update` põe a pasta na última release, instala as dependências e faz o build. Depois disso, o daemon sobe sozinho quando você entra no Mac e o app fica em `~/Applications`.
+Sem o tmux o daemon não sobe (o app e o `service -- install` avisam). `npm run update` põe a pasta na última release, instala as dependências e faz o build. Depois disso, o daemon sobe sozinho quando você entra no Mac e o app fica em `~/Applications`.
 
 ## Versões e atualizações
 
