@@ -149,6 +149,12 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       const result = await sessions.kill(m[1]!, { removeWorktree: url.searchParams.get('worktree') === 'remove' });
       return sendJson(res, 200, result);
     }
+    if (url.pathname === '/api/pulls' && req.method === 'GET') {
+      return sendJson(res, 200, sessions.pullStatus());
+    }
+    if (url.pathname === '/api/pulls/refresh' && req.method === 'POST') {
+      return sendJson(res, 200, await sessions.refreshPulls());
+    }
     if (url.pathname === '/api/update' && req.method === 'GET') {
       return sendJson(res, 200, updates?.get() ?? { current: '', latest: null, notes: [], checkedAt: null, error: null });
     }

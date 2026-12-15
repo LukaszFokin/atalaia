@@ -5,6 +5,8 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 
 ## Próxima versão
 
+- **Pull requests**: uma página junta os PRs abertos pelas suas sessões, separados em aguardando review, mudanças pedidas, aprovados e rascunhos, com os checks e a sessão de onde cada um veio. Eles também aparecem embaixo da sessão na barra lateral. Usa o seu `gh`.
+- A barra lateral muda de largura: arraste a borda; duplo clique volta ao normal.
 - Menu da barra de cima: terminal comum aparece como "Terminal", sem estado, e não conta como pendência.
 
 ## 0.8.0 — 2026-12-15

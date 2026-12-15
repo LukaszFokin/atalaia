@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
-import type { FileChange, FileDiff, FilesResponse, FolderInfo, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
+import type { FileChange, FileDiff, FilesResponse, FolderInfo, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
 import { api, useNow, useSessions, type NotifyPermission } from './api.ts';
 import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
 import { leaves, loadLayout, MAX_PANES, neighbour, place, rects, saveLayout, unplace, type Dir, type Layout } from './layout.ts';
 
-type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' };
+type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' } | { kind: 'pulls' };
 
 /** The modifier Atalaia's shortcuts use here: ⌘ in the app, ⌥ in a browser tab. */
 const MOD = IN_APP ? '⌘' : '⌥';
@@ -24,6 +24,10 @@ export function App() {
   useEffect(() => {
     localStorage.setItem('torre.sidebar', sideOpen ? 'open' : 'closed');
   }, [sideOpen]);
+  const [sideWidth, setSideWidth] = useState(() => clampSide(Number(localStorage.getItem('torre.sideWidth')) || SIDE_DEFAULT));
+  useEffect(() => {
+    localStorage.setItem('torre.sideWidth', String(sideWidth));
+  }, [sideWidth]);
   /** Sessions just created here, kept on screen until the list catches up with them. */
   const fresh = useRef(new Map<string, number>());
   const [closing, setClosing] = useState<SessionInfo | null>(null);
@@ -156,6 +160,7 @@ export function App() {
     };
   }, []);
   const needs = all.filter(needsYou);
+  const pullsWaiting = all.reduce((n, s) => n + s.pulls.filter((p) => p.review === 'waiting').length, 0);
   const wsById = new Map(workspaces.map((w) => [w.id, w]));
 
   useEffect(() => {
@@ -198,13 +203,16 @@ export function App() {
           groups={groupSessions(all, workspaces)}
           needs={needs.length}
           overview={effective.kind === 'overview'}
+          pullsView={effective.kind === 'pulls'}
+          pullsWaiting={pullsWaiting}
+          onPulls={() => setView({ kind: 'pulls' })}
           focus={effective.kind === 'session' ? layout.focus : null}
           onExpand={() => setSideOpen(true)}
           onOverview={() => setView({ kind: 'overview' })}
           onOpen={(id) => open(id)}
         />
       )}
-      <nav className="sidebar" aria-label="Navegação" hidden={!sideOpen}>
+      <nav className="sidebar" aria-label="Navegação" hidden={!sideOpen} style={{ width: sideWidth }}>
         <div className="side-top">
           <button className={'nav-item' + (effective.kind === 'overview' ? ' active' : '')} onClick={() => setView({ kind: 'overview' })}>
             <span>Visão geral</span>
@@ -214,6 +222,10 @@ export function App() {
             ‹
           </button>
         </div>
+        <button className={'nav-item pulls-nav' + (effective.kind === 'pulls' ? ' active' : '')} onClick={() => setView({ kind: 'pulls' })} title="Pull requests abertos pelas suas sessões">
+          <span>Pull requests</span>
+          {pullsWaiting > 0 && <span className="badge review" aria-label={`${pullsWaiting} aguardando review`}>{pullsWaiting}</span>}
+        </button>
         <div className="sidebar-actions">
           <button className="btn primary" onClick={() => setView({ kind: 'new' })} title={`Lançador (${MOD}N)`}>
             Nova sessão
@@ -262,6 +274,7 @@ export function App() {
           <UpdateButton />
         </div>
       </nav>
+      {sideOpen && <SideResizer width={sideWidth} onWidth={setSideWidth} />}
 
       <main className="main">
         {effective.kind === 'overview' && (
@@ -277,6 +290,7 @@ export function App() {
             setFilter={setFilter}
           />
         )}
+        {effective.kind === 'pulls' && <PullsView sessions={all} workspaces={workspaces} now={now} onOpen={open} />}
         {effective.kind === 'new' && (
           <NewSession
             workspaces={workspaces}
@@ -655,6 +669,54 @@ function WorkspaceEditor({ ws, onClose, onRemoved }: { ws: Workspace; onClose: (
 }
 
 /** A session in the sidebar; double-click renames it (empty name: back to the automatic one). */
+const SIDE_DEFAULT = 260;
+const clampSide = (w: number) => Math.round(Math.min(Math.max(w, 200), Math.min(560, window.innerWidth * 0.6)));
+
+/** The sidebar's right edge: drag to widen or narrow it, double-click for the usual width; ← → with focus. */
+function SideResizer({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
+  const [dragging, setDragging] = useState(false);
+  const down = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = width;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    setDragging(true);
+    const move = (ev: PointerEvent) => onWidth(clampSide(startW + ev.clientX - startX));
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      setDragging(false);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
+  return (
+    <div
+      className={'side-resize' + (dragging ? ' dragging' : '')}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Largura da barra lateral"
+      aria-valuenow={width}
+      aria-valuemin={200}
+      aria-valuemax={560}
+      tabIndex={0}
+      title="Arraste para mudar a largura · duplo clique volta ao normal"
+      onPointerDown={down}
+      onDoubleClick={() => onWidth(SIDE_DEFAULT)}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          onWidth(clampSide(width + (e.key === 'ArrowLeft' ? -20 : 20)));
+        }
+      }}
+    />
+  );
+}
+
 function SessionItem({ session: s, className, hint, onOpen }: { session: SessionInfo; className: string; hint: string; onOpen: (beside: boolean) => void }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
@@ -720,6 +782,19 @@ function SessionItem({ session: s, className, hint, onOpen }: { session: Session
           {s.kind !== 'shell' && <span className={'session-state ' + s.state}>{stateLabel(s)}</span>}
         </button>
       )}
+      {s.pulls.length > 0 && (
+        <ul className="convs pulls" aria-label={`Pull requests de ${s.name}`}>
+          {s.pulls.map((p) => (
+            <li key={p.url}>
+              <a className="conv" href={p.url} target="_blank" rel="noopener noreferrer" title={`${p.repo} · ${p.branch}\n${p.title}\nAbre no GitHub`}>
+                <span className="pr-num">#{p.number}</span>
+                <span className="conv-name">{p.title}</span>
+                <span className={'pr-review ' + p.review}>{reviewLabel(p.review, true)}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
       {s.conversations.length > 0 && (
         <ul className="convs" aria-label={`Conversas em segundo plano de ${s.name}`}>
           {s.conversations.map((c) => (
@@ -737,15 +812,111 @@ function SessionItem({ session: s, className, hint, onOpen }: { session: Session
   );
 }
 
+const REVIEW_ORDER: PullInfo['review'][] = ['waiting', 'changes', 'approved', 'draft'];
+
+function reviewLabel(r: PullInfo['review'], short = false): string {
+  if (r === 'waiting') return short ? 'Review' : 'Aguardando review';
+  if (r === 'changes') return short ? 'Mudanças' : 'Mudanças pedidas';
+  if (r === 'approved') return 'Aprovado';
+  return 'Rascunho';
+}
+
+function checksLabel(c: PullInfo['checks']): string {
+  return c === 'pass' ? 'Checks passando' : c === 'fail' ? 'Checks falhando' : c === 'pending' ? 'Checks rodando' : 'Sem checks';
+}
+
+/**
+ * Every open pull request your sessions opened, in one place: waiting for review first. Each row says
+ * which session it came from (click to open it) and links to GitHub.
+ */
+function PullsView({ sessions, workspaces, now, onOpen }: { sessions: SessionInfo[]; workspaces: Workspace[]; now: number; onOpen: (id: string) => void }) {
+  const [status, setStatus] = useState<PullsStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void api.pullsStatus().then(setStatus, () => {});
+  }, []);
+  const refresh = () => {
+    setBusy(true);
+    api
+      .refreshPulls()
+      .then(setStatus, (err: Error) => toast(err.message, 'error'))
+      .finally(() => setBusy(false));
+  };
+  const ws = new Map(workspaces.map((w) => [w.id, w]));
+  const rows = sessions.flatMap((s) => s.pulls.map((p) => ({ p, s })));
+  return (
+    <div className="overview pulls-view">
+      <header className="toolbar">
+        <h1 className="no-shrink">Pull requests</h1>
+        <span className="muted pulls-checked">{status?.checkedAt ? `Visto no GitHub ${ago(now, status.checkedAt)}` : 'Ainda não olhei no GitHub'}</span>
+        <button className="btn" onClick={refresh} disabled={busy}>
+          {busy ? 'Olhando…' : 'Atualizar'}
+        </button>
+      </header>
+      <div className="overview-body">
+        {status?.error && <p className="pulls-error">{status.error}</p>}
+        {rows.length === 0 ? (
+          <div className="empty-note">
+            <p>Nenhum pull request aberto pelas suas sessões.</p>
+            <p className="muted">
+              Quando uma sessão está num branch de um repositório do GitHub e você (ou o agente) abre um PR desse branch, ele aparece aqui, com quem foi pedido para revisar, o estado da review e dos checks. O Atalaia usa o seu <code>gh</code> e olha a cada 2 minutos.
+            </p>
+          </div>
+        ) : (
+          REVIEW_ORDER.map((review) => {
+            const group = rows.filter((r) => r.p.review === review).sort((a, b) => b.p.updatedAt - a.p.updatedAt);
+            if (!group.length) return null;
+            const id = 'pr-' + review;
+            return (
+              <section key={review} aria-labelledby={id}>
+                <h2 id={id} className="section-title">
+                  {reviewLabel(review)} <span className="count">{group.length}</span>
+                </h2>
+                <ul className="pr-list">
+                  {group.map(({ p, s }) => {
+                    const w = s.workspaceId ? ws.get(s.workspaceId) : undefined;
+                    return (
+                      <li key={p.url} className="pr-row">
+                        <span className={'pr-checks ' + (p.checks ?? 'none')} title={checksLabel(p.checks)} aria-label={checksLabel(p.checks)} />
+                        <a className="pr-main" href={p.url} target="_blank" rel="noopener noreferrer" title="Abre no GitHub">
+                          <span className="pr-title">
+                            <span className="pr-num">#{p.number}</span> {p.title}
+                          </span>
+                          <span className="pr-sub mono">
+                            {p.repo} · {p.branch}
+                            {p.reviewers.length > 0 && <span className="pr-reviewers"> · pedido a {p.reviewers.join(', ')}</span>}
+                          </span>
+                        </a>
+                        <button className="pr-session" onClick={() => onOpen(s.id)} title="Abrir a sessão que abriu este PR" style={w ? ({ '--ws': w.color } as CSSProperties) : undefined}>
+                          {w && <span className="ws-mark" style={{ background: w.color }} aria-hidden="true" />}
+                          {s.name}
+                        </button>
+                        <span className="muted pr-when">{ago(now, p.updatedAt)}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
+
 function convLabel(state: SessionInfo['state']): string {
   return state === 'working' ? 'Trabalhando' : state === 'waiting' ? 'Esperando' : state === 'done' ? 'Pronta' : state === 'failed' ? 'Falhou' : 'Parada';
 }
 
 /** The sidebar folded away (⌘B): a thin strip with the overview and one mark per session. */
-function Rail({ groups, needs, overview, focus, onExpand, onOverview, onOpen }: {
+function Rail({ groups, needs, overview, pullsView, pullsWaiting, onPulls, focus, onExpand, onOverview, onOpen }: {
   groups: { ws: Workspace | null; items: SessionInfo[] }[];
   needs: number;
   overview: boolean;
+  pullsView: boolean;
+  pullsWaiting: number;
+  onPulls: () => void;
   focus: string | null;
   onExpand: () => void;
   onOverview: () => void;
@@ -758,6 +929,9 @@ function Rail({ groups, needs, overview, focus, onExpand, onOverview, onOpen }: 
       </button>
       <button className={'rail-btn' + (overview ? ' active' : '')} onClick={onOverview} title="Visão geral" aria-label="Visão geral">
         ▦{needs > 0 && <span className="rail-badge">{needs}</span>}
+      </button>
+      <button className={'rail-btn rail-pr' + (pullsView ? ' active' : '')} onClick={onPulls} title="Pull requests" aria-label="Pull requests">
+        PR{pullsWaiting > 0 && <span className="rail-badge review">{pullsWaiting}</span>}
       </button>
       {groups.map((g) => (
         <div key={g.ws?.id ?? 'none'} className="rail-group" style={g.ws ? ({ '--ws': g.ws.color } as CSSProperties) : undefined}>

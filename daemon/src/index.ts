@@ -27,7 +27,7 @@ if (!tmuxPath) {
 }
 const claudeSettings = installClaudeAdapter(cfg.home, tmuxPath);
 const store = new Store(join(cfg.home, 'torre.db'));
-const sessions = new SessionManager(cfg.tmux, { claudeSettings, store, worktreesDir: join(cfg.home, 'worktrees'), baselinesDir: join(cfg.home, 'baselines') });
+const sessions = new SessionManager(cfg.tmux, { claudeSettings, store, worktreesDir: join(cfg.home, 'worktrees'), baselinesDir: join(cfg.home, 'baselines'), gh: process.env.TORRE_GH === 'off' ? null : process.env.TORRE_GH || 'gh' });
 const sounds = cfg.sound ? writeSounds(join(cfg.home, 'sounds')) : null;
 const notifier = new Notifier(cfg.notify, { sound: sounds ? (n) => playFile(sounds[n.kind]) : undefined });
 sessions.on('error', (err) => console.error('[atalaia] erro:', err));

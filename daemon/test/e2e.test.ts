@@ -39,7 +39,11 @@ before(async () => {
   const claudeSettings = installClaudeAdapter(home, tmuxPath);
   hookScript = join(home, 'claude-hook.mjs');
   store = new Store(join(home, 'torre.db'));
-  sessions = new SessionManager(cfg.tmux, { claudeSettings, store, worktreesDir: join(home, 'worktrees'), baselinesDir: join(home, 'baselines') });
+  // A stand-in gh: prints whatever pull requests the test wrote, and says where it was asked from.
+  const gh = join(home, 'gh');
+  writeFileSync(gh, `#!/bin/sh\npwd >> '${join(home, 'gh-asked')}'\ncat '${join(home, 'pulls.json')}'\n`, { mode: 0o755 });
+  writeFileSync(join(home, 'pulls.json'), '[]');
+  sessions = new SessionManager(cfg.tmux, { claudeSettings, store, worktreesDir: join(home, 'worktrees'), baselinesDir: join(home, 'baselines'), gh });
   await sessions.start(200);
   const notifier = new Notifier('auto', { system: (n) => systemNotices.push(n) });
   sessions.on('notice', (n) => notifier.notify(n));
@@ -341,7 +345,7 @@ test('a new daemon picks up sessions left running in tmux', async () => {
     body: JSON.stringify({ cwd: '/tmp', command: 'sleep 30', name: 'sobrevive' }),
   });
   const { session } = (await create.json()) as { session: { id: string } };
-  const second = new SessionManager(cfg.tmux);
+  const second = new SessionManager(cfg.tmux, { gh: null });
   await second.start(10_000);
   try {
     const found = second.list().find((s) => s.id === session.id);
@@ -385,7 +389,7 @@ test('workspaces: create, assign a session, remember it across a restart, delete
   assert.ok(list.data.workspaces.some((w) => w.id === ws.id));
   assert.equal(list.data.recentFolders[0], realpathSync(home));
 
-  const second = new SessionManager(cfg.tmux, { store: new Store(join(home, 'torre.db')) });
+  const second = new SessionManager(cfg.tmux, { store: new Store(join(home, 'torre.db')), gh: null });
   await second.start(10_000);
   try {
     assert.equal(second.list().find((s) => s.id === created.data.session.id)?.workspaceId, ws.id);
@@ -567,6 +571,74 @@ test('a shell beside a session opens where that session is now, in its workspace
   });
   await api('DELETE', `/api/sessions/${a.id}`);
   await api('DELETE', `/api/workspaces/${ws.data.workspace.id}`);
+});
+
+test('pull requests: a session gets yours from the branches it was on, nothing from other branches', async () => {
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'torre-pr-')));
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'one');
+  git('remote', 'add', 'origin', 'git@github.com:acme/app.git');
+  git('checkout', '-q', '-b', 'feat/login');
+  const pull = (n: number, branch: string, extra: object = {}) => ({
+    number: n,
+    title: `PR ${n}`,
+    url: `https://github.com/acme/app/pull/${n}`,
+    isDraft: false,
+    reviewDecision: 'REVIEW_REQUIRED',
+    headRefName: branch,
+    statusCheckRollup: [{ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+    updatedAt: '2026-12-15T10:00:00Z',
+    reviewRequests: [{ __typename: 'User', login: 'ana' }],
+    ...extra,
+  });
+  writeFileSync(join(home, 'pulls.json'), JSON.stringify([pull(7, 'feat/login'), pull(8, 'other', { isDraft: true })]));
+  const res = await fetch(`${base}/api/sessions`, {
+    method: 'POST',
+    headers: { Cookie: cookie(), Origin: base, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cwd: repo, command: '' }),
+  });
+  const id = ((await res.json()) as { session: SessionInfo }).session.id;
+  try {
+    const refresh = async () => {
+      const r = await fetch(`${base}/api/pulls/refresh`, { method: 'POST', headers: { Cookie: cookie(), Origin: base } });
+      assert.equal(r.status, 200);
+      return (await r.json()) as { checkedAt: number | null; error: string | null };
+    };
+    let s: SessionInfo | undefined;
+    await waitFor(() => !!s?.pulls.length, 'pull request on the session', 8000, async () => {
+      await refresh();
+      s = await getSession(id);
+    });
+    assert.deepEqual(
+      s!.pulls.map((p) => [p.number, p.repo, p.branch, p.review, p.checks, p.reviewers]),
+      [[7, 'acme/app', 'feat/login', 'waiting', 'pass', ['ana']]],
+    );
+    // Moving on to another branch keeps the pull request of the branch it was on.
+    git('checkout', '-q', 'main');
+    writeFileSync(join(home, 'pulls.json'), JSON.stringify([pull(7, 'feat/login', { reviewDecision: 'APPROVED', statusCheckRollup: [{ status: 'IN_PROGRESS', conclusion: '' }] })]));
+    await waitFor(() => s?.pulls[0]?.review === 'approved', 'approved', 8000, async () => {
+      await refresh();
+      s = await getSession(id);
+    });
+    assert.equal(s!.pulls[0]!.checks, 'pending');
+    // A merged or closed one leaves the list.
+    writeFileSync(join(home, 'pulls.json'), '[]');
+    const status = await refresh();
+    assert.equal(status.error, null);
+    assert.ok(status.checkedAt);
+    assert.deepEqual((await getSession(id))!.pulls, []);
+    // A broken gh says so, and keeps what it had.
+    writeFileSync(join(home, 'pulls.json'), JSON.stringify([pull(7, 'feat/login')]));
+    await refresh();
+    writeFileSync(join(home, 'gh'), '#!/bin/sh\necho "gh: To get started with GitHub CLI, please run:  gh auth login" >&2\nexit 4\n', { mode: 0o755 });
+    const broken = await refresh();
+    assert.match(broken.error ?? '', /gh auth login/);
+    assert.deepEqual((await getSession(id))!.pulls.map((p) => p.number), [7]);
+  } finally {
+    await fetch(`${base}/api/sessions/${id}`, { method: 'DELETE', headers: { Cookie: cookie(), Origin: base } });
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
 
 test('rename and move a session; a renamed shell keeps its name after cd', async () => {

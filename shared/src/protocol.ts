@@ -25,6 +25,8 @@ export interface SessionInfo {
   agent: string | null;
   /** Claude conversations sent to the background from this session (← or /bg in Claude Code). */
   conversations: Conversation[];
+  /** Your open pull requests from branches this session was on. */
+  pulls: PullInfo[];
   /** The folder it started in (what "Arquivos" compares against). */
   cwd: string;
   /** The folder its program is in now: follows cd. */
@@ -66,6 +68,32 @@ export interface UpdateInfo {
   latest: string | null;
   /** What changed since current, newest first. */
   notes: ReleaseNote[];
+  checkedAt: number | null;
+  error: string | null;
+}
+
+/** Where a pull request's review stands: draft, waiting for review, approved or changes asked. */
+export type PullReview = 'draft' | 'waiting' | 'approved' | 'changes';
+/** Its checks (CI) as one: passing, failing, running, or none. */
+export type PullChecks = 'pass' | 'fail' | 'pending' | null;
+
+/** An open pull request of yours whose branch a session was on (from `gh pr list`). */
+export interface PullInfo {
+  number: number;
+  title: string;
+  url: string;
+  /** owner/name */
+  repo: string;
+  branch: string;
+  review: PullReview;
+  checks: PullChecks;
+  /** People or teams asked to review. */
+  reviewers: string[];
+  updatedAt: number;
+}
+
+/** GET /api/pulls: when pull requests were last looked up, and why not, if it failed. */
+export interface PullsStatus {
   checkedAt: number | null;
   error: string | null;
 }

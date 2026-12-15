@@ -11,7 +11,7 @@ import type {
   UpdateSessionRequest,
   SessionInfo,
   TimelineEvent,
-  UpdateInfo, UpdateWorkspaceRequest, Workspace,
+  PullsStatus, UpdateInfo, UpdateWorkspaceRequest, Workspace,
 } from '../../shared/src/protocol.ts';
 
 export type Connection = 'connecting' | 'open' | 'closed' | 'unauthorized';
@@ -49,6 +49,8 @@ export const api = {
   folder: (path: string) => call<FolderInfo>('GET', `/api/folder?path=${encodeURIComponent(path)}`),
   createWorkspace: (name: string, root: string) => call<{ workspace: Workspace }>('POST', '/api/workspaces', { name, root }).then((r) => r.workspace),
   removeWorkspace: (id: string) => call<void>('DELETE', `/api/workspaces/${id}`),
+  pullsStatus: () => call<PullsStatus>('GET', '/api/pulls'),
+  refreshPulls: () => call<PullsStatus>('POST', '/api/pulls/refresh'),
   updateInfo: () => call<UpdateInfo>('GET', '/api/update'),
   checkUpdate: () => call<UpdateInfo>('POST', '/api/update/check'),
   updateWorkspace: (id: string, req: UpdateWorkspaceRequest) => call<{ workspace: Workspace }>('PATCH', `/api/workspaces/${id}`, req).then((r) => r.workspace),

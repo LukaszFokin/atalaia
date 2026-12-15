@@ -3,12 +3,13 @@ import { EventEmitter } from 'node:events';
 import { realpath, rm, stat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import type { Conversation, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
+import type { Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
 import { Changes, fallbackBaseline, takeBaseline, type Baseline, type Media } from './changes.ts';
 import { addWorktree, GitError, removeWorktree, repoInfo, slug } from './git.ts';
 import type { Store } from './store.ts';
 import { commandToRun } from './adapters.ts';
 import { assign, readClaudeAgents } from './claude-agents.ts';
+import { gitPlace, listPulls, matchPulls } from './pulls.ts';
 import { Activity, findPrompt, lastMeaningfulLine, type ActivityEvent, type ActivityTiming, type ScreenPrompt } from './activity.ts';
 import { ControlClient } from './tmux/control.ts';
 import { quoteArg, toHexKeys } from './tmux/escape.ts';
@@ -40,6 +41,10 @@ interface Live {
   /** Claude's name for the conversation in this pane (`claude agents`): better than the terminal title. */
   claudeTitle: string | null;
   conversations: Conversation[];
+  /** GitHub branches this session has been on (remote + branch), with a folder to ask gh from. */
+  places: Map<string, { remote: string; branch: string; dir: string }>;
+  /** Your open pull requests from those branches. */
+  pulls: PullInfo[];
   panePid: number | null;
   unseen: boolean;
   lastLine: string;
@@ -93,6 +98,10 @@ const INPUT_CHUNK = 512;
  * Events: 'changed' (the list or a state changed), 'notice' (Notice: something worth interrupting
  * you for, only when you are not already looking at that session), 'error'.
  */
+/** How often to see which branch each session is on, and to ask GitHub for pull requests. */
+const PULLS_LOOK_MS = 15_000;
+const PULLS_ASK_MS = 2 * 60_000;
+
 export class SessionManager extends EventEmitter {
   private sessions = new Map<string, Live>();
   private timer: NodeJS.Timeout | null = null;
@@ -104,10 +113,19 @@ export class SessionManager extends EventEmitter {
   private readonly store: Store | null;
   private readonly worktreesDir: string | null;
   private readonly baselinesDir: string | null;
+  private readonly gh: string | null;
 
   constructor(
     tmuxOpts: TmuxOptions,
-    opts: { timing?: ActivityTiming; claudeSettings?: string | null; store?: Store | null; worktreesDir?: string | null; baselinesDir?: string | null } = {},
+    opts: {
+      timing?: ActivityTiming;
+      claudeSettings?: string | null;
+      store?: Store | null;
+      worktreesDir?: string | null;
+      baselinesDir?: string | null;
+      /** The gh command for pull requests; null turns them off. */
+      gh?: string | null;
+    } = {},
   ) {
     super();
     this.tmuxOpts = tmuxOpts;
@@ -116,6 +134,7 @@ export class SessionManager extends EventEmitter {
     this.store = opts.store ?? null;
     this.worktreesDir = opts.worktreesDir ?? null;
     this.baselinesDir = opts.baselinesDir ?? null;
+    this.gh = opts.gh === undefined ? 'gh' : opts.gh;
   }
 
   // ---- workspaces (emit 'workspaces' when they change)
@@ -197,10 +216,15 @@ export class SessionManager extends EventEmitter {
     await this.poll();
     this.loaded = true;
     this.timer = setInterval(() => void this.poll(), pollMs);
+    if (this.gh) {
+      this.pullsTimer = setInterval(() => void this.readPulls(false), PULLS_LOOK_MS);
+      void this.readPulls(false);
+    }
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
+    if (this.pullsTimer) clearInterval(this.pullsTimer);
     for (const s of this.sessions.values()) {
       s.client?.close();
       s.changes?.close();
@@ -476,6 +500,7 @@ export class SessionManager extends EventEmitter {
       kind: l.agent ? 'agent' : l.info.command ? 'command' : 'shell',
       agent: l.agent,
       conversations: l.conversations,
+      pulls: l.pulls,
       state: exited ? (l.info.exitCode ? 'failed' : 'done') : l.activity.state,
       stateSince: exited ? l.exitedAt : l.activity.since,
       unseen: l.unseen,
@@ -620,6 +645,8 @@ export class SessionManager extends EventEmitter {
       title: null,
       claudeTitle: null,
       conversations: [],
+      places: new Map(),
+      pulls: [],
       panePid: null,
       unseen: false,
       lastLine: '',
@@ -651,6 +678,84 @@ export class SessionManager extends EventEmitter {
     live.client = client;
     return client;
   }
+
+  private pullsTimer: NodeJS.Timeout | null = null;
+  private pullsAt = 0;
+  private pullsBusy: Promise<PullsStatus> | null = null;
+  private pullsStatus: PullsStatus = { checkedAt: null, error: null };
+
+  pullStatus(): PullsStatus {
+    return this.pullsStatus;
+  }
+
+  /** Look up pull requests now (the page's "Atualizar"). */
+  refreshPulls(): Promise<PullsStatus> {
+    return this.readPulls(true);
+  }
+
+  /**
+   * Every few seconds: which branch each running session is on. Every couple of minutes, or as soon
+   * as a session is on a branch not seen before: your open pull requests in those repositories.
+   */
+  private readPulls(force: boolean): Promise<PullsStatus> {
+    if (!this.gh) return Promise.resolve(this.pullsStatus);
+    this.pullsBusy ??= this.lookPulls(force).finally(() => (this.pullsBusy = null));
+    return this.pullsBusy;
+  }
+
+  private async lookPulls(force: boolean): Promise<PullsStatus> {
+    let fresh = false;
+    for (const live of [...this.sessions.values()]) {
+      if (live.info.status !== 'running') continue;
+      const place = await gitPlace(live.info.folder, this.tmuxOpts.env);
+      if (!place.remote || !place.branch) continue;
+      const key = place.remote + '\n' + place.branch;
+      const known = live.places.get(key);
+      if (!known) fresh = true;
+      if (known?.dir !== live.info.folder) live.places.set(key, { remote: place.remote, branch: place.branch, dir: live.info.folder });
+    }
+    const all = [...this.sessions.values()];
+    const remotes = new Map<string, string>();
+    for (const l of all) for (const p of l.places.values()) if (!remotes.has(p.remote)) remotes.set(p.remote, p.dir);
+    if (!remotes.size || (!force && !fresh && Date.now() - this.pullsAt < PULLS_ASK_MS)) return this.pullsStatus;
+    this.pullsAt = Date.now();
+    const found: { remote: string; pulls: PullInfo[] }[] = [];
+    const errors: string[] = [];
+    for (const [remote, dir] of remotes) {
+      try {
+        found.push({ remote, pulls: await listPulls(dir, this.gh!, this.tmuxOpts.env) });
+      } catch (err) {
+        errors.push((err as Error).message);
+      }
+    }
+    const matched = matchPulls(
+      found,
+      all.map((l) => ({ id: l.info.id, createdAt: l.info.createdAt, places: [...l.places.values()] })),
+    );
+    let changed = false;
+    for (const l of all) {
+      // A repository that could not be asked keeps what it had.
+      const failed = (p: PullInfo) => !found.some((f) => f.pulls.some((x) => x.repo === p.repo)) && errors.length > 0;
+      const next = [...(matched.get(l.info.id) ?? []), ...l.pulls.filter(failed)];
+      if (JSON.stringify(next) !== JSON.stringify(l.pulls)) {
+        l.pulls = next;
+        changed = true;
+      }
+    }
+    const error = errors.length
+      ? /not found|ENOENT/i.test(errors[0]!)
+        ? 'O gh (GitHub CLI) não está instalado. No Terminal: brew install gh && gh auth login'
+        : /auth|login|token/i.test(errors[0]!)
+          ? 'O gh não está logado no GitHub. No Terminal: gh auth login'
+          : `Não consegui ver os pull requests: ${errors[0]}`
+      : null;
+    this.pullsStatus = { checkedAt: Date.now(), error };
+    if (changed || error !== this.lastPullError) this.emit('changed');
+    this.lastPullError = error;
+    return this.pullsStatus;
+  }
+
+  private lastPullError: string | null = null;
 
   private claudeAt = 0;
 
