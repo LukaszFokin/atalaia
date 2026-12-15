@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.8.1 — 2026-12-15
 
 - **Pull requests**: uma página junta os PRs abertos pelas suas sessões, separados em aguardando review, mudanças pedidas, aprovados e rascunhos, com os checks e a sessão de onde cada um veio. Eles também aparecem embaixo da sessão na barra lateral. Usa o seu `gh`.
 - A barra lateral muda de largura: arraste a borda; duplo clique volta ao normal.
