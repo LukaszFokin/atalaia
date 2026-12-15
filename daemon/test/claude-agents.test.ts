@@ -22,6 +22,8 @@ test('claude agents: the interactive one names its pane, background ones go unde
   ];
   const got = assign(agents, sessions, parent);
   assert.equal(got.get('s1')!.title, 'Corrigir login');
+  assert.equal(got.get('s1')!.sessionId, 'a', 'its conversation id, to read what it did');
+  assert.equal(got.get('s2')!.sessionId, null);
   assert.deepEqual(got.get('s1')!.conversations, [{ id: 'b', name: 'Revisar testes', state: 'waiting' }], 'newest claude session in the folder');
   assert.equal(got.get('s2')!.title, null, 'a claude outside Atalaia names nothing');
   assert.deepEqual(got.get('s2')!.conversations, []);

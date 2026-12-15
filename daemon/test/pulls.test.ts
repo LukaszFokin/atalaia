@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checksOf, matchPulls, parsePulls, reviewOf } from '../src/pulls.ts';
+import { checksOf, matchPulls, parsePulls, repoOf, reviewOf } from '../src/pulls.ts';
 
 test('checks: any failure fails, else anything running is pending, else they pass', () => {
   assert.equal(checksOf([]), null);
@@ -35,18 +35,27 @@ test('parse: keeps GitHub pull requests, drops what does not look like one', () 
   assert.deepEqual(parsePulls('not json'), []);
 });
 
-test('match: the newest session that was on the branch of the same repository gets it', () => {
-  const r = 'git@github.com:a/b.git';
-  const p = (n: number, branch: string) => parsePulls(JSON.stringify([{ number: n, url: `https://github.com/a/b/pull/${n}`, headRefName: branch }]))[0]!;
+test('repository of a remote: ssh or https, with or without .git', () => {
+  assert.equal(repoOf('git@github.com:acme/app.git'), 'acme/app');
+  assert.equal(repoOf('https://github.com/acme/my.app'), 'acme/my.app');
+  assert.equal(repoOf('https://github.com/acme/app.git/'), 'acme/app');
+  assert.equal(repoOf('git@gitlab.com:acme/app.git'), null);
+  assert.equal(repoOf(''), null);
+});
+
+test('match: the session whose Claude linked it, else the newest that was on its branch', () => {
+  const p = (n: number, branch: string, repo = 'a/b') => parsePulls(JSON.stringify([{ number: n, url: `https://github.com/${repo}/pull/${n}`, headRefName: branch }]))[0]!;
   const found = matchPulls(
-    [{ remote: r, pulls: [p(1, 'feat'), p(2, 'fix'), p(3, 'nobody')] }],
+    [p(1, 'feat'), p(2, 'fix'), p(3, 'nobody'), p(4, 'feat'), p(5, 'fix', 'z/z')],
     [
-      { id: 'old', createdAt: 1, places: [{ remote: r, branch: 'feat' }, { remote: r, branch: 'fix' }] },
-      { id: 'new', createdAt: 2, places: [{ remote: r, branch: 'feat' }] },
-      { id: 'other', createdAt: 3, places: [{ remote: 'git@github.com:z/z.git', branch: 'fix' }] },
+      { id: 'old', createdAt: 1, urls: [], places: [{ repo: 'a/b', branch: 'feat' }, { repo: 'A/B', branch: 'fix' }] },
+      { id: 'new', createdAt: 2, urls: [], places: [{ repo: 'a/b', branch: 'feat' }] },
+      { id: 'claude', createdAt: 0, urls: ['https://github.com/a/b/pull/4'], places: [] },
+      { id: 'other', createdAt: 3, urls: [], places: [{ repo: 'x/y', branch: 'fix' }] },
     ],
   );
   assert.deepEqual(found.get('new')?.map((x) => x.number), [1]);
   assert.deepEqual(found.get('old')?.map((x) => x.number), [2]);
+  assert.deepEqual(found.get('claude')?.map((x) => x.number), [4]);
   assert.equal(found.has('other'), false);
 });

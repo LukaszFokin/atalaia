@@ -1,16 +1,30 @@
-// Pull requests your sessions opened. Each session remembers the git branches it has been on; for
-// every GitHub repository among them, `gh pr list --author @me` lists your open pull requests, and a
-// pull request whose branch a session was on belongs to that session. Uses your own `gh` login; a
-// folder without a GitHub remote, or a Mac without `gh`, simply has none.
+// Pull requests your sessions opened. A session knows the pull requests its Claude conversations
+// linked (claude-transcripts.ts) and the GitHub branches it has been on, in its terminal or in
+// Claude's own folders. For every repository among them, `gh pr list --author @me` lists your open
+// pull requests; one belongs to a session that linked it, else to the newest session that was on its
+// branch. Uses your own `gh` login; a Mac without `gh` simply has none.
 
 import { execFile } from 'node:child_process';
+import { homedir } from 'node:os';
 import type { PullInfo, PullReview, PullChecks } from '../../shared/src/protocol.ts';
 
-/** Where a folder is in git: the remote it pushes to and the branch checked out. */
+/** Where a folder is in git: the GitHub repository it pushes to and the branch checked out. */
 export interface GitPlace {
-  /** The origin's URL, when it is on GitHub; the key that groups worktrees of one repository. */
-  remote: string | null;
+  /** owner/name, when origin is on GitHub. */
+  repo: string | null;
   branch: string | null;
+}
+
+/** owner/name of a GitHub remote URL (ssh or https), or null. */
+export function repoOf(url: string): string | null {
+  const m = /github\.com[:/]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(url.trim());
+  return m ? `${m[1]}/${m[2]}` : null;
+}
+
+/** owner/name of a pull request's URL. */
+export function repoOfPull(url: string): string | null {
+  const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+$/.exec(url);
+  return m ? m[1]! : null;
 }
 
 function run(cmd: string, args: string[], opts: { cwd: string; env?: NodeJS.ProcessEnv; timeout: number }): Promise<string> {
@@ -25,9 +39,14 @@ function run(cmd: string, args: string[], opts: { cwd: string; env?: NodeJS.Proc
 export async function gitPlace(dir: string, env?: NodeJS.ProcessEnv): Promise<GitPlace> {
   const out = await run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: dir, env, timeout: 5000 }).catch(() => '');
   const branch = out.trim();
-  if (!branch) return { remote: null, branch: null };
+  if (!branch) return { repo: null, branch: null };
+  return { repo: await remoteRepo(dir, env), branch: branch === 'HEAD' ? null : branch };
+}
+
+/** owner/name of a folder's origin, or null (not git, not GitHub, or gone). */
+export async function remoteRepo(dir: string, env?: NodeJS.ProcessEnv): Promise<string | null> {
   const url = (await run('git', ['remote', 'get-url', 'origin'], { cwd: dir, env, timeout: 5000 }).catch(() => '')).trim();
-  return { remote: /github\.com[:/]/i.test(url) ? url : null, branch: branch === 'HEAD' ? null : branch };
+  return repoOf(url);
 }
 
 const FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
@@ -64,8 +83,8 @@ export function parsePulls(text: string): PullInfo[] {
   const out: PullInfo[] = [];
   for (const p of raw as Record<string, unknown>[]) {
     if (!p || typeof p !== 'object' || typeof p.number !== 'number' || typeof p.url !== 'string') continue;
-    const m = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+$/.exec(p.url);
-    if (!m) continue;
+    const repo = repoOfPull(p.url);
+    if (!repo) continue;
     const draft = p.isDraft === true;
     const reviewers = Array.isArray(p.reviewRequests)
       ? (p.reviewRequests as Record<string, unknown>[]).map((r) => String(r?.login ?? r?.slug ?? r?.name ?? '')).filter(Boolean)
@@ -74,7 +93,7 @@ export function parsePulls(text: string): PullInfo[] {
       number: p.number,
       title: String(p.title ?? '').slice(0, 200),
       url: p.url,
-      repo: m[1]!,
+      repo,
       branch: String(p.headRefName ?? ''),
       review: reviewOf(p.reviewDecision, draft),
       checks: checksOf(p.statusCheckRollup),
@@ -87,10 +106,10 @@ export function parsePulls(text: string): PullInfo[] {
 
 const FIELDS = 'number,title,url,isDraft,reviewDecision,headRefName,statusCheckRollup,updatedAt,reviewRequests';
 
-/** Your open pull requests in the repository of `dir`. Throws when gh is missing or not logged in. */
-export async function listPulls(dir: string, gh: string, env?: NodeJS.ProcessEnv): Promise<PullInfo[]> {
-  const out = await run(gh, ['pr', 'list', '--author', '@me', '--state', 'open', '--limit', '100', '--json', FIELDS], {
-    cwd: dir,
+/** Your open pull requests in a repository (owner/name). Throws when gh is missing or not logged in. */
+export async function listPulls(repo: string, gh: string, env?: NodeJS.ProcessEnv): Promise<PullInfo[]> {
+  const out = await run(gh, ['pr', 'list', '--repo', repo, '--author', '@me', '--state', 'open', '--limit', '100', '--json', FIELDS], {
+    cwd: homedir(),
     env: { ...env, GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' },
     timeout: 30_000,
   });
@@ -98,23 +117,24 @@ export async function listPulls(dir: string, gh: string, env?: NodeJS.ProcessEnv
 }
 
 /**
- * Which session each pull request belongs to: the one that was on its branch (the most recent such
- * session, when several were). A pull request no session was on is left out.
+ * Which session each pull request belongs to: the one whose Claude linked it, else the newest one
+ * that was on its branch. A pull request no session touched is left out.
  */
 export function matchPulls(
-  pulls: { remote: string; pulls: PullInfo[] }[],
-  sessions: { id: string; createdAt: number; places: { remote: string; branch: string }[] }[],
+  pulls: PullInfo[],
+  sessions: { id: string; createdAt: number; urls: string[]; places: { repo: string; branch: string }[] }[],
 ): Map<string, PullInfo[]> {
   const found = new Map<string, PullInfo[]>();
   const newest = [...sessions].sort((a, b) => b.createdAt - a.createdAt);
-  for (const { remote, pulls: list } of pulls) {
-    for (const p of list) {
-      const s = newest.find((s) => s.places.some((pl) => pl.remote === remote && pl.branch === p.branch));
-      if (!s) continue;
-      const mine = found.get(s.id) ?? [];
-      mine.push(p);
-      found.set(s.id, mine);
-    }
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  for (const p of pulls) {
+    const s =
+      newest.find((s) => s.urls.some((u) => same(u, p.url))) ??
+      newest.find((s) => s.places.some((pl) => same(pl.repo, p.repo) && pl.branch === p.branch));
+    if (!s) continue;
+    const mine = found.get(s.id) ?? [];
+    mine.push(p);
+    found.set(s.id, mine);
   }
   for (const list of found.values()) list.sort((a, b) => b.updatedAt - a.updatedAt);
   return found;

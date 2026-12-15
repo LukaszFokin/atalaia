@@ -859,7 +859,7 @@ function PullsView({ sessions, workspaces, now, onOpen }: { sessions: SessionInf
           <div className="empty-note">
             <p>Nenhum pull request aberto pelas suas sessões.</p>
             <p className="muted">
-              Quando uma sessão está num branch de um repositório do GitHub e você (ou o agente) abre um PR desse branch, ele aparece aqui, com quem foi pedido para revisar, o estado da review e dos checks. O Atalaia usa o seu <code>gh</code> e olha a cada 2 minutos.
+              Aparecem aqui os PRs abertos que o Claude de uma sessão criou ou ligou à conversa (o mesmo link que ele mostra no rodapé), e os dos branches em que a sessão esteve. Cada um com quem foi pedido para revisar, o estado da review e dos checks. O Atalaia usa o seu <code>gh</code> e olha a cada 2 minutos.
             </p>
           </div>
         ) : (

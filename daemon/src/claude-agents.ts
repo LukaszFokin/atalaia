@@ -81,6 +81,8 @@ export function under(pid: number, root: number, parent: Map<number, number>): b
 export interface PaneAgents {
   /** Title of the conversation in this pane's own claude. */
   title: string | null;
+  /** Its id (also the name of its transcript file). */
+  sessionId: string | null;
   /** Background conversations started from here. */
   conversations: Conversation[];
 }
@@ -96,7 +98,7 @@ export function assign(
   parent: Map<number, number>,
 ): Map<string, PaneAgents> {
   const out = new Map<string, PaneAgents>();
-  for (const s of sessions) if (s.claude) out.set(s.id, { title: null, conversations: [] });
+  for (const s of sessions) if (s.claude) out.set(s.id, { title: null, sessionId: null, conversations: [] });
   const claudeSessions = sessions.filter((s) => s.claude).sort((a, b) => b.createdAt - a.createdAt);
   for (const a of agents) {
     if (a.kind === 'background') {
@@ -104,9 +106,12 @@ export function assign(
       if (home) out.get(home.id)!.conversations.push({ id: a.sessionId, name: a.name || 'Conversa sem título', state: conversationState(a) });
       continue;
     }
-    if (a.pid === null || !a.name) continue;
+    if (a.pid === null) continue;
     const home = claudeSessions.find((s) => s.panePid !== null && under(a.pid!, s.panePid, parent));
-    if (home) out.get(home.id)!.title = a.name;
+    if (!home) continue;
+    const mine = out.get(home.id)!;
+    mine.sessionId = a.sessionId;
+    if (a.name) mine.title = a.name;
   }
   return out;
 }

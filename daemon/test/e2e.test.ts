@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -43,7 +43,7 @@ before(async () => {
   const gh = join(home, 'gh');
   writeFileSync(gh, `#!/bin/sh\npwd >> '${join(home, 'gh-asked')}'\ncat '${join(home, 'pulls.json')}'\n`, { mode: 0o755 });
   writeFileSync(join(home, 'pulls.json'), '[]');
-  sessions = new SessionManager(cfg.tmux, { claudeSettings, store, worktreesDir: join(home, 'worktrees'), baselinesDir: join(home, 'baselines'), gh });
+  sessions = new SessionManager(cfg.tmux, { claudeSettings, store, worktreesDir: join(home, 'worktrees'), baselinesDir: join(home, 'baselines'), gh, claudeProjects: join(home, 'claude-projects') });
   await sessions.start(200);
   const notifier = new Notifier('auto', { system: (n) => systemNotices.push(n) });
   sessions.on('notice', (n) => notifier.notify(n));
@@ -638,6 +638,40 @@ test('pull requests: a session gets yours from the branches it was on, nothing f
   } finally {
     await fetch(`${base}/api/sessions/${id}`, { method: 'DELETE', headers: { Cookie: cookie(), Origin: base } });
     rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("pull requests: a session gets the ones its Claude conversations linked, wherever Claude worked", async () => {
+  // Claude ran in this session: its conversation id is in the session's tmux option, and its file
+  // (in Claude's projects folder) says it linked a pull request. The terminal's folder is not git.
+  const cid = '7e57c0de-0000-4000-8000-00000000aaaa';
+  mkdirSync(join(home, 'claude-projects', '-tmp'), { recursive: true });
+  writeFileSync(
+    join(home, 'claude-projects', '-tmp', cid + '.jsonl'),
+    JSON.stringify({ type: 'user', cwd: '/nowhere/worktree', gitBranch: 'feat/api' }) + '\n' +
+      JSON.stringify({ type: 'pr-link', sessionId: cid, prNumber: 21, prUrl: 'https://github.com/acme/api/pull/21', prRepository: 'acme/api' }) + '\n',
+  );
+  writeFileSync(join(home, 'gh'), `#!/bin/sh\necho "$@" >> '${join(home, 'gh-asked')}'\ncat '${join(home, 'pulls.json')}'\n`, { mode: 0o755 });
+  writeFileSync(
+    join(home, 'pulls.json'),
+    JSON.stringify([
+      { number: 21, title: 'API de frete', url: 'https://github.com/acme/api/pull/21', isDraft: false, reviewDecision: '', headRefName: 'feat/api', statusCheckRollup: [], updatedAt: '2026-12-15T10:00:00Z', reviewRequests: [] },
+      { number: 22, title: 'De outra pessoa', url: 'https://github.com/acme/api/pull/22', isDraft: false, reviewDecision: '', headRefName: 'other', statusCheckRollup: [], updatedAt: '2026-12-15T10:00:00Z', reviewRequests: [] },
+    ]),
+  );
+  const id = await createSession('');
+  try {
+    await tmux(cfg.tmux, ['set-option', '-t', '=' + id + ':', '@torre_claude', cid]);
+    let s: SessionInfo | undefined;
+    await waitFor(() => !!s?.pulls.length, 'linked pull request', 8000, async () => {
+      await fetch(`${base}/api/pulls/refresh`, { method: 'POST', headers: { Cookie: cookie(), Origin: base } });
+      s = await getSession(id);
+    });
+    assert.deepEqual(s!.pulls.map((p) => [p.number, p.repo, p.review]), [[21, 'acme/api', 'waiting']]);
+    const asked = readFileSync(join(home, 'gh-asked'), 'utf8');
+    assert.match(asked, /pr list --repo acme\/api --author @me --state open/);
+  } finally {
+    await fetch(`${base}/api/sessions/${id}`, { method: 'DELETE', headers: { Cookie: cookie(), Origin: base } });
   }
 });
 

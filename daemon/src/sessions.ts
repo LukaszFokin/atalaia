@@ -9,7 +9,8 @@ import { addWorktree, GitError, removeWorktree, repoInfo, slug } from './git.ts'
 import type { Store } from './store.ts';
 import { commandToRun } from './adapters.ts';
 import { assign, readClaudeAgents } from './claude-agents.ts';
-import { gitPlace, listPulls, matchPulls } from './pulls.ts';
+import { gitPlace, listPulls, matchPulls, remoteRepo, repoOfPull } from './pulls.ts';
+import { Transcripts } from './claude-transcripts.ts';
 import { Activity, findPrompt, lastMeaningfulLine, type ActivityEvent, type ActivityTiming, type ScreenPrompt } from './activity.ts';
 import { ControlClient } from './tmux/control.ts';
 import { quoteArg, toHexKeys } from './tmux/escape.ts';
@@ -41,8 +42,10 @@ interface Live {
   /** Claude's name for the conversation in this pane (`claude agents`): better than the terminal title. */
   claudeTitle: string | null;
   conversations: Conversation[];
-  /** GitHub branches this session has been on (remote + branch), with a folder to ask gh from. */
-  places: Map<string, { remote: string; branch: string; dir: string }>;
+  /** GitHub branches this session's terminal has been on, as owner/name + "\n" + branch. */
+  places: Set<string>;
+  /** Ids of Claude conversations that ran here (kept in tmux, so they survive a daemon restart). */
+  claudeIds: string[];
   /** Your open pull requests from those branches. */
   pulls: PullInfo[];
   panePid: number | null;
@@ -114,6 +117,9 @@ export class SessionManager extends EventEmitter {
   private readonly worktreesDir: string | null;
   private readonly baselinesDir: string | null;
   private readonly gh: string | null;
+  private readonly transcripts: Transcripts;
+  /** owner/name of folders Claude worked in (null: not on GitHub), so git is asked once per folder. */
+  private repoOfDir = new Map<string, string | null>();
 
   constructor(
     tmuxOpts: TmuxOptions,
@@ -125,6 +131,8 @@ export class SessionManager extends EventEmitter {
       baselinesDir?: string | null;
       /** The gh command for pull requests; null turns them off. */
       gh?: string | null;
+      /** Where Claude Code keeps its conversations (default ~/.claude/projects). */
+      claudeProjects?: string;
     } = {},
   ) {
     super();
@@ -135,6 +143,7 @@ export class SessionManager extends EventEmitter {
     this.worktreesDir = opts.worktreesDir ?? null;
     this.baselinesDir = opts.baselinesDir ?? null;
     this.gh = opts.gh === undefined ? 'gh' : opts.gh;
+    this.transcripts = new Transcripts(opts.claudeProjects);
   }
 
   // ---- workspaces (emit 'workspaces' when they change)
@@ -645,7 +654,8 @@ export class SessionManager extends EventEmitter {
       title: null,
       claudeTitle: null,
       conversations: [],
-      places: new Map(),
+      places: new Set(),
+      claudeIds: [],
       pulls: [],
       panePid: null,
       unseen: false,
@@ -683,6 +693,7 @@ export class SessionManager extends EventEmitter {
   private pullsAt = 0;
   private pullsBusy: Promise<PullsStatus> | null = null;
   private pullsStatus: PullsStatus = { checkedAt: null, error: null };
+  private pullsLinked = 0;
 
   pullStatus(): PullsStatus {
     return this.pullsStatus;
@@ -705,38 +716,76 @@ export class SessionManager extends EventEmitter {
 
   private async lookPulls(force: boolean): Promise<PullsStatus> {
     let fresh = false;
-    for (const live of [...this.sessions.values()]) {
-      if (live.info.status !== 'running') continue;
-      const place = await gitPlace(live.info.folder, this.tmuxOpts.env);
-      if (!place.remote || !place.branch) continue;
-      const key = place.remote + '\n' + place.branch;
-      const known = live.places.get(key);
-      if (!known) fresh = true;
-      if (known?.dir !== live.info.folder) live.places.set(key, { remote: place.remote, branch: place.branch, dir: live.info.folder });
-    }
     const all = [...this.sessions.values()];
-    const remotes = new Map<string, string>();
-    for (const l of all) for (const p of l.places.values()) if (!remotes.has(p.remote)) remotes.set(p.remote, p.dir);
-    if (!remotes.size || (!force && !fresh && Date.now() - this.pullsAt < PULLS_ASK_MS)) return this.pullsStatus;
+    const facts = new Map<string, { urls: string[]; places: { repo: string; branch: string }[] }>();
+    for (const live of all) {
+      // The terminal's own branch, while it runs.
+      if (live.info.status === 'running') {
+        const place = await gitPlace(live.info.folder, this.tmuxOpts.env);
+        if (place.repo && place.branch && !live.places.has(place.repo + '\n' + place.branch)) {
+          live.places.add(place.repo + '\n' + place.branch);
+          fresh = true;
+        }
+      }
+      // What its Claude conversations linked, and the branches they worked on.
+      const urls = new Set<string>();
+      for (const id of live.claudeIds) {
+        const f = await this.transcripts.facts(id);
+        for (const u of f.prUrls) urls.add(u);
+        for (const key of f.places) {
+          const [cwd, branch] = key.split('\n') as [string, string];
+          if (!this.repoOfDir.has(cwd)) this.repoOfDir.set(cwd, await remoteRepo(cwd, this.tmuxOpts.env));
+          const repo = this.repoOfDir.get(cwd);
+          if (repo && !live.places.has(repo + '\n' + branch)) {
+            live.places.add(repo + '\n' + branch);
+            fresh = true;
+          }
+        }
+      }
+      facts.set(live.info.id, {
+        urls: [...urls],
+        places: [...live.places].map((k) => {
+          const [repo, branch] = k.split('\n') as [string, string];
+          return { repo, branch };
+        }),
+      });
+    }
+    const repos = new Set<string>();
+    for (const f of facts.values()) {
+      for (const p of f.places) repos.add(p.repo);
+      for (const u of f.urls) {
+        const r = repoOfPull(u);
+        if (r) repos.add(r);
+      }
+    }
+    const linked = [...facts.values()].reduce((n, f) => n + f.urls.length, 0);
+    if (linked !== this.pullsLinked) fresh = true;
+    this.pullsLinked = linked;
+    if (!repos.size || (!force && !fresh && Date.now() - this.pullsAt < PULLS_ASK_MS)) {
+      if (!repos.size && this.pullsStatus.checkedAt === null) this.pullsStatus = { checkedAt: Date.now(), error: null };
+      return this.pullsStatus;
+    }
     this.pullsAt = Date.now();
-    const found: { remote: string; pulls: PullInfo[] }[] = [];
+    const found: PullInfo[] = [];
+    const asked = new Set<string>();
     const errors: string[] = [];
-    for (const [remote, dir] of remotes) {
+    for (const repo of repos) {
       try {
-        found.push({ remote, pulls: await listPulls(dir, this.gh!, this.tmuxOpts.env) });
+        found.push(...(await listPulls(repo, this.gh!, this.tmuxOpts.env)));
+        asked.add(repo.toLowerCase());
       } catch (err) {
         errors.push((err as Error).message);
       }
     }
     const matched = matchPulls(
       found,
-      all.map((l) => ({ id: l.info.id, createdAt: l.info.createdAt, places: [...l.places.values()] })),
+      all.map((l) => ({ id: l.info.id, createdAt: l.info.createdAt, ...(facts.get(l.info.id) ?? { urls: [], places: [] }) })),
     );
     let changed = false;
     for (const l of all) {
       // A repository that could not be asked keeps what it had.
-      const failed = (p: PullInfo) => !found.some((f) => f.pulls.some((x) => x.repo === p.repo)) && errors.length > 0;
-      const next = [...(matched.get(l.info.id) ?? []), ...l.pulls.filter(failed)];
+      const kept = l.pulls.filter((p) => !asked.has(p.repo.toLowerCase()));
+      const next = [...(matched.get(l.info.id) ?? []), ...kept];
       if (JSON.stringify(next) !== JSON.stringify(l.pulls)) {
         l.pulls = next;
         changed = true;
@@ -773,6 +822,8 @@ export class SessionManager extends EventEmitter {
     let changed = false;
     for (const live of claude) {
       const f = found.get(live.info.id);
+      const ids = [f?.sessionId, ...(f?.conversations ?? []).map((c) => c.id)].filter((x): x is string => !!x && !live.claudeIds.includes(x));
+      if (ids.length) this.rememberClaude(live, ids);
       const title = f?.title ?? null;
       const convs = f?.conversations ?? [];
       if (title !== live.claudeTitle || JSON.stringify(convs) !== JSON.stringify(live.conversations)) {
@@ -783,6 +834,15 @@ export class SessionManager extends EventEmitter {
       }
     }
     return changed;
+  }
+
+  /**
+   * Note conversations that ran in this session, in a tmux option: its pull requests stay with it
+   * after the conversation ends (or is cleared) and across daemon restarts. The newest 40 are kept.
+   */
+  private rememberClaude(live: Live, ids: string[]): void {
+    live.claudeIds = [...live.claudeIds, ...ids].slice(-40);
+    void tmux(this.tmuxOpts, ['set-option', '-t', '=' + live.info.id + ':', '@torre_claude', live.claudeIds.join(' ')]).catch(() => {});
   }
 
   private async refreshPane(live: Live): Promise<void> {
@@ -797,7 +857,7 @@ export class SessionManager extends EventEmitter {
     try {
       let out = '';
       try {
-        out = await tmux(this.tmuxOpts, ['list-panes', '-a', '-F', ['#{session_name}', '#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', '#{pane_dead_time}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_title}', '#{pane_pid}', '#{@torre_hook}'].join(SEP)]);
+        out = await tmux(this.tmuxOpts, ['list-panes', '-a', '-F', ['#{session_name}', '#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', '#{pane_dead_time}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_title}', '#{pane_pid}', '#{@torre_hook}', '#{@torre_claude}'].join(SEP)]);
       } catch (err) {
         if (!isNoServer(err)) throw err;
       }
@@ -807,12 +867,15 @@ export class SessionManager extends EventEmitter {
       const now = Date.now();
       let changed = false;
       for (const line of out.split('\n')) {
-        const [id, pane, dead, code, deadTime, path, current, paneTitle, panePid, hook] = line.split(SEP);
+        const [id, pane, dead, code, deadTime, path, current, paneTitle, panePid, hook, claudeIds] = line.split(SEP);
         const live = id ? this.sessions.get(id) : undefined;
         if (!live || seen.has(live.info.id)) continue;
         seen.add(live.info.id);
         live.paneId = pane || live.paneId;
         live.panePid = Number(panePid) || null;
+        // What tmux keeps, plus any just noted whose saving has not landed yet.
+        const kept = claudeIds ? claudeIds.split(' ').filter(Boolean) : [];
+        live.claudeIds = [...kept, ...live.claudeIds.filter((x) => !kept.includes(x))].slice(-40);
         if (hook && live.info.status === 'running' && this.applyHook(live, hook)) changed = true;
         if (path && dead !== '1' && path !== live.info.folder) {
           live.info.folder = path;
