@@ -28,6 +28,8 @@ run('npm', ['run', 'build']);
 run('npm', ['test']);
 
 run('npm', ['version', kind, '--no-git-tag-version'], true);
+// The page shows the version, so build again to have this Mac's copy show the new number.
+run('npm', ['run', 'build'], true);
 const version = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version;
 const tag = `v${version}`;
 git('commit', '--quiet', '-am', `Release ${tag}`);
