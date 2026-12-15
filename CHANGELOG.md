@@ -3,6 +3,10 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- Menu da barra de cima: terminal comum aparece como "Terminal", sem estado, e não conta como pendência.
+
 ## 0.8.0 — 2026-12-15
 
 ### Barra lateral

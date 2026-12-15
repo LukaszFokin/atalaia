@@ -27,10 +27,15 @@ struct Session: Decodable {
     let notice: String?
     let lastLine: String
     let prompt: Prompt?
+    /** agent, command or shell (absent from daemons before 0.8). */
+    let kind: String?
 
-    var needsYou: Bool { state == "waiting" || unseen }
+    /** A plain shell is where you work, not something working for you: it never waits on you. */
+    var isShell: Bool { kind == "shell" }
+    var needsYou: Bool { !isShell && (state == "waiting" || unseen) }
 
     var stateLabel: String {
+        if isShell && status == "running" { return "Terminal" }
         switch state {
         case "working": return "Trabalhando"
         case "waiting": return waitReason == "turn" ? "Sua vez" : "Esperando você"
