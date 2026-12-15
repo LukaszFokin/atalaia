@@ -14,7 +14,8 @@ export type Action =
   | { kind: 'clear' }
   | { kind: 'find' }
   | { kind: 'help' }
-  | { kind: 'sidebar' }; // hide or show the sidebar (⌘B)
+  | { kind: 'sidebar' } // hide or show the sidebar (⌘B)
+  | { kind: 'update' }; // show the new version's notes (the app's menu)
 
 /** What a key press means to Torre, or null when it belongs to the terminal or the page. */
 export function actionFor(e: KeyboardEvent): Action | null {

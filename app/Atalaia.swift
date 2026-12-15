@@ -54,6 +54,8 @@ struct Session: Decodable {
 }
 
 struct SessionsResponse: Decodable { let sessions: [Session] }
+/** GET /api/update: the newest release, when newer than this one. */
+struct UpdateStatus: Decodable { let current: String; let latest: String? }
 struct LinkResponse: Decodable { let url: String }
 
 enum DaemonError: Error { case noToken, badResponse(Int), notAtalaia, badLink }
@@ -107,6 +109,10 @@ final class Daemon {
         let code = (res as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else { throw DaemonError.badResponse(code) }
         return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func update() async throws -> UpdateStatus {
+        try await get(try await request("/api/update"))
     }
 
     func sessions() async throws -> [Session] {
@@ -304,6 +310,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     var web: WKWebView!
     var item: NSStatusItem!
     var sessions: [Session]? = nil
+    /** A newer release the daemon found, shown at the top of the menu bar icon's menu. */
+    var newVersion: String? = nil
+    var updateAskedAt = Date.distantPast
     var timer: Timer?
     var online = false
     var loggingIn = false
@@ -702,6 +711,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             var impostor = false
             do { list = try await self.daemon.sessions() } catch DaemonError.notAtalaia { impostor = true } catch {}
             self.sessions = list
+            // The daemon looks on GitHub every 15 minutes; asking it each minute is enough here.
+            if list != nil && Date().timeIntervalSince(self.updateAskedAt) > 60 {
+                self.updateAskedAt = Date()
+                self.newVersion = (try? await self.daemon.update())?.latest
+            }
             self.renderStatus()
             if impostor {
                 if !self.showingImpostor { self.showImpostor() }
@@ -726,7 +740,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         button.image = image
         let n = sessions?.filter { $0.needsYou }.count ?? 0
         button.title = n > 0 ? " \(n)" : ""
-        button.toolTip = offline ? "Atalaia não está rodando" : n > 0 ? "\(n) sessão(ões) precisam de você" : "Atalaia: nada esperando você"
+        button.toolTip = (offline ? "Atalaia não está rodando" : n > 0 ? "\(n) sessão(ões) precisam de você" : "Atalaia: nada esperando você")
+            + (newVersion.map { "\nVersão \($0) disponível" } ?? "")
         button.appearsDisabled = offline
         NSApp.dockTile.badgeLabel = n > 0 ? String(n) : nil
     }
@@ -744,6 +759,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let needs = sessions.filter { $0.needsYou }
         let running = sessions.filter { !$0.needsYou && $0.status == "running" }
         let ended = sessions.filter { !$0.needsYou && $0.status != "running" }
+        if let v = newVersion {
+            let up = NSMenuItem(title: "Atualizar para a v\(v)…", action: #selector(showUpdate), keyEquivalent: "")
+            up.target = self
+            up.subtitle = "Ver o que mudou e atualizar"
+            up.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: "Versão nova")
+            menu.addItem(up)
+            menu.addItem(.separator())
+        }
         if needs.isEmpty {
             let none = NSMenuItem(title: "Nada esperando você", action: nil, keyEquivalent: "")
             none.isEnabled = false
@@ -790,6 +813,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc func openWindow() { showWindow() }
 
+    @objc func showUpdate() {
+        showWindow()
+        run("{kind:'update'}")
+    }
+
     @objc func openSession(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         showWindow()
@@ -823,8 +851,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let login = NSMenuItem(title: "Abrir ao entrar no Mac", action: #selector(toggleLoginItem(_:)), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        let check = NSMenuItem(title: "Procurar atualizações…", action: #selector(showUpdate), keyEquivalent: "")
+        check.target = self
         sub("Atalaia", [
             std("Sobre o Atalaia", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            check,
             .separator(),
             login,
             .separator(),

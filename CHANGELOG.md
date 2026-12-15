@@ -5,6 +5,7 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 
 ## Próxima versão
 
+- Versão nova: o Atalaia agora procura a cada 15 minutos (antes, a cada 6 horas) e avisa de três jeitos: uma notificação do Mac, uma vez por versão (clicar mostra o que mudou); o rodapé da barra lateral, que muda sozinho, sem recarregar; e o menu do ícone na barra de menus, com "Atualizar para a vX.Y.Z…". No menu Atalaia, "Procurar atualizações…" procura na hora.
 - Pull requests: um mesmo repositório escrito com maiúsculas diferentes não é mais consultado duas vezes, e um PR não aparece em dobro.
 
 ## 0.8.2 — 2026-12-15

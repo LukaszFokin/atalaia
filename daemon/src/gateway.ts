@@ -4,7 +4,7 @@ import { stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { CreateSessionRequest, CreateWorkspaceRequest, UpdateSessionRequest, UpdateWorkspaceRequest, EventsClientMessage, FolderInfo, ReplyRequest, EventsServerMessage, Notice, TermClientMessage, TermServerMessage } from '../../shared/src/protocol.ts';
+import type { CreateSessionRequest, CreateWorkspaceRequest, UpdateSessionRequest, UpdateWorkspaceRequest, EventsClientMessage, FolderInfo, ReplyRequest, EventsServerMessage, Notice, TermClientMessage, TermServerMessage, UpdateInfo } from '../../shared/src/protocol.ts';
 import { LOGIN_TTL_MS, type Auth } from './auth.ts';
 import type { Media } from './changes.ts';
 import type { Config } from './config.ts';
@@ -241,6 +241,11 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     const show = (n: Notice) => send({ t: 'notify', ...n });
     push();
     sessions.on('changed', push);
+    const pushUpdate = (update: UpdateInfo) => send({ t: 'update', update });
+    if (updates) {
+      pushUpdate(updates.get());
+      updates.on('changed', pushUpdate);
+    }
     ws.on('message', (raw, isBinary) => {
       if (isBinary) return;
       let msg: EventsClientMessage;
@@ -257,6 +262,7 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     ws.on('close', () => {
       sessions.off('changed', push);
       sessions.off('workspaces', pushWorkspaces);
+      updates?.off('changed', pushUpdate);
       notifier.removePage(show);
     });
   }

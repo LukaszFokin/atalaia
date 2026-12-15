@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import type { FileChange, FileDiff, FilesResponse, FolderInfo, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
-import { api, useNow, useSessions, type NotifyPermission } from './api.ts';
+import { api, OPEN_UPDATE, useNow, useSessions, type NotifyPermission } from './api.ts';
 import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
 import { leaves, loadLayout, MAX_PANES, neighbour, place, rects, saveLayout, unplace, type Dir, type Layout } from './layout.ts';
@@ -37,7 +37,7 @@ export function App() {
     setLayout((l) => place(l, id, split));
     setView({ kind: 'session' });
   };
-  const { sessions: all, workspaces, recentFolders, connection, permission, askPermission } = useSessions(open);
+  const { sessions: all, workspaces, recentFolders, connection, permission, askPermission, update, setUpdate } = useSessions(open);
   const now = useNow();
   /** Workspace shown in the overview; null shows every session. */
   const [filter, setFilter] = useState<string | null>(null);
@@ -136,6 +136,9 @@ export function App() {
         return true;
       case 'sidebar':
         setSideOpen((o) => !o);
+        return true;
+      case 'update':
+        window.dispatchEvent(new Event(OPEN_UPDATE));
         return true;
     }
   };
@@ -271,7 +274,7 @@ export function App() {
               Sair deste navegador
             </button>
           )}
-          <UpdateButton />
+          <UpdateButton info={update} setInfo={setUpdate} />
         </div>
       </nav>
       {sideOpen && <SideResizer width={sideWidth} onWidth={setSideWidth} />}
@@ -997,15 +1000,16 @@ function WorkspaceSection({ ws, label, items, now, onOpen }: { ws: Workspace | n
  * changed and, in the app, updates (in a browser: the command to run). A click on the plain version
  * checks now.
  */
-function UpdateButton() {
-  const [info, setInfo] = useState<UpdateInfo | null>(null);
+function UpdateButton({ info, setInfo }: { info: UpdateInfo | null; setInfo: (i: UpdateInfo) => void }) {
   const [open, setOpen] = useState(false);
   const [checking, setChecking] = useState(false);
+  // A click on the "new version" notice, or the app's menu: the notes, or a look on GitHub now.
+  const latest = useRef(info?.latest ?? null);
+  latest.current = info?.latest ?? null;
   useEffect(() => {
-    const load = () => api.updateInfo().then(setInfo, () => {});
-    load();
-    const t = window.setInterval(load, 30 * 60 * 1000);
-    return () => window.clearInterval(t);
+    const show = () => (latest.current ? setOpen(true) : check());
+    window.addEventListener(OPEN_UPDATE, show);
+    return () => window.removeEventListener(OPEN_UPDATE, show);
   }, []);
   const check = () => {
     setChecking(true);

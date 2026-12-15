@@ -3,13 +3,15 @@
 // release's CHANGELOG.md. Never changes anything: updating is `npm run update` (or the app's button).
 
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ReleaseNote, UpdateInfo } from '../../shared/src/protocol.ts';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
+/** Looking costs one `git fetch --tags`: cheap enough to notice a release within minutes. */
+const CHECK_EVERY_MS = 15 * 60 * 1000;
 
 /** "1.2.3" as numbers, for comparing; null when it is not a version. */
 export function parseVersion(v: string): [number, number, number] | null {
@@ -67,12 +69,25 @@ function currentVersion(): string {
   }
 }
 
-export class Updates {
+/**
+ * Emits 'changed' (UpdateInfo) when the newest version found changes, and 'new' (UpdateInfo) once per
+ * version, the first time it is seen (remembered in `seenFile`, so a restart does not announce it again).
+ */
+export class Updates extends EventEmitter {
   private info: UpdateInfo = { current: currentVersion(), latest: null, notes: [], checkedAt: null, error: null };
   private timer: NodeJS.Timeout | null = null;
   private checking: Promise<UpdateInfo> | null = null;
+  private readonly seenFile: string | null;
+  private readonly git: (args: string[]) => Promise<string>;
 
-  /** First check a little after start (the network may not be up yet at login), then every 6 hours. */
+  constructor(opts: { seenFile?: string | null; git?: (args: string[]) => Promise<string>; current?: string } = {}) {
+    super();
+    this.seenFile = opts.seenFile ?? null;
+    this.git = opts.git ?? git;
+    if (opts.current) this.info.current = opts.current;
+  }
+
+  /** First check a little after start (the network may not be up yet at login), then every 15 minutes. */
   start(): void {
     const first = setTimeout(() => void this.check(), 20_000);
     first.unref();
@@ -94,17 +109,39 @@ export class Updates {
   }
 
   private async run(): Promise<UpdateInfo> {
-    const current = currentVersion();
+    const current = this.info.current;
+    const before = this.info.latest;
     try {
-      await git(['fetch', '--quiet', '--tags', '--force', 'origin']);
-      const tags = (await git(['tag', '-l', 'v*', '--sort=-v:refname'])).split('\n').filter((t) => parseVersion(t));
+      await this.git(['fetch', '--quiet', '--tags', '--force', 'origin']);
+      const tags = (await this.git(['tag', '-l', 'v*', '--sort=-v:refname'])).split('\n').filter((t) => parseVersion(t));
       const top = tags[0]?.replace(/^v/, '') ?? null;
       const latest = top && newer(top, current) ? top : null;
-      const notes = latest ? notesSince(await git(['show', `v${latest}:CHANGELOG.md`]).catch(() => ''), current) : [];
+      const notes = latest ? notesSince(await this.git(['show', `v${latest}:CHANGELOG.md`]).catch(() => ''), current) : [];
       this.info = { current, latest, notes, checkedAt: Date.now(), error: null };
     } catch (err) {
       this.info = { ...this.info, current, checkedAt: Date.now(), error: `Não consegui ver se há versão nova: ${(err as Error).message}` };
     }
+    if (this.info.latest !== before) this.emit('changed', this.info);
+    if (this.info.latest && this.info.latest !== this.seen()) {
+      this.remember(this.info.latest);
+      this.emit('new', this.info);
+    }
     return this.info;
+  }
+
+  private seen(): string | null {
+    if (!this.seenFile) return null;
+    try {
+      return readFileSync(this.seenFile, 'utf8').trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private remember(version: string): void {
+    if (!this.seenFile) return;
+    try {
+      writeFileSync(this.seenFile, version + '\n');
+    } catch {}
   }
 }

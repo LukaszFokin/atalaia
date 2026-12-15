@@ -22,6 +22,8 @@ const SOUNDS: Record<Notice['kind'], Note[]> = {
     { hz: 659.25, at: 0, len: 0.45, gain: 0.5 },
     { hz: 987.77, at: 0.14, len: 0.7, gain: 0.5 },
   ],
+  // One soft, high note: a new version, nothing urgent.
+  update: [{ hz: 1046.5, at: 0, len: 0.5, gain: 0.3 }],
   // Falling, lower pair: something broke.
   failed: [
     { hz: 440, at: 0, len: 0.5, gain: 0.5 },

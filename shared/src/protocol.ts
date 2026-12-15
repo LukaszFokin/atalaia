@@ -225,17 +225,20 @@ export type TermServerMessage =
 
 /** Something worth interrupting you for. */
 export interface Notice {
+  /** Empty for a notice about Atalaia itself (a new version). */
   sessionId: string;
   title: string;
   body: string;
-  kind: 'waiting' | 'turn' | 'stopped' | 'done' | 'failed';
+  kind: 'waiting' | 'turn' | 'stopped' | 'done' | 'failed' | 'update';
 }
 
 /** Messages the daemon sends on /ws/events. */
 export type EventsServerMessage =
   | { t: 'sessions'; sessions: SessionInfo[] }
   | { t: 'workspaces'; workspaces: Workspace[]; recentFolders: string[] }
-  | ({ t: 'notify' } & Notice);
+  | ({ t: 'notify' } & Notice)
+  /** Whether a newer release exists; sent on connect and whenever that changes. */
+  | { t: 'update'; update: UpdateInfo };
 
 /** Messages the browser sends on /ws/events. */
 export type EventsClientMessage =

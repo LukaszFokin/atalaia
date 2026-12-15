@@ -14,6 +14,9 @@ import type {
   PullsStatus, UpdateInfo, UpdateWorkspaceRequest, Workspace,
 } from '../../shared/src/protocol.ts';
 
+/** Window event that opens the new version's notes (from a notice or the app's menu). */
+export const OPEN_UPDATE = 'atalaia:update';
+
 export type Connection = 'connecting' | 'open' | 'closed' | 'unauthorized';
 
 export function wsUrl(path: string): string {
@@ -82,10 +85,14 @@ export function useSessions(onOpen: (id: string) => void): {
   connection: Connection;
   permission: NotifyPermission;
   askPermission: () => void;
+  update: UpdateInfo | null;
+  setUpdate: (u: UpdateInfo) => void;
 } {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [recentFolders, setRecentFolders] = useState<string[]>([]);
+  /** Whether a newer release exists, as the daemon last found (pushed when it changes). */
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [connection, setConnection] = useState<Connection>('connecting');
   const [permission, setPermission] = useState<NotifyPermission>(notifyPermission);
   const wsRef = useRef<WebSocket | null>(null);
@@ -113,7 +120,9 @@ export function useSessions(onOpen: (id: string) => void): {
     const note = new Notification(n.title, { body: n.body, tag: n.sessionId, silent: true }); // the daemon plays Torre's own sound
     note.onclick = () => {
       window.focus();
-      openRef.current(n.sessionId);
+      // A notice about Atalaia itself (a new version) opens what changed; the others, their session.
+      if (n.sessionId) openRef.current(n.sessionId);
+      else window.dispatchEvent(new Event(OPEN_UPDATE));
       note.close();
     };
   };
@@ -150,6 +159,7 @@ export function useSessions(onOpen: (id: string) => void): {
           setRecentFolders(msg.recentFolders);
         }
         else if (msg.t === 'notify') show(msg);
+        else if (msg.t === 'update') setUpdate(msg.update);
       };
       ws.onclose = () => {
         if (stopped) return;
@@ -166,5 +176,5 @@ export function useSessions(onOpen: (id: string) => void): {
     };
   }, []);
 
-  return { sessions, workspaces, recentFolders, connection, permission, askPermission };
+  return { sessions, workspaces, recentFolders, connection, permission, askPermission, update, setUpdate };
 }

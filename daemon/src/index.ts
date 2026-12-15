@@ -9,6 +9,7 @@ import { playFile, writeSounds } from './sounds.ts';
 import { SessionManager } from './sessions.ts';
 import { Store } from './store.ts';
 import { Updates } from './updates.ts';
+import type { UpdateInfo } from '../../shared/src/protocol.ts';
 
 const cfg = loadConfig();
 // The hook script calls tmux by full path: Claude may run hooks with a PATH that lacks Homebrew.
@@ -35,7 +36,11 @@ sessions.on('notice', (n) => notifier.notify(n));
 await sessions.start();
 
 const auth = new Auth(cfg.token, store);
-const updates = new Updates();
+const updates = new Updates({ seenFile: join(cfg.home, 'update-seen') });
+// Once per new version: a notice like any app's, which opens the notes when clicked.
+updates.on('new', (info: UpdateInfo) =>
+  notifier.notify({ sessionId: '', kind: 'update', title: `Atalaia ${info.latest} disponível`, body: 'Clique para ver o que mudou e atualizar.' }),
+);
 updates.start();
 const server = createGateway(cfg, sessions, notifier, auth, undefined, updates);
 server.listen(cfg.port, '127.0.0.1', () => {
