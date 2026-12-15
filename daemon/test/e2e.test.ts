@@ -654,7 +654,12 @@ test("pull requests: a session gets the ones its Claude conversations linked, wh
     JSON.stringify({ type: 'user', cwd: '/nowhere/worktree', gitBranch: 'feat/api' }) + '\n' +
       JSON.stringify({ type: 'pr-link', sessionId: cid, prNumber: 21, prUrl: 'https://github.com/acme/api/pull/21', prRepository: 'acme/api' }) + '\n',
   );
-  writeFileSync(join(home, 'gh'), `#!/bin/sh\necho "$@" >> '${join(home, 'gh-asked')}'\ncat '${join(home, 'pulls.json')}'\n`, { mode: 0o755 });
+  // Like gh, answers only about the repository asked (--repo owner/name), once per question.
+  writeFileSync(
+    join(home, 'gh'),
+    `#!/bin/sh\necho "$@" >> '${join(home, 'gh-asked')}'\nrepo=$4\nnode -e 'const r=process.argv[1].toLowerCase();console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[2],"utf8")).filter(p=>p.url.toLowerCase().startsWith("https://github.com/"+r+"/pull/"))))' "$repo" '${join(home, 'pulls.json')}'\n`,
+    { mode: 0o755 },
+  );
   writeFileSync(
     join(home, 'pulls.json'),
     JSON.stringify([

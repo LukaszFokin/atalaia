@@ -3,6 +3,10 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- Pull requests: um mesmo repositório escrito com maiúsculas diferentes não é mais consultado duas vezes, e um PR não aparece em dobro.
+
 ## 0.8.2 — 2026-12-15
 
 - Pull requests: agora aparecem os PRs que o Claude da sessão abriu, mesmo trabalhando em outra pasta, numa worktree ou numa conversa em segundo plano. O Atalaia lê os links que o próprio Claude Code registra na conversa, e eles continuam ligados à sessão depois de um reinício.

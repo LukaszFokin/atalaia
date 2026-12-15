@@ -751,12 +751,16 @@ export class SessionManager extends EventEmitter {
         }),
       });
     }
-    const repos = new Set<string>();
+    // One question per repository: GitHub names are not case-sensitive, so neither is this.
+    const repos = new Map<string, string>();
+    const addRepo = (r: string) => {
+      if (!repos.has(r.toLowerCase())) repos.set(r.toLowerCase(), r);
+    };
     for (const f of facts.values()) {
-      for (const p of f.places) repos.add(p.repo);
+      for (const p of f.places) addRepo(p.repo);
       for (const u of f.urls) {
         const r = repoOfPull(u);
-        if (r) repos.add(r);
+        if (r) addRepo(r);
       }
     }
     const linked = [...facts.values()].reduce((n, f) => n + f.urls.length, 0);
@@ -770,9 +774,9 @@ export class SessionManager extends EventEmitter {
     const found: PullInfo[] = [];
     const asked = new Set<string>();
     const errors: string[] = [];
-    for (const repo of repos) {
+    for (const repo of repos.values()) {
       try {
-        found.push(...(await listPulls(repo, this.gh!, this.tmuxOpts.env)));
+        for (const p of await listPulls(repo, this.gh!, this.tmuxOpts.env)) if (!found.some((f) => f.url === p.url)) found.push(p);
         asked.add(repo.toLowerCase());
       } catch (err) {
         errors.push((err as Error).message);
