@@ -237,9 +237,15 @@ async function getSession(id: string): Promise<SessionInfo | undefined> {
 
 async function waitForSession(id: string, cond: (s: SessionInfo) => boolean, what: string): Promise<SessionInfo> {
   let last: SessionInfo | undefined;
-  await waitFor(() => !!last && cond(last), what, 8000, async () => {
-    last = await getSession(id);
-  });
+  try {
+    await waitFor(() => !!last && cond(last), what, 8000, async () => {
+      last = await getSession(id);
+    });
+  } catch (err) {
+    // Say what the session looked like, so a failure on CI can be understood from the log.
+    const { id: _id, ...seen } = last ?? ({} as SessionInfo);
+    throw new Error(`${(err as Error).message}; last seen: ${JSON.stringify(seen)}`);
+  }
   return last!;
 }
 

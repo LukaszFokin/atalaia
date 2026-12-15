@@ -60,14 +60,14 @@ npm run app
 
 Cada versão é uma release no GitHub (tag `vX.Y.Z`). As outras máquinas só recebem releases, nunca o que está no meio do caminho no `main`.
 
-- **Publicar** (na máquina onde você desenvolve, no `main`, sem mudança pendente): `npm run release` (correção), `npm run release -- minor` (novidade) ou `npm run release -- major`. Confere tipos, build e testes, aumenta a versão, cria a tag e envia. O GitHub roda tudo de novo num Mac, compila o app e só então publica a release com as notas geradas dos commits.
+- **Publicar** (na máquina onde você desenvolve, no `main`, sem mudança pendente): `npm run release` (correção), `npm run release -- minor` (novidade) ou `npm run release -- major`. Confere tipos, build e testes, aumenta a versão e envia o commit. O GitHub roda tudo de novo num Mac, compila o app e só então cria a tag e a release, com as notas geradas dos commits. Se algo falhar lá, não nasce tag, e nenhuma máquina recebe essa versão.
 - **Atualizar** (nas outras máquinas): `npm run update`. Baixa a última release, reinstala dependências, refaz o build, reinicia o serviço do daemon (as sessões continuam vivas) e recompila e reabre o app, se estiverem instalados. Para voltar a uma versão: `npm run update -- v0.7.0`.
 - A versão aparece no rodapé da barra lateral e em Atalaia › Sobre o Atalaia.
 
 ## CI
 
 - A cada push no `main` e em pull request: tipos, build, testes e `npm audit` (falha com vulnerabilidade alta ou crítica), num runner Linux.
-- A cada release: tudo de novo num runner macOS, mais a compilação do app.
+- A cada versão nova no `package.json` do `main`: tudo de novo num runner macOS, mais a compilação do app; só então a tag e a release são criadas.
 - O Dependabot abre pull requests semanais com atualizações de dependências e mensais das actions.
 
 ## Rodar

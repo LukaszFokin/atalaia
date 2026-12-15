@@ -1,6 +1,6 @@
 // Publishes a new version: `npm run release -- patch|minor|major` (default: patch).
-// Checks everything, bumps package.json, commits, tags vX.Y.Z and pushes both. GitHub then runs the
-// release workflow on a Mac and publishes the release; other Macs get it with `npm run update`.
+// Checks everything, bumps package.json, commits and pushes. GitHub then checks it again on a Mac and
+// only then creates the tag vX.Y.Z and the release; other Macs get it with `npm run update`.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
@@ -31,6 +31,6 @@ run('npm', ['version', kind, '--no-git-tag-version'], true);
 const version = (JSON.parse(readFileSync('package.json', 'utf8')) as { version: string }).version;
 const tag = `v${version}`;
 git('commit', '--quiet', '-am', `Release ${tag}`);
-git('tag', '-a', tag, '-m', tag);
-run('git', ['push', '--atomic', 'origin', 'main', tag]);
-console.log(`\n${tag} enviada. O GitHub confere num Mac e publica a release; depois, nas outras máquinas: npm run update`);
+run('git', ['push', 'origin', 'main']);
+console.log(`\n${tag} enviada. O GitHub confere num Mac e, se passar, cria a tag e a release (uns 5 minutos).`);
+console.log('Acompanhe em Actions › Release. Depois, nas outras máquinas: npm run update');

@@ -1,27 +1,48 @@
 name: Release
 
-# `npm run release` pushes a tag like v0.8.0; this checks it on a real Mac and publishes the release.
+# `npm run release` pushes a commit that raises the version in package.json. This checks it on a
+# real Mac and only then creates the tag vX.Y.Z and the release, so every tag is a verified version
+# (`npm run update` installs tags).
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      new: ${{ steps.v.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(node -p 'require("./package.json").version')"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then echo "new=false" >> "$GITHUB_OUTPUT"; else echo "new=true" >> "$GITHUB_OUTPUT"; fi
+
   release:
+    needs: version
+    if: needs.version.outputs.new == 'true'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
           cache: npm
-      - name: Tag igual à versão do package.json
-        run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
       - run: brew install tmux
       - run: npm ci
       - run: npm run check
@@ -30,7 +51,8 @@ jobs:
       - run: npm audit --audit-level=high
       - name: App compila
         run: swiftc -O -swift-version 5 -o "$RUNNER_TEMP/Atalaia" app/Atalaia.swift
-      - name: Publicar release
+      - name: Criar tag e release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          TAG: ${{ needs.version.outputs.tag }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes

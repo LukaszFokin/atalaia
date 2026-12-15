@@ -80,6 +80,7 @@ test('echo of your typing and the shell bell on Tab are not activity', () => {
 test('last meaningful line skips prompts, borders and blanks', () => {
   assert.equal(lastMeaningfulLine(['npm test', '12 passing', '', '╭────╮', '│ >  │', '╰────╯', '❯ ', '']), '12 passing');
   assert.equal(lastMeaningfulLine(['', '']), '');
+  assert.equal(lastMeaningfulLine(['deu ruim', 'logout', '', 'Pane is dead (status 2)']), 'deu ruim', 'bash prints logout on exit');
 });
 
 const CLAUDE_MENU = [

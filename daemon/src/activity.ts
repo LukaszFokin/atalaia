@@ -280,6 +280,8 @@ export function lastMeaningfulLine(lines: string[]): string {
       .trim();
     if (line.length < 2 || /^[>❯$%#›»]\s*$/.test(line)) continue;
     if (/^Pane is dead/.test(line)) continue;
+    // A login shell (bash, sh) prints "logout" when the command calls exit; the line before it is the news.
+    if (line === 'logout') continue;
     return line.slice(0, 200);
   }
   return '';
