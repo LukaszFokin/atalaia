@@ -25,6 +25,8 @@ process.stdin.on('end', () => {
     e: str(input.hook_event_name, 40) || str(process.argv[2], 40),
     m: str(input.message, 300),
     k: str(input.notification_type, 40),
+    // The conversation's id: names its transcript, where Claude records the pull requests it opens.
+    s: /^[0-9a-f-]{36}$/i.test(str(input.session_id, 36)) ? str(input.session_id, 36) : '',
     t: Date.now(),
   });
   try {

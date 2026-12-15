@@ -590,7 +590,7 @@ export class SessionManager extends EventEmitter {
 
   /** Applies the latest agent hook, once. Returns true when the state changed. */
   private applyHook(live: Live, raw: string): boolean {
-    let h: { e?: unknown; m?: unknown; k?: unknown; t?: unknown };
+    let h: { e?: unknown; m?: unknown; k?: unknown; s?: unknown; t?: unknown };
     try {
       h = JSON.parse(raw);
     } catch {
@@ -599,6 +599,7 @@ export class SessionManager extends EventEmitter {
     const t = Number(h.t);
     if (!Number.isFinite(t) || t <= live.hookAt) return false;
     live.hookAt = t;
+    if (typeof h.s === 'string' && h.s && !live.claudeIds.includes(h.s)) this.rememberClaude(live, [h.s]);
     const before = live.activity.state;
     const ev = live.activity.hook(String(h.e ?? ''), String(h.m ?? ''), String(h.k ?? ''), Date.now());
     // Hooks found when the daemon starts set the state but are old news.

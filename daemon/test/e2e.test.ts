@@ -282,13 +282,16 @@ test('a confirmation left on screen counts as waiting even without a bell', asyn
 test('Claude hooks: Stop means your turn, a permission Notification means a question', async () => {
   const hook = (json: string) => `echo '${json}' | node '${hookScript}'`;
   const id = await createSession(
-    `sleep 0.5; ${hook('{"hook_event_name":"UserPromptSubmit"}')}; sleep 1; ${hook('{"hook_event_name":"Stop"}')}; sleep 2; ` +
+    `sleep 0.5; ${hook('{"hook_event_name":"UserPromptSubmit","session_id":"0a1b2c3d-1111-2222-3333-444455556666"}')}; sleep 1; ${hook('{"hook_event_name":"Stop"}')}; sleep 2; ` +
       `${hook('{"hook_event_name":"UserPromptSubmit"}')}; sleep 1; ${hook('{"hook_event_name":"Notification","message":"Claude needs your permission to use Bash","notification_type":"permission_prompt"}')}; sleep 30`,
   );
   await waitForSession(id, (s) => s.state === 'waiting' && s.waitReason === 'turn', 'your turn');
   await waitFor(() => systemNotices.some((n) => n.sessionId === id && n.kind === 'turn'), 'turn notice');
   const s = await waitForSession(id, (s) => s.waitReason === 'ask', 'permission question');
   assert.equal(s.notice, 'Claude needs your permission to use Bash');
+  // The conversation's id is kept with the session, to read the pull requests it links.
+  const kept = await tmux(cfg.tmux, ['show-options', '-v', '-t', '=' + id + ':', '@torre_claude']);
+  assert.equal(kept.trim(), '0a1b2c3d-1111-2222-3333-444455556666');
 });
 
 test('quick reply picks a choice, refuses an answer for a question that changed, and sends text', async () => {
