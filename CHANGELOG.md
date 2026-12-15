@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.8.0 — 2026-12-15
 
 ### Barra lateral
 - Sessões agrupadas por workspace, cada um com a sua cor. **⋯** no workspace troca o nome e a cor.
