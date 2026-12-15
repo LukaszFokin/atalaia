@@ -1,12 +1,17 @@
 version: 2
 updates:
+  # Minor and patch versions together, weekly. Major versions change behaviour (the terminal, the
+  # build) that CI does not see, so they are updated by hand, with a look at the app.
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
     groups:
       npm:
-        patterns: ['*']
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     directory: /
     schedule:

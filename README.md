@@ -68,7 +68,7 @@ Cada versão é uma release no GitHub (tag `vX.Y.Z`). As outras máquinas só re
 
 - A cada push no `main` e em pull request: tipos, build, testes e `npm audit` (falha com vulnerabilidade alta ou crítica), num runner Linux.
 - A cada versão nova no `package.json` do `main`: tudo de novo num runner macOS, mais a compilação do app; só então a tag e a release são criadas.
-- O Dependabot abre pull requests semanais com atualizações de dependências e mensais das actions.
+- O Dependabot abre um pull request semanal com as correções e versões menores das dependências (o CI roda nele; se passar, é só aprovar) e mensal das actions. Versões principais (ex.: xterm 5 → 6) ele não propõe: mudam comportamento que o CI não vê, então são atualizadas à mão, olhando o app.
 
 ## Rodar
 
