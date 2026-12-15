@@ -11,7 +11,20 @@ export type SessionState = 'working' | 'idle' | 'waiting' | 'done' | 'failed';
 
 export interface SessionInfo {
   id: string;
+  /** What to call it: the name you gave it, else the agent's own title for the conversation, else the folder. */
   name: string;
+  /** The name follows the agent's title or the folder (you never named it, or cleared the name). */
+  autoName: boolean;
+  /**
+   * agent: an AI agent runs in it now (started as one, or you ran it in a shell).
+   * command: it runs a command you gave (a build, a server); it ends, and how it ended matters.
+   * shell: a plain terminal you work in; no state to follow, no notices.
+   */
+  kind: 'agent' | 'command' | 'shell';
+  /** Which agent, when kind is agent: 'claude', 'codex'… */
+  agent: string | null;
+  /** Claude conversations sent to the background from this session (← or /bg in Claude Code). */
+  conversations: Conversation[];
   /** The folder it started in (what "Arquivos" compares against). */
   cwd: string;
   /** The folder its program is in now: follows cd. */
@@ -38,6 +51,32 @@ export interface SessionInfo {
   worktree: { path: string; branch: string } | null;
 }
 
+/** A version's part of CHANGELOG.md. */
+export interface ReleaseNote {
+  version: string;
+  date: string | null;
+  /** Markdown: "- " items and "### " headings. */
+  body: string;
+}
+
+/** Whether a newer release exists (GET /api/update). */
+export interface UpdateInfo {
+  current: string;
+  /** The newest release, when newer than current. */
+  latest: string | null;
+  /** What changed since current, newest first. */
+  notes: ReleaseNote[];
+  checkedAt: number | null;
+  error: string | null;
+}
+
+/** One of Claude Code's own conversations, as `claude agents` reports it. */
+export interface Conversation {
+  id: string;
+  name: string;
+  state: SessionState;
+}
+
 /** A named group of sessions with a home folder, e.g. "Fábrica" or "Pagamentos". */
 export interface Workspace {
   id: string;
@@ -50,6 +89,12 @@ export interface Workspace {
 export interface CreateWorkspaceRequest {
   name: string;
   root: string;
+}
+
+export interface UpdateWorkspaceRequest {
+  name?: string;
+  /** #rrggbb */
+  color?: string;
 }
 
 /** One line of a session's history. Terminal contents are never kept, only what happened. */
@@ -127,7 +172,7 @@ export interface CreateSessionRequest {
   beside?: string;
 }
 
-/** Rename a session or move it to another workspace (null: no workspace). */
+/** Rename a session (empty: follow the agent's title or the folder again) or move it to another workspace (null: no workspace). */
 export interface UpdateSessionRequest {
   name?: string;
   workspaceId?: string | null;

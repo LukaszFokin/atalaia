@@ -1,9 +1,10 @@
+import type { Updates } from './updates.ts';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { CreateSessionRequest, CreateWorkspaceRequest, UpdateSessionRequest, EventsClientMessage, FolderInfo, ReplyRequest, EventsServerMessage, Notice, TermClientMessage, TermServerMessage } from '../../shared/src/protocol.ts';
+import type { CreateSessionRequest, CreateWorkspaceRequest, UpdateSessionRequest, UpdateWorkspaceRequest, EventsClientMessage, FolderInfo, ReplyRequest, EventsServerMessage, Notice, TermClientMessage, TermServerMessage } from '../../shared/src/protocol.ts';
 import { LOGIN_TTL_MS, type Auth } from './auth.ts';
 import type { Media } from './changes.ts';
 import type { Config } from './config.ts';
@@ -41,7 +42,7 @@ const TYPES: Record<string, string> = {
  *   token from ~/.torre/token in an Authorization header (never in a URL);
  * - state-changing requests and WebSockets need an Origin that is ours (blocks other sites).
  */
-export function createGateway(cfg: Config, sessions: SessionManager, notifier: Notifier, auth: Auth, pickFolder: FolderPicker = macFolderPicker): Server {
+export function createGateway(cfg: Config, sessions: SessionManager, notifier: Notifier, auth: Auth, pickFolder: FolderPicker = macFolderPicker, updates: Updates | null = null): Server {
   let picking = false;
   const hosts = new Set([`127.0.0.1:${cfg.port}`, `localhost:${cfg.port}`]);
   const origins = new Set([`http://127.0.0.1:${cfg.port}`, `http://localhost:${cfg.port}`]);
@@ -148,6 +149,13 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       const result = await sessions.kill(m[1]!, { removeWorktree: url.searchParams.get('worktree') === 'remove' });
       return sendJson(res, 200, result);
     }
+    if (url.pathname === '/api/update' && req.method === 'GET') {
+      return sendJson(res, 200, updates?.get() ?? { current: '', latest: null, notes: [], checkedAt: null, error: null });
+    }
+    if (url.pathname === '/api/update/check' && req.method === 'POST') {
+      if (!updates) return sendJson(res, 404, { error: 'Não encontrado' });
+      return sendJson(res, 200, await updates.check());
+    }
     if (url.pathname === '/api/workspaces' && req.method === 'GET') {
       return sendJson(res, 200, { workspaces: sessions.workspaces(), recentFolders: sessions.recentFolders() });
     }
@@ -156,6 +164,9 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       return sendJson(res, 201, { workspace: await sessions.addWorkspace(body.name, body.root) });
     }
     const w = /^\/api\/workspaces\/([a-z0-9]+)$/.exec(url.pathname);
+    if (w && req.method === 'PATCH') {
+      return sendJson(res, 200, { workspace: sessions.updateWorkspace(w[1]!, (await readJson(req)) as UpdateWorkspaceRequest) });
+    }
     if (w && req.method === 'DELETE') {
       sessions.removeWorkspace(w[1]!);
       res.writeHead(204).end();

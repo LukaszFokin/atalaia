@@ -8,6 +8,7 @@ import { Notifier } from './notify.ts';
 import { playFile, writeSounds } from './sounds.ts';
 import { SessionManager } from './sessions.ts';
 import { Store } from './store.ts';
+import { Updates } from './updates.ts';
 
 const cfg = loadConfig();
 // The hook script calls tmux by full path: Claude may run hooks with a PATH that lacks Homebrew.
@@ -34,7 +35,9 @@ sessions.on('notice', (n) => notifier.notify(n));
 await sessions.start();
 
 const auth = new Auth(cfg.token, store);
-const server = createGateway(cfg, sessions, notifier, auth);
+const updates = new Updates();
+updates.start();
+const server = createGateway(cfg, sessions, notifier, auth, undefined, updates);
 server.listen(cfg.port, '127.0.0.1', () => {
   const base = cfg.dev ? 'http://localhost:5173' : `http://127.0.0.1:${cfg.port}`;
   // A login link only on a terminal you are looking at, never into the service's log file.

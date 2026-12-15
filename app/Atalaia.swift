@@ -155,7 +155,11 @@ enum Service {
      * tmux, not the bare one an app opened from the Finder has). Each line it prints is a step,
      * passed to `line` as it comes; `done` gets whether it worked and what it said on stderr.
      */
-    static func stream(_ action: String, line: @escaping (String) -> Void, done: @escaping (Bool, String) -> Void) {
+    static func stream(_ action: String, script: String = "daemon/src/service.ts", line: @escaping (String) -> Void, done: @escaping (Bool, String) -> Void) {
+        stream([action], script: script, line: line, done: done)
+    }
+
+    static func stream(_ args: [String], script: String, line: @escaping (String) -> Void, done: @escaping (Bool, String) -> Void) {
         guard let repo, let node else {
             done(false, "Este app não sabe onde está a pasta do Atalaia. Compile de novo com `npm run app` na pasta do Atalaia.")
             return
@@ -164,8 +168,8 @@ enum Service {
             let p = Process()
             let shell = String(cString: getpwuid(getuid()).pointee.pw_shell)
             p.executableURL = URL(fileURLWithPath: shell.isEmpty ? "/bin/zsh" : shell)
-            p.arguments = ["-l", "-c", "exec \"$0\" \"$@\"", node, repo + "/daemon/src/service.ts", action]
-            p.currentDirectoryURL = URL(fileURLWithPath: repo + "/daemon")
+            p.arguments = ["-l", "-c", "exec \"$0\" \"$@\"", node, repo + "/" + script] + args
+            p.currentDirectoryURL = URL(fileURLWithPath: script.hasPrefix("daemon/") ? repo + "/daemon" : repo)
             let out = Pipe(), err = Pipe()
             p.standardOutput = out
             p.standardError = err
@@ -252,12 +256,22 @@ button.primary{background:#3b74f0;color:#fff}
 <ol id="steps"></ol>
 <pre id="err"></pre>
 <div class="actions">
-<button class="primary" onclick="webkit.messageHandlers.atalaia.postMessage({t:'start'})">Tentar de novo</button>
-<button onclick="webkit.messageHandlers.atalaia.postMessage({t:'openLog'})">Abrir o log</button>
+<button class="primary" id="retry" onclick="webkit.messageHandlers.atalaia.postMessage({t:retryAction})">Tentar de novo</button>
+<button id="log" onclick="webkit.messageHandlers.atalaia.postMessage({t:'openLog'})">Abrir o log</button>
+<button id="back" hidden onclick="webkit.messageHandlers.atalaia.postMessage({t:'home'})">Voltar</button>
 </div>
 </main>
 <script>
 const list = document.getElementById('steps');
+let retryAction = 'start', failTitle = 'Não consegui iniciar o Atalaia';
+function updating(version) {
+  retryAction = 'update';
+  failTitle = 'A atualização parou no meio';
+  document.getElementById('title').textContent = 'Atualizando para ' + version;
+  document.getElementById('sub').textContent = 'Suas sessões continuam rodando. O app abre de novo sozinho no fim.';
+  document.getElementById('log').hidden = true;
+  document.getElementById('back').hidden = false;
+}
 function mark(c) { const last = list.lastElementChild; if (last) last.className = c; }
 function step(text) {
   mark('done');
@@ -270,7 +284,7 @@ function done() { mark('done'); document.getElementById('title').textContent = '
 function fail(text) {
   mark('bad');
   document.body.classList.add('failed');
-  document.getElementById('title').textContent = 'Não consegui iniciar o Atalaia';
+  document.getElementById('title').textContent = failTitle;
   document.getElementById('sub').textContent = 'O que foi feito e o erro, abaixo. Corrija e tente de novo.';
   document.getElementById('err').textContent = text;
 }
@@ -294,7 +308,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     var startFailed = false
     var startPageReady = false
     var startQueue: [String] = []
-    var notifyAllowed = false
+    /** An update is running: the daemon going away meanwhile is expected, not a reason to start it. */
+    var updating = false
+    var updateVersion = "a versão nova"
+    /** Notification.permission as the page sees it: granted, denied or default. */
+    var notifyStatus = "unknown"
     /** Notifications shown for the page, by the page's own id, so a click can reach it. */
     var shown: [String: String] = [:]
 
@@ -314,15 +332,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         makeWindow()
         refresh()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in self.refresh() }
-        center.requestAuthorization(options: [.alert, .badge]) { granted, err in
+        checkNotifications(ask: true)
+    }
+
+    // Back from System Settings (notifications turned on there, say): the page learns at once.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        checkNotifications(ask: false)
+    }
+
+    /**
+     * Whether macOS lets this app notify: granted, denied (turned off in System Settings) or default
+     * (never asked). The page sees it as Notification.permission. Asks once, when never asked.
+     */
+    func checkNotifications(ask: Bool) {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            if settings.authorizationStatus == .notDetermined && ask {
+                center.requestAuthorization(options: [.alert, .badge]) { _, _ in
+                    DispatchQueue.main.async { self.checkNotifications(ask: false) }
+                }
+                return
+            }
+            let status = settings.authorizationStatus == .denied ? "denied" : settings.authorizationStatus == .notDetermined ? "default" : "granted"
             DispatchQueue.main.async {
-                debug("notifications allowed: \(granted) \(err.map { "\($0)" } ?? "")")
-                if granted != self.notifyAllowed {
-                    self.notifyAllowed = granted
+                debug("notifications: \(status)")
+                if status != self.notifyStatus {
+                    self.notifyStatus = status
                     self.installBridge()
-                    self.web.reload()
+                    if self.isDaemon(self.web.url) { self.web.reload() }
                 }
             }
+        }
+    }
+
+    /** The page asked to turn notifications on: ask macOS, or open the setting it was turned off in. */
+    func askNotifications() {
+        if notifyStatus == "default" {
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge]) { _, _ in
+                DispatchQueue.main.async { self.checkNotifications(ask: false) }
+            }
+            return
+        }
+        let id = Bundle.main.bundleIdentifier ?? "local.atalaia.app"
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)") {
+            NSWorkspace.shared.open(url)
         }
     }
 
@@ -367,7 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func installBridge() {
         let controller = web.configuration.userContentController
         controller.removeAllUserScripts()
-        controller.addUserScript(WKUserScript(source: bridgeScript(permission: notifyAllowed ? "granted" : "denied"), injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        controller.addUserScript(WKUserScript(source: bridgeScript(permission: notifyStatus == "unknown" ? "default" : notifyStatus), injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
     func bridgeScript(permission: String) -> String {
@@ -386,7 +439,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
           }
           N.prototype.close = function () { post({ t: 'close', id: this.id }); delete notes[this.id]; };
           N.permission = '\(permission)';
-          N.requestPermission = function () { return Promise.resolve(N.permission); };
+          N.requestPermission = function () { post({ t: 'askNotify' }); return Promise.resolve(N.permission); };
           window.Notification = N;
           window.__atalaiaClicked = function (id) { var n = notes[id]; if (n && n.onclick) n.onclick(); };
         })();
@@ -421,7 +474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     /** Nothing answers: turn the daemon on, unless that is under way or just failed (the page says why). */
     func daemonDown() {
-        if starting || startFailed { return }
+        if starting || startFailed || updating { return }
         startDaemon()
     }
 
@@ -450,6 +503,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 self.startPage("fail(\(jsString(error)))")
             }
         })
+    }
+
+    /**
+     * The page's "Atualizar agora": run `npm run update` (scripts/update.ts) with its steps on the
+     * startup page. It restarts the daemon and rebuilds this app; then the app opens itself again.
+     */
+    func update(version: String? = nil) {
+        if updating && !startFailed { return }
+        updating = true
+        startFailed = false
+        online = false
+        startPageReady = false
+        startQueue = []
+        debug("update")
+        web.loadHTMLString(startupPage, baseURL: nil)
+        if let version { updateVersion = version }
+        startPage("updating(\(jsString(updateVersion)))")
+        Service.stream(["--from-app"], script: "scripts/update.ts", line: { text in
+            debug("update: \(text)")
+            self.startPage("step(\(jsString(text)))")
+        }, done: { ok, error in
+            debug("update done ok=\(ok) \(error)")
+            if ok {
+                self.startPage("done()")
+                self.relaunch()
+            } else {
+                self.startFailed = true
+                self.startPage("fail(\(jsString(error)))")
+            }
+        })
+    }
+
+    /** Open this app again, fresh from its rebuilt binary, once this one has quit. */
+    func relaunch() {
+        let path = Bundle.main.bundlePath
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; open \"$2\"", "sh", String(ProcessInfo.processInfo.processIdentifier), path]
+        try? p.run()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { NSApp.terminate(nil) }
     }
 
     /** Run JS in the startup page, once it has loaded. */
@@ -491,7 +584,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
         }
         if webView.url?.host == "127.0.0.1" { online = true }
-        if webView.url?.absoluteString == "about:blank" && (starting || startFailed) && !startPageReady {
+        if webView.url?.absoluteString == "about:blank" && (starting || startFailed || updating) && !startPageReady {
             startPageReady = true
             for js in startQueue { webView.evaluateJavaScript(js, completionHandler: nil) }
             startQueue = []
@@ -536,8 +629,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let fromDaemon = origin.protocol == daemon.base.scheme && origin.host == daemon.base.host && origin.port == (daemon.base.port ?? 0)
         // The startup page is the app's own HTML (no origin); only it may turn the daemon on.
         let fromOffline = origin.host.isEmpty && web.url.map { $0.absoluteString == "about:blank" } ?? true
-        let own = t == "start" || t == "openLog"
-        if own ? !fromOffline : !fromDaemon {
+        let own = t == "start" || t == "openLog" || t == "home"
+        // Updating: the page's button, or "Tentar de novo" on the update's own page.
+        let allowed = t == "update" ? fromDaemon || fromOffline : own ? fromOffline : fromDaemon
+        if !allowed {
             debug("ignored \(t) from \(origin.protocol)://\(origin.host):\(origin.port) url=\(web.url?.absoluteString ?? "nil")")
             return
         }
@@ -558,10 +653,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             if let id = body["id"] as? String, let tag = shown.removeValue(forKey: id) {
                 UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [tag])
             }
+        case "askNotify":
+            askNotifications()
         case "log":
             debug("page \(body["text"] as? String ?? "")")
         case "start":
             startDaemon()
+        case "update":
+            update(version: body["version"] as? String)
+        case "home":
+            startFailed = false
+            updating = false
+            loadHome()
         case "openLog":
             if FileManager.default.fileExists(atPath: daemon.logPath) {
                 NSWorkspace.shared.open(URL(fileURLWithPath: daemon.logPath))
@@ -764,6 +867,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let reload = NSMenuItem(title: "Recarregar", action: #selector(reloadPage), keyEquivalent: "r")
         reload.target = self
         sub("Ver", [
+            act("Mostrar/esconder barra lateral", "b", "{kind:'sidebar'}"),
             act("Atalhos", "/", "{kind:'help'}"),
             reload,
             .separator(),
@@ -803,7 +907,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 }
 
 // --dump: print the menu once and exit (used by the tests). --link: print a login link.
+// --notifications: say whether macOS lets this app show notifications.
 let args = CommandLine.arguments
+if args.contains("--notifications") {
+    let done = DispatchSemaphore(value: 0)
+    UNUserNotificationCenter.current().getNotificationSettings { s in
+        let names: [UNAuthorizationStatus: String] = [.notDetermined: "não perguntado", .denied: "negado", .authorized: "permitido", .provisional: "provisório"]
+        print("notificações: \(names[s.authorizationStatus] ?? "\(s.authorizationStatus.rawValue)"), alertas: \(s.alertSetting == .enabled ? "sim" : "não")")
+        done.signal()
+    }
+    done.wait()
+    exit(0)
+}
 if args.contains("--dump") || args.contains("--link") {
     let daemon = Daemon()
     let done = DispatchSemaphore(value: 0)

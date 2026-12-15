@@ -13,7 +13,8 @@ export type Action =
   | { kind: 'new' } // the launcher
   | { kind: 'clear' }
   | { kind: 'find' }
-  | { kind: 'help' };
+  | { kind: 'help' }
+  | { kind: 'sidebar' }; // hide or show the sidebar (⌘B)
 
 /** What a key press means to Torre, or null when it belongs to the terminal or the page. */
 export function actionFor(e: KeyboardEvent): Action | null {
@@ -24,6 +25,7 @@ export function actionFor(e: KeyboardEvent): Action | null {
   if (cmd && code === 'KeyK') return { kind: 'clear' };
   if (cmd && code === 'KeyF') return { kind: 'find' };
   if (cmd && (code === 'Enter' || code === 'NumpadEnter')) return { kind: 'zoom' };
+  if (cmd && code === 'KeyB') return { kind: 'sidebar' };
   // ⌃⌘ arrows: neither the browser nor macOS use them.
   if (e.metaKey && e.ctrlKey && !e.altKey && !e.shiftKey) {
     const arrow = /^Arrow(Left|Right|Up|Down)$/.exec(code);
@@ -50,6 +52,8 @@ export function actionFor(e: KeyboardEvent): Action | null {
       return { kind: 'find' };
     case 'Slash':
       return { kind: 'help' };
+    case 'KeyB':
+      return { kind: 'sidebar' };
   }
   const digit = /^Digit([0-9])$/.exec(code);
   if (digit) return { kind: 'goto', index: Number(digit[1]) };
@@ -84,9 +88,13 @@ export function shortcuts(): [string, string][] {
     [k('⌥1 … ⌥9', '⌘1 … ⌘9'), 'Ir para a sessão nº 1 a 9 da barra lateral'],
     [k('⌥0', '⌘0'), 'Visão geral'],
     [k('⌥N', '⌘N'), 'Nova sessão (lançador)'],
+    [k('⌘B  ⌥B', '⌘B'), 'Esconder / mostrar a barra lateral'],
     ['⌘K', 'Limpar a tela e o histórico do terminal'],
     ['⌘F', 'Buscar no terminal'],
     ['⇧ + clique', 'Na barra lateral: abrir a sessão ao lado'],
+    ['Duplo clique', 'Na barra lateral: renomear a sessão'],
+    ['⇧Enter', 'Nova linha no prompt do agente'],
+    ['Clique no link', 'Abrir no navegador'],
     ['⌘C  ⌘V', 'Copiar a seleção / colar'],
     [k('⌥/', '⌘/'), 'Mostrar esta lista'],
   ];

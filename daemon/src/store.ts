@@ -95,6 +95,10 @@ export class Store {
     this.db.prepare('INSERT INTO workspaces (id, name, root, color, created_at) VALUES (?, ?, ?, ?, ?)').run(w.id, w.name, w.root, w.color, w.createdAt);
   }
 
+  updateWorkspace(w: Workspace): void {
+    this.db.prepare('UPDATE workspaces SET name = ?, color = ? WHERE id = ?').run(w.name, w.color, w.id);
+  }
+
   removeWorkspace(id: string): void {
     this.db.prepare('UPDATE sessions SET workspace_id = NULL WHERE workspace_id = ?').run(id);
     this.db.prepare('DELETE FROM workspaces WHERE id = ?').run(id);

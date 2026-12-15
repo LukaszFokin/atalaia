@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import type { FileChange, FileDiff, FilesResponse, FolderInfo, SessionInfo, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import type { FileChange, FileDiff, FilesResponse, FolderInfo, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
 import { api, useNow, useSessions, type NotifyPermission } from './api.ts';
 import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
@@ -20,6 +20,10 @@ export function App() {
   const [view, setView] = useState<View>({ kind: 'overview' });
   const [layout, setLayout] = useState<Layout>(loadLayout);
   const [help, setHelp] = useState(false);
+  const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('torre.sidebar') !== 'closed');
+  useEffect(() => {
+    localStorage.setItem('torre.sidebar', sideOpen ? 'open' : 'closed');
+  }, [sideOpen]);
   /** Sessions just created here, kept on screen until the list catches up with them. */
   const fresh = useRef(new Map<string, number>());
   const [closing, setClosing] = useState<SessionInfo | null>(null);
@@ -126,6 +130,9 @@ export function App() {
       case 'help':
         setHelp((h) => !h);
         return true;
+      case 'sidebar':
+        setSideOpen((o) => !o);
+        return true;
     }
   };
   const runRef = useRef(run);
@@ -186,11 +193,27 @@ export function App() {
 
   return (
     <div className="app">
-      <nav className="sidebar" aria-label="Navegação">
-        <button className={'nav-item' + (effective.kind === 'overview' ? ' active' : '')} onClick={() => setView({ kind: 'overview' })}>
-          <span>Visão geral</span>
-          {needs.length > 0 && <span className="badge wait" aria-label={`${needs.length} precisam de você`}>{needs.length}</span>}
-        </button>
+      {!sideOpen && (
+        <Rail
+          groups={groupSessions(all, workspaces)}
+          needs={needs.length}
+          overview={effective.kind === 'overview'}
+          focus={effective.kind === 'session' ? layout.focus : null}
+          onExpand={() => setSideOpen(true)}
+          onOverview={() => setView({ kind: 'overview' })}
+          onOpen={(id) => open(id)}
+        />
+      )}
+      <nav className="sidebar" aria-label="Navegação" hidden={!sideOpen}>
+        <div className="side-top">
+          <button className={'nav-item' + (effective.kind === 'overview' ? ' active' : '')} onClick={() => setView({ kind: 'overview' })}>
+            <span>Visão geral</span>
+            {needs.length > 0 && <span className="badge wait" aria-label={`${needs.length} precisam de você`}>{needs.length}</span>}
+          </button>
+          <button className="side-toggle" onClick={() => setSideOpen(false)} title={`Esconder a barra lateral (${IN_APP ? '⌘B' : '⌘B ou ⌥B'})`} aria-label="Esconder a barra lateral">
+            ‹
+          </button>
+        </div>
         <div className="sidebar-actions">
           <button className="btn primary" onClick={() => setView({ kind: 'new' })} title={`Lançador (${MOD}N)`}>
             Nova sessão
@@ -200,45 +223,28 @@ export function App() {
           </button>
         </div>
         {groupSessions(all, workspaces).map((g) => (
-          <div key={g.ws?.id ?? 'none'} className="sidebar-group">
-            <div className="sidebar-head">
-              {g.ws ? (
-                <button
-                  className={'ws-head' + (effective.kind === 'overview' && filter === g.ws.id ? ' active' : '')}
-                  onClick={() => {
-                    setFilter(g.ws!.id);
-                    setView({ kind: 'overview' });
-                  }}
-                  title={`Ver só ${g.ws.name} na visão geral`}
-                >
-                  <span className="ws-mark" style={{ background: g.ws.color }} aria-hidden="true" />
-                  <span className="sidebar-title">{g.ws.name}</span>
-                </button>
-              ) : (
-                <span className="sidebar-title">{workspaces.length ? 'Sem workspace' : 'Sessões'}</span>
-              )}
-              <span className="muted">{g.items.length}</span>
-            </div>
+          <div key={g.ws?.id ?? 'none'} className={'sidebar-group' + (g.ws ? ' ws' : '')} style={g.ws ? ({ '--ws': g.ws.color } as CSSProperties) : undefined}>
+            <WorkspaceHead
+              ws={g.ws}
+              label={workspaces.length ? 'Sem workspace' : 'Sessões'}
+              count={g.items.length}
+              active={effective.kind === 'overview' && !!g.ws && filter === g.ws.id}
+              onPick={() => {
+                if (!g.ws) return;
+                setFilter(g.ws.id);
+                setView({ kind: 'overview' });
+              }}
+              onRemoved={() => setFilter(null)}
+            />
             <ul className="session-list">
               {g.items.map((s) => (
-                <li key={s.id}>
-                  <button
-                    className={
-                      'session-item' +
-                      (effective.kind === 'session' && layout.focus === s.id ? ' active' : onScreen.has(s.id) ? ' shown' : '') +
-                      (s.unseen ? ' unseen' : '')
-                    }
-                    onClick={(e) => open(s.id, e.shiftKey ? 'v' : null)}
-                    title={order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ⇧ clique abre ao lado` : '⇧ clique abre ao lado'}
-                  >
-                    <span className={'dot ' + s.state} aria-hidden="true" />
-                    <span className="session-text">
-                      <span className="session-name">{s.name}</span>
-                      <span className="session-sub">{s.worktree ? `⎇ ${s.worktree.branch}` : shortPath(s.folder)}</span>
-                    </span>
-                    <span className={'session-state ' + s.state}>{stateLabel(s)}</span>
-                  </button>
-                </li>
+                <SessionItem
+                  key={s.id}
+                  session={s}
+                  className={(effective.kind === 'session' && layout.focus === s.id ? ' active' : onScreen.has(s.id) ? ' shown' : '') + (s.unseen && s.kind !== 'shell' ? ' unseen' : '')}
+                  hint={order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ⇧ clique abre ao lado · duplo clique renomeia` : '⇧ clique abre ao lado · duplo clique renomeia'}
+                  onOpen={(beside) => open(s.id, beside ? 'v' : null)}
+                />
               ))}
             </ul>
           </div>
@@ -253,7 +259,7 @@ export function App() {
               Sair deste navegador
             </button>
           )}
-          <span className="version muted" title="Versão do Atalaia">v{__VERSION__}</span>
+          <UpdateButton />
         </div>
       </nav>
 
@@ -415,8 +421,8 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
   // Most urgent first: asking for you, then failures, then the rest; newest change first within each.
   const rank = (s: SessionInfo) => (s.state === 'waiting' ? 0 : s.state === 'failed' ? 1 : 2);
   const needs = sessions.filter(needsYou).sort((a, b) => rank(a) - rank(b) || b.stateSince - a.stateSince);
-  const running = sessions.filter((s) => !needsYou(s) && s.status === 'running').sort((a, b) => a.createdAt - b.createdAt);
-  const ended = sessions.filter((s) => !needsYou(s) && s.status === 'exited').sort((a, b) => b.stateSince - a.stateSince);
+  const rest = sessions.filter((s) => !needsYou(s));
+  const wsOf = (s: SessionInfo) => workspaces.find((w) => w.id === s.workspaceId) ?? null;
 
   return (
     <div className="overview">
@@ -445,9 +451,14 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
             actions={[{ label: 'Apagar', className: 'btn danger', run: () => api.removeWorkspace(filter.id).then(() => setFilter(null)) }]}
           />
         )}
-        {permission === 'default' && (
+        {permission === 'default' && !IN_APP && (
           <button className="btn" onClick={askPermission}>
             Avisar pelo navegador
+          </button>
+        )}
+        {IN_APP && (permission === 'default' || permission === 'denied') && (
+          <button className="btn warn" onClick={askPermission} title={permission === 'denied' ? 'Os avisos do Atalaia estão desligados nos Ajustes do Mac; abre o lugar onde ligar' : 'Pede ao Mac para o Atalaia mostrar avisos'}>
+            Ligar avisos do Mac
           </button>
         )}
         <button className="btn primary" onClick={onNew}>
@@ -488,6 +499,7 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
                     <div className="card-head">
                       <span className={'dot ' + s.state} aria-hidden="true" />
                       <span className="card-title">{s.name}</span>
+                      {wsOf(s) && !filter && <WsTag ws={wsOf(s)!} />}
                       <span className="muted card-meta">{where(s)}</span>
                       <span className="spacer" />
                       <span className={'pill ' + s.state}>{stateLabel(s)}</span>
@@ -510,80 +522,429 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
             )}
           </section>
 
-          {running.length > 0 && (
-            <section aria-labelledby="sec-running">
-              <h2 id="sec-running" className="section-title">
-                Rodando <span className="count">{running.length}</span>
-              </h2>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th scope="col">Sessão</th>
-                    <th scope="col">Estado</th>
-                    <th scope="col">Agora</th>
-                    <th scope="col" className="num">Tempo</th>
-                    <th scope="col" className="col-act"><span className="sr-only">Ação</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {running.map((s) => (
-                    <tr key={s.id}>
-                      <th scope="row">
-                        <span className="cell-name">{s.name}</span>
-                        <span className="cell-sub">{where(s)}</span>
-                      </th>
-                      <td><span className={'pill ' + s.state}>{stateLabel(s)}</span></td>
-                      <td className="mono cell-line" title={s.lastLine}>{s.lastLine}</td>
-                      <td className="num muted">{ago(now, s.stateSince, false)}</td>
-                      <td className="row-actions">
-                        <button className="btn" onClick={() => onOpen(s.id)}>Abrir</button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
-          )}
-
-          {ended.length > 0 && (
-            <section aria-labelledby="sec-ended">
-              <h2 id="sec-ended" className="section-title">
-                Terminadas <span className="count">{ended.length}</span>
-              </h2>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th scope="col">Sessão</th>
-                    <th scope="col">Resultado</th>
-                    <th scope="col">Última linha</th>
-                    <th scope="col" className="num">Há</th>
-                    <th scope="col" className="col-act2"><span className="sr-only">Ações</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ended.map((s) => (
-                    <tr key={s.id}>
-                      <th scope="row">
-                        <span className="cell-name">{s.name}</span>
-                        <span className="cell-sub">{where(s)}</span>
-                      </th>
-                      <td><span className={'pill ' + s.state}>{stateLabel(s)}</span></td>
-                      <td className="mono cell-line" title={s.lastLine}>{s.lastLine}</td>
-                      <td className="num muted">{ago(now, s.stateSince, false)}</td>
-                      <td className="row-actions">
-                        <button className="btn" onClick={() => onOpen(s.id)}>Abrir</button>
-                        <RemoveButton session={s} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
-          )}
+          {groupSessions(rest, filter ? [filter] : workspaces)
+            .filter((g) => g.items.length)
+            .map((g) => (
+              <WorkspaceSection key={g.ws?.id ?? 'none'} ws={g.ws} label={workspaces.length ? 'Sem workspace' : 'Sessões'} items={g.items} now={now} onOpen={onOpen} />
+            ))}
         </div>
       )}
     </div>
   );
+}
+
+const WS_COLORS = ['#8b7cf6', '#38bdf8', '#fb7185', '#f59e0b', '#34d399', '#e879f9', '#a3e635', '#94a3b8'];
+
+function WsTag({ ws }: { ws: Workspace }) {
+  return (
+    <span className="ws-tag">
+      <span className="ws-mark" style={{ background: ws.color }} aria-hidden="true" />
+      {ws.name}
+    </span>
+  );
+}
+
+/** A workspace's heading in the sidebar: its color and name, how many sessions, and an editor. */
+function WorkspaceHead({ ws, label, count, active, onPick, onRemoved }: {
+  ws: Workspace | null;
+  label: string;
+  count: number;
+  active: boolean;
+  onPick: () => void;
+  onRemoved: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  if (!ws) {
+    return (
+      <div className="group-head none">
+        <span className="group-name">{label}</span>
+        <span className="group-count">{count}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="group-head">
+      <button className={'group-pick' + (active ? ' active' : '')} onClick={onPick} title={`Ver só ${ws.name} na visão geral`}>
+        <span className="ws-mark" style={{ background: ws.color }} aria-hidden="true" />
+        <span className="group-name">{ws.name}</span>
+      </button>
+      <span className="group-count">{count}</span>
+      <button className="group-edit" onClick={() => setEditing((e) => !e)} aria-label={`Editar o workspace ${ws.name}`} aria-expanded={editing} title="Nome e cor">
+        ⋯
+      </button>
+      {editing && <WorkspaceEditor ws={ws} onClose={() => setEditing(false)} onRemoved={onRemoved} />}
+    </div>
+  );
+}
+
+/** Rename a workspace, pick its color, or delete it. Saves as you go; Esc or a click outside closes. */
+function WorkspaceEditor({ ws, onClose, onRemoved }: { ws: Workspace; onClose: () => void; onRemoved: () => void }) {
+  const [name, setName] = useState(ws.name);
+  const box = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node) && !(e.target as Element).closest?.('.group-edit')) closeRef.current();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeRef.current();
+    };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('keydown', key);
+    };
+  }, []);
+  const save = (req: { name?: string; color?: string }) => api.updateWorkspace(ws.id, req).catch((err: Error) => toast(err.message, 'error'));
+  const saveName = () => {
+    const clean = name.replace(/\s+/g, ' ').trim();
+    if (clean && clean !== ws.name) void save({ name: clean });
+  };
+  return (
+    <div className="popover" ref={box} role="dialog" aria-label={`Editar o workspace ${ws.name}`}>
+      <form
+        className="field"
+        onSubmit={(e) => {
+          e.preventDefault();
+          saveName();
+          onClose();
+        }}
+      >
+        <label className="label" htmlFor={'ws-name-' + ws.id}>Nome</label>
+        <input id={'ws-name-' + ws.id} className="input" value={name} maxLength={60} autoFocus onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)} onBlur={saveName} />
+      </form>
+      <div className="field">
+        <span className="label" id={'ws-color-' + ws.id}>Cor</span>
+        <div className="swatches" role="radiogroup" aria-labelledby={'ws-color-' + ws.id}>
+          {WS_COLORS.map((c) => (
+            <button
+              key={c}
+              role="radio"
+              aria-checked={c === ws.color}
+              aria-label={`Cor ${c}`}
+              className={'swatch' + (c === ws.color ? ' on' : '')}
+              style={{ background: c }}
+              onClick={() => void save({ color: c })}
+            />
+          ))}
+        </div>
+      </div>
+      <div className="popover-actions">
+        <AskButton
+          label="Apagar workspace"
+          className="btn quiet danger-text"
+          ariaLabel={`Apagar o workspace ${ws.name}`}
+          question={<>Apagar o workspace <b>{ws.name}</b>? As sessões dele continuam rodando, só ficam sem workspace.</>}
+          actions={[{ label: 'Apagar', className: 'btn danger', run: () => api.removeWorkspace(ws.id).then(onRemoved) }]}
+        />
+        <span className="spacer" />
+        <button
+          className="btn primary"
+          onClick={() => {
+            saveName();
+            onClose();
+          }}
+        >
+          Pronto
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A session in the sidebar; double-click renames it (empty name: back to the automatic one). */
+function SessionItem({ session: s, className, hint, onOpen }: { session: SessionInfo; className: string; hint: string; onOpen: (beside: boolean) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState('');
+  const cancelled = useRef(false);
+  const save = () => {
+    setEditing(false);
+    if (cancelled.current) return;
+    const name = value.replace(/\s+/g, ' ').trim();
+    if (name === (s.autoName ? '' : s.name)) return;
+    api.update(s.id, { name }).catch((err: Error) => toast(err.message, 'error'));
+  };
+  return (
+    <li>
+      {editing ? (
+        <form
+          className="session-item editing"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          <KindMark s={s} />
+          <label className="sr-only" htmlFor={'name-' + s.id}>Nome da sessão</label>
+          <input
+            id={'name-' + s.id}
+            className="input side-rename"
+            value={value}
+            maxLength={80}
+            autoFocus
+            placeholder={s.kind === 'agent' ? 'Vazio: nome da conversa' : 'Vazio: nome da pasta'}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                cancelled.current = true;
+                setEditing(false);
+              }
+            }}
+            onBlur={save}
+          />
+        </form>
+      ) : (
+        <button
+          className={'session-item ' + s.kind + className}
+          onClick={(e) => onOpen(e.shiftKey)}
+          onDoubleClick={() => {
+            setValue(s.autoName ? '' : s.name);
+            cancelled.current = false;
+            setEditing(true);
+          }}
+          title={hint}
+        >
+          <KindMark s={s} />
+          <span className="session-text">
+            <span className="session-name">{s.name}</span>
+            <span className="session-sub">
+              {s.kind !== 'shell' && <span className="session-prog">{programLabel(s)} · </span>}
+              {s.worktree ? `⎇ ${s.worktree.branch}` : shortPath(s.folder)}
+            </span>
+          </span>
+          {s.kind !== 'shell' && <span className={'session-state ' + s.state}>{stateLabel(s)}</span>}
+        </button>
+      )}
+      {s.conversations.length > 0 && (
+        <ul className="convs" aria-label={`Conversas em segundo plano de ${s.name}`}>
+          {s.conversations.map((c) => (
+            <li key={c.id}>
+              <button className="conv" onClick={() => onOpen(false)} title="Conversa do Claude em segundo plano (← no Claude Code). Abre a sessão.">
+                <span className={'dot ' + c.state} aria-hidden="true" />
+                <span className="conv-name">{c.name}</span>
+                <span className={'session-state ' + c.state}>{convLabel(c.state)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function convLabel(state: SessionInfo['state']): string {
+  return state === 'working' ? 'Trabalhando' : state === 'waiting' ? 'Esperando' : state === 'done' ? 'Pronta' : state === 'failed' ? 'Falhou' : 'Parada';
+}
+
+/** The sidebar folded away (⌘B): a thin strip with the overview and one mark per session. */
+function Rail({ groups, needs, overview, focus, onExpand, onOverview, onOpen }: {
+  groups: { ws: Workspace | null; items: SessionInfo[] }[];
+  needs: number;
+  overview: boolean;
+  focus: string | null;
+  onExpand: () => void;
+  onOverview: () => void;
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <nav className="rail" aria-label="Navegação">
+      <button className="rail-btn" onClick={onExpand} title={`Mostrar a barra lateral (${IN_APP ? '⌘B' : '⌘B ou ⌥B'})`} aria-label="Mostrar a barra lateral">
+        ›
+      </button>
+      <button className={'rail-btn' + (overview ? ' active' : '')} onClick={onOverview} title="Visão geral" aria-label="Visão geral">
+        ▦{needs > 0 && <span className="rail-badge">{needs}</span>}
+      </button>
+      {groups.map((g) => (
+        <div key={g.ws?.id ?? 'none'} className="rail-group" style={g.ws ? ({ '--ws': g.ws.color } as CSSProperties) : undefined}>
+          {g.items.map((s) => (
+            <button key={s.id} className={'rail-btn' + (focus === s.id ? ' active' : '')} onClick={() => onOpen(s.id)} title={`${s.name}${s.kind !== 'shell' ? ' · ' + stateLabel(s) : ''}`} aria-label={s.name}>
+              <KindMark s={s} />
+            </button>
+          ))}
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+/** A workspace's sessions in the overview: agents and commands with their state, then terminals, then ended ones. */
+function WorkspaceSection({ ws, label, items, now, onOpen }: { ws: Workspace | null; label: string; items: SessionInfo[]; now: number; onOpen: (id: string) => void }) {
+  const order = (s: SessionInfo) => (s.status === 'exited' ? 2 : s.kind === 'shell' ? 1 : 0);
+  const rows = [...items].sort((a, b) => order(a) - order(b) || a.createdAt - b.createdAt);
+  const id = 'sec-' + (ws?.id ?? 'none');
+  return (
+    <section aria-labelledby={id} className="ws-section" style={ws ? ({ '--ws': ws.color } as CSSProperties) : undefined}>
+      <h2 id={id} className="section-title">
+        {ws && <span className="ws-mark" style={{ background: ws.color }} aria-hidden="true" />}
+        {ws ? ws.name : label} <span className="count">{items.length}</span>
+        {ws && <span className="muted mono section-path">{shortPath(ws.root)}</span>}
+      </h2>
+      <table className="table">
+        <thead>
+          <tr>
+            <th scope="col">Sessão</th>
+            <th scope="col">Estado</th>
+            <th scope="col">Agora</th>
+            <th scope="col" className="num">Tempo</th>
+            <th scope="col" className="col-act2"><span className="sr-only">Ações</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((s) => (
+            <tr key={s.id} className={s.kind}>
+              <th scope="row">
+                <span className="cell-name">
+                  <KindMark s={s} /> {s.name}
+                </span>
+                <span className="cell-sub">{where(s)}</span>
+              </th>
+              <td>{s.kind === 'shell' && s.status !== 'exited' ? <span className="muted">Terminal</span> : <span className={'pill ' + s.state}>{stateLabel(s)}</span>}</td>
+              <td className="mono cell-line" title={s.lastLine}>{s.lastLine}</td>
+              <td className="num muted">{s.kind === 'shell' && s.status !== 'exited' ? '' : ago(now, s.stateSince, false)}</td>
+              <td className="row-actions">
+                <button className="btn" onClick={() => onOpen(s.id)}>Abrir</button>
+                {s.status === 'exited' && <RemoveButton session={s} />}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+/**
+ * The version in the sidebar's foot. When a newer release exists it says so; a click shows what
+ * changed and, in the app, updates (in a browser: the command to run). A click on the plain version
+ * checks now.
+ */
+function UpdateButton() {
+  const [info, setInfo] = useState<UpdateInfo | null>(null);
+  const [open, setOpen] = useState(false);
+  const [checking, setChecking] = useState(false);
+  useEffect(() => {
+    const load = () => api.updateInfo().then(setInfo, () => {});
+    load();
+    const t = window.setInterval(load, 30 * 60 * 1000);
+    return () => window.clearInterval(t);
+  }, []);
+  const check = () => {
+    setChecking(true);
+    api
+      .checkUpdate()
+      .then((i) => {
+        setInfo(i);
+        setOpen(true);
+      }, (err: Error) => toast(err.message, 'error'))
+      .finally(() => setChecking(false));
+  };
+  if (info?.latest) {
+    return (
+      <>
+        <button className="update-pill" onClick={() => setOpen(true)} title={`Você está na v${info.current}`}>
+          v{info.latest} disponível
+        </button>
+        {open && <UpdateDialog info={info} onClose={() => setOpen(false)} />}
+      </>
+    );
+  }
+  return (
+    <>
+      <button className="version muted" onClick={check} disabled={checking} title="Versão do Atalaia. Clique para procurar uma nova.">
+        {checking ? 'Procurando…' : `v${__VERSION__}`}
+      </button>
+      {open && info && <UpdateDialog info={info} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () => void }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClose]);
+  const update = () => {
+    (window as { webkit?: { messageHandlers: { atalaia: { postMessage: (m: unknown) => void } } } }).webkit?.messageHandlers.atalaia.postMessage({ t: 'update', version: `v${info.latest}` });
+  };
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="dialog update-dialog" role="dialog" aria-modal="true" aria-labelledby="upd-title">
+        {info.latest ? (
+          <>
+            <h2 id="upd-title">Atalaia {info.latest}</h2>
+            <p className="muted">Você está na {info.current}. As sessões continuam rodando durante a atualização.</p>
+            <div className="notes">
+              {info.notes.length ? (
+                info.notes.map((n) => (
+                  <section key={n.version}>
+                    <h3>
+                      {n.version} {n.date && <span className="muted">· {n.date}</span>}
+                    </h3>
+                    <Markdown text={n.body} />
+                  </section>
+                ))
+              ) : (
+                <p className="muted">Esta versão não trouxe notas.</p>
+              )}
+            </div>
+            <div className="actions">
+              <button className="btn" onClick={onClose}>Agora não</button>
+              {IN_APP ? (
+                <button className="btn primary" autoFocus onClick={update}>
+                  Atualizar agora
+                </button>
+              ) : (
+                <span className="update-cmd">
+                  No Terminal, na pasta do Atalaia: <code>npm run update</code>
+                </span>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <h2 id="upd-title">Você está na versão mais nova</h2>
+            <p className="muted">{info.error ?? `Atalaia ${info.current}.`}</p>
+            <div className="actions">
+              <button className="btn primary" autoFocus onClick={onClose}>OK</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The little Markdown release notes use: "### " headings, "- " items, **bold** and `code`. */
+function Markdown({ text }: { text: string }) {
+  const inline = (t: string) =>
+    t.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((part, i) =>
+      part.startsWith('**') ? <b key={i}>{part.slice(2, -2)}</b> : part.startsWith('`') ? <code key={i}>{part.slice(1, -1)}</code> : part,
+    );
+  const out: ReactNode[] = [];
+  let items: string[] = [];
+  const flush = () => {
+    if (items.length) out.push(<ul key={out.length}>{items.map((it, i) => <li key={i}>{inline(it)}</li>)}</ul>);
+    items = [];
+  };
+  for (const line of text.split('\n')) {
+    const t = line.trim();
+    if (t.startsWith('- ')) items.push(t.slice(2));
+    else {
+      flush();
+      if (t.startsWith('### ')) out.push(<h4 key={out.length}>{inline(t.slice(4))}</h4>);
+      else if (t) out.push(<p key={out.length}>{inline(t)}</p>);
+    }
+  }
+  flush();
+  return <>{out}</>;
 }
 
 /** Answer without opening the terminal: the menu's choices as buttons, or a line of text. */
@@ -737,8 +1098,8 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
     <div className="session-view">
       <header className="toolbar">
         <SessionName key={session.id} session={session} />
-        <span className={'pill ' + session.state}>{stateLabel(session)}</span>
-        <span className="muted mono cmd" title={session.command}>{session.command || 'shell'}</span>
+        {session.kind !== 'shell' && <span className={'pill ' + session.state}>{stateLabel(session)}</span>}
+        <span className="muted mono cmd" title={session.command}>{programLabel(session)}</span>
         <span className="spacer" />
         <WorkspacePicker session={session} workspace={workspace} workspaces={workspaces} />
         {session.worktree ? (
@@ -785,9 +1146,9 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
               >
                 {split && (
                   <div className="pane-head">
-                    <span className={'dot ' + s.state} aria-hidden="true" />
+                    <KindMark s={s} />
                     <span className="pane-name">{s.name}</span>
-                    <span className={'session-state ' + s.state}>{stateLabel(s)}</span>
+                    {s.kind !== 'shell' && <span className={'session-state ' + s.state}>{stateLabel(s)}</span>}
                     <span className="muted pane-path">{shortPath(s.folder)}</span>
                     <button
                       className={'btn quiet small' + (s.id === zoomed ? ' on' : '')}
@@ -840,7 +1201,7 @@ function SessionName({ session }: { session: SessionInfo }) {
           title="Renomear"
           aria-label={`${session.name} (renomear)`}
           onClick={() => {
-            setValue(session.name);
+            setValue(session.autoName ? '' : session.name);
             cancelled.current = false;
             setEditing(true);
           }}
@@ -853,8 +1214,8 @@ function SessionName({ session }: { session: SessionInfo }) {
   const done = () => setEditing(false);
   const save = () => {
     if (cancelled.current) return;
-    const name = value.trim();
-    if (!name || name === session.name) return done();
+    const name = value.replace(/\s+/g, ' ').trim();
+    if (name === session.name || (!name && session.autoName)) return done();
     setSaving(true);
     api
       .update(session.id, { name })
@@ -879,6 +1240,7 @@ function SessionName({ session }: { session: SessionInfo }) {
         value={value}
         maxLength={80}
         autoFocus
+        placeholder={session.kind === 'agent' ? 'Vazio: nome da conversa' : 'Vazio: nome da pasta'}
         disabled={saving}
         onFocus={(e) => e.target.select()}
         onChange={(e) => setValue(e.target.value)}
@@ -1586,10 +1948,12 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
   );
 }
 
-/** Asking for you, or something happened there that you have not looked at. */
+/** Asking for you, or something happened there that you have not looked at. Plain shells never are. */
 function needsYou(s: SessionInfo): boolean {
-  return s.state === 'waiting' || s.unseen;
+  return s.kind !== 'shell' && (s.state === 'waiting' || s.unseen);
 }
+
+const AGENT_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', aider: 'Aider', opencode: 'opencode', 'cursor-agent': 'Cursor', amp: 'Amp', goose: 'Goose' };
 
 function stateLabel(s: SessionInfo): string {
   switch (s.state) {
@@ -1607,11 +1971,24 @@ function stateLabel(s: SessionInfo): string {
 }
 
 function programLabel(s: SessionInfo): string {
-  return s.command || 'shell';
+  if (s.agent) return AGENT_NAMES[s.agent] ?? s.agent;
+  return s.command || 'Terminal';
 }
 
 function where(s: SessionInfo): string {
   return `${programLabel(s)}, ${s.worktree ? `⎇ ${s.worktree.branch}` : shortPath(s.cwd)}`;
+}
+
+/** What marks a session in lists: an agent's or command's state dot, a prompt sign for a plain terminal. */
+function KindMark({ s }: { s: SessionInfo }) {
+  if (s.kind === 'shell') {
+    return (
+      <span className="kind-shell" aria-hidden="true">
+        ›_
+      </span>
+    );
+  }
+  return <span className={'dot ' + s.state + (s.kind === 'agent' ? ' agent' : '')} aria-hidden="true" />;
 }
 
 /** Sessions by workspace, in workspace order; those without one last. */

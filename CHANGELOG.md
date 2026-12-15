@@ -1,0 +1,34 @@
+# Novidades do Atalaia
+
+O que muda em cada versão. O app mostra a parte nova antes de atualizar.
+Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
+
+## Próxima versão
+
+### Barra lateral
+- Sessões agrupadas por workspace, cada um com a sua cor. **⋯** no workspace troca o nome e a cor.
+- Sessão de IA (Claude, Codex…) e terminal comum agora têm marcas diferentes. Terminal comum não mostra estado.
+- Duplo clique numa sessão renomeia ali mesmo. Sem nome, ela usa o título da conversa do Claude.
+- Conversas que você mandou para o fundo no Claude (← numa conversa vazia) aparecem embaixo da sessão, com o estado de cada uma.
+- **⌘B** esconde e mostra a barra lateral; escondida, fica uma faixa com as sessões.
+
+### Visão geral
+- Sessões agrupadas por workspace, com a cor de cada um.
+
+### Terminal
+- Links abrem com um clique, inclusive os que o Claude mostra.
+- **⇧Enter** pula linha no Claude em vez de mandar a mensagem.
+
+### App
+- Avisa quando sai versão nova, mostra o que mudou e atualiza com um clique. Depois abre de novo sozinho.
+- Os avisos do Mac saem com o ícone do Atalaia. Se estiverem desligados nos Ajustes, um botão mostra onde ligar.
+
+## 0.7.2 — 2026-12-14
+- O app liga o serviço sozinho quando abre e mostra cada passo. Se der erro, mostra o erro.
+- Aviso claro quando falta o tmux.
+
+## 0.7.1 — 2026-12-14
+- A página mostra a versão certa depois de uma release.
+
+## 0.7.0 — 2026-12-13
+- Releases conferidas num Mac antes de sair; `npm run update` só pega versões conferidas.

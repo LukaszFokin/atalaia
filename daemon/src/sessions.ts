@@ -1,13 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { realpath, rm, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import type { CreateSessionRequest, UpdateSessionRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
+import type { Conversation, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
 import { Changes, fallbackBaseline, takeBaseline, type Baseline, type Media } from './changes.ts';
 import { addWorktree, GitError, removeWorktree, repoInfo, slug } from './git.ts';
 import type { Store } from './store.ts';
 import { commandToRun } from './adapters.ts';
+import { assign, readClaudeAgents } from './claude-agents.ts';
 import { Activity, findPrompt, lastMeaningfulLine, type ActivityEvent, type ActivityTiming, type ScreenPrompt } from './activity.ts';
 import { ControlClient } from './tmux/control.ts';
 import { quoteArg, toHexKeys } from './tmux/escape.ts';
@@ -30,8 +31,16 @@ interface Live {
   subs: Map<Subscriber, { ready: boolean; visible: boolean }>;
   activity: Activity;
   exitedAt: number;
-  /** A shell you did not name: its name follows the folder it is in, like a terminal tab. */
+  /** You did not name it: its name follows the agent's title, or the folder it is in, like a terminal tab. */
   autoName: boolean;
+  /** The agent running in it now (foreground program, or the command it started with). */
+  agent: string | null;
+  /** The agent's own title for the conversation, from the terminal title it sets. */
+  title: string | null;
+  /** Claude's name for the conversation in this pane (`claude agents`): better than the terminal title. */
+  claudeTitle: string | null;
+  conversations: Conversation[];
+  panePid: number | null;
   unseen: boolean;
   lastLine: string;
   /** Text of the screen (plus a little history) as of the last capture. Kept in memory only. */
@@ -49,7 +58,32 @@ interface Live {
   changes: Changes | null;
 }
 
-const COLORS = ['#8b7cf6', '#38bdf8', '#fb7185', '#f59e0b', '#34d399', '#e879f9', '#a3e635'];
+export const COLORS = ['#8b7cf6', '#38bdf8', '#fb7185', '#f59e0b', '#34d399', '#e879f9', '#a3e635', '#94a3b8'];
+
+/** Programs that are AI agents: a session running one of them is followed (state, notices). */
+const AGENTS = ['claude', 'codex', 'gemini', 'aider', 'opencode', 'cursor-agent', 'amp', 'goose'];
+
+/** The agent a command line starts, if any. */
+export function agentOf(command: string): string | null {
+  const word = /^\s*(?:\S*\/)?([\w.-]+)/.exec(command)?.[1] ?? '';
+  return AGENTS.includes(word) ? word : null;
+}
+
+/**
+ * The agent's title for the conversation, from the terminal title it sets (OSC 0/2), cleaned: no
+ * spinner or status glyphs. Null when the title is a shell's default (user@host:path, the host name).
+ */
+export function agentTitle(raw: string, agent: string): string | null {
+  const t = raw
+    .replace(/^[^\p{L}\p{N}]+/u, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (t.length < 2) return null;
+  const host = hostname().replace(/\.local$/, '');
+  if (t === hostname() || t === host || /^[^\s@]+@[^\s:]+:/.test(t)) return null;
+  if (t.toLowerCase() === agent || /^claude code$/i.test(t)) return null;
+  return t.slice(0, 80);
+}
 
 const SEP = '\u001f';
 const INPUT_CHUNK = 512;
@@ -109,6 +143,23 @@ export class SessionManager extends EventEmitter {
     return w;
   }
 
+  updateWorkspace(id: string, req: UpdateWorkspaceRequest): Workspace {
+    const w = this.workspaces().find((x) => x.id === id);
+    if (!w || !this.store) throw new UserError('Workspace não existe');
+    if (req.name !== undefined) {
+      const name = String(req.name).replace(/\s+/g, ' ').trim().slice(0, 60);
+      if (!name) throw new UserError('Dê um nome ao workspace');
+      w.name = name;
+    }
+    if (req.color !== undefined) {
+      if (!/^#[0-9a-f]{6}$/i.test(String(req.color))) throw new UserError('Cor inválida');
+      w.color = String(req.color).toLowerCase();
+    }
+    this.store.updateWorkspace(w);
+    this.emit('workspaces');
+    return w;
+  }
+
   removeWorkspace(id: string): void {
     this.store?.removeWorkspace(id);
     for (const live of this.sessions.values()) if (live.meta.workspaceId === id) live.meta.workspaceId = null;
@@ -135,7 +186,8 @@ export class SessionManager extends EventEmitter {
       const [id, name, cwd, command, created, autoName] = line.split(SEP);
       if (!id || !created) continue;
       const live = this.track({ id, name: name || id, cwd: cwd ?? '', folder: cwd ?? '', command: command ?? '', createdAt: Number(created), status: 'running', exitCode: null });
-      live.autoName = autoName === '1';
+      // Sessions started with a command used to get its first word as a fixed name; let those follow too.
+      live.autoName = autoName === '1' || (!!command && name === command.trim().split(/\s+/)[0]);
       const rec = this.store?.session(id);
       if (rec) {
         live.unseen = rec.unseen;
@@ -207,7 +259,7 @@ export class SessionManager extends EventEmitter {
     cwd = await realpath(cwd); // git reports real paths (/private/var, not /var)
     const command = (req.command ?? '').trim();
     const id = 's' + randomBytes(4).toString('hex');
-    const autoName = !(req.name ?? '').trim() && !command;
+    const autoName = !(req.name ?? '').trim();
     const name = (req.name ?? '').trim() || (command ? command.split(/\s+/)[0]! : folderName(cwd));
     const wantedWs = beside && req.workspaceId === undefined ? beside.meta.workspaceId : req.workspaceId;
     const workspaceId = wantedWs && this.workspaces().some((w) => w.id === wantedWs) ? wantedWs : null;
@@ -300,11 +352,17 @@ export class SessionManager extends EventEmitter {
     const opts: string[] = [];
     if (req.name !== undefined) {
       const name = String(req.name).replace(/\s+/g, ' ').trim();
-      if (!name) throw new UserError('O nome não pode ficar vazio.');
       if (name.length > 80) throw new UserError('Nome longo demais (até 80 letras).');
-      live.info.name = name;
-      live.autoName = false;
-      opts.push('@torre_name', name, '@torre_autoname', '0');
+      if (name) {
+        live.info.name = name;
+        live.autoName = false;
+        opts.push('@torre_name', name, '@torre_autoname', '0');
+      } else {
+        // An empty name gives it back to the agent's title, or the folder.
+        live.autoName = true;
+        live.info.name = this.autoNameOf(live);
+        opts.push('@torre_name', live.info.name, '@torre_autoname', '1');
+      }
     }
     if (req.workspaceId !== undefined) {
       const ws = req.workspaceId;
@@ -403,10 +461,21 @@ export class SessionManager extends EventEmitter {
     }
   }
 
+  /** The name a session you did not name gets: the agent's title, else the program, else the folder. */
+  private autoNameOf(l: Live): string {
+    if (l.agent && (l.claudeTitle || l.title)) return (l.claudeTitle || l.title)!;
+    if (l.info.command) return basename(l.info.command.trim().split(/\s+/)[0]!);
+    return folderName(l.info.folder);
+  }
+
   private view(l: Live): SessionInfo {
     const exited = l.info.status === 'exited';
     return {
       ...l.info,
+      autoName: l.autoName,
+      kind: l.agent ? 'agent' : l.info.command ? 'command' : 'shell',
+      agent: l.agent,
+      conversations: l.conversations,
       state: exited ? (l.info.exitCode ? 'failed' : 'done') : l.activity.state,
       stateSince: exited ? l.exitedAt : l.activity.since,
       unseen: l.unseen,
@@ -437,6 +506,8 @@ export class SessionManager extends EventEmitter {
   /** Something happened that you may want to know about: mark it and tell, unless you are looking. */
   private async attention(live: Live, kind: Notice['kind'], text: string | null = null): Promise<void> {
     if (this.watched(live)) return;
+    // A plain shell has nothing to report: it is not working for you, you are working in it.
+    if (!live.agent && !live.info.command && live.info.status === 'running') return;
     await this.capture(live);
     live.unseen = true;
     this.store?.setUnseen(live.info.id, true);
@@ -544,6 +615,11 @@ export class SessionManager extends EventEmitter {
       activity: new Activity(Date.now(), this.timing),
       exitedAt: 0,
       autoName: false,
+      agent: agentOf(info.command),
+      title: null,
+      claudeTitle: null,
+      conversations: [],
+      panePid: null,
       unseen: false,
       lastLine: '',
       meta: { workspaceId: null, worktree: null, worktreeRoot: null, branch: null },
@@ -575,6 +651,34 @@ export class SessionManager extends EventEmitter {
     return client;
   }
 
+  private claudeAt = 0;
+
+  /** Every few seconds, while a claude runs: its conversations' names and the background ones. */
+  private async readClaude(): Promise<boolean> {
+    const claude = [...this.sessions.values()].filter((l) => l.agent === 'claude' && l.info.status === 'running');
+    if (!claude.length || Date.now() - this.claudeAt < 3000) return false;
+    this.claudeAt = Date.now();
+    const { agents, parent } = await readClaudeAgents(this.tmuxOpts.env);
+    const found = assign(
+      agents,
+      claude.map((l) => ({ id: l.info.id, panePid: l.panePid, folder: l.info.folder, createdAt: l.info.createdAt, claude: true })),
+      parent,
+    );
+    let changed = false;
+    for (const live of claude) {
+      const f = found.get(live.info.id);
+      const title = f?.title ?? null;
+      const convs = f?.conversations ?? [];
+      if (title !== live.claudeTitle || JSON.stringify(convs) !== JSON.stringify(live.conversations)) {
+        live.claudeTitle = title;
+        live.conversations = convs;
+        if (live.autoName) live.info.name = this.autoNameOf(live);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   private async refreshPane(live: Live): Promise<void> {
     const out = await tmux(this.tmuxOpts, ['display-message', '-p', '-t', '=' + live.info.id + ':', '#{pane_id}']).catch(() => '');
     live.paneId = out.trim() || live.paneId;
@@ -587,7 +691,7 @@ export class SessionManager extends EventEmitter {
     try {
       let out = '';
       try {
-        out = await tmux(this.tmuxOpts, ['list-panes', '-a', '-F', ['#{session_name}', '#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', '#{pane_dead_time}', '#{pane_current_path}', '#{@torre_hook}'].join(SEP)]);
+        out = await tmux(this.tmuxOpts, ['list-panes', '-a', '-F', ['#{session_name}', '#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', '#{pane_dead_time}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_title}', '#{pane_pid}', '#{@torre_hook}'].join(SEP)]);
       } catch (err) {
         if (!isNoServer(err)) throw err;
       }
@@ -597,16 +701,38 @@ export class SessionManager extends EventEmitter {
       const now = Date.now();
       let changed = false;
       for (const line of out.split('\n')) {
-        const [id, pane, dead, code, deadTime, path, hook] = line.split(SEP);
+        const [id, pane, dead, code, deadTime, path, current, paneTitle, panePid, hook] = line.split(SEP);
         const live = id ? this.sessions.get(id) : undefined;
         if (!live || seen.has(live.info.id)) continue;
         seen.add(live.info.id);
         live.paneId = pane || live.paneId;
+        live.panePid = Number(panePid) || null;
         if (hook && live.info.status === 'running' && this.applyHook(live, hook)) changed = true;
         if (path && dead !== '1' && path !== live.info.folder) {
           live.info.folder = path;
-          if (live.autoName) live.info.name = folderName(path);
           changed = true;
+        }
+        if (dead !== '1') {
+          // An agent you run in a shell makes it an agent session while it runs.
+          const agent = agentOf(live.info.command) ?? (AGENTS.includes(current ?? '') ? current! : null);
+          const title = agent ? agentTitle(paneTitle ?? '', agent) : null;
+          if (agent !== live.agent || title !== live.title) {
+            live.agent = agent;
+            live.title = title;
+            changed = true;
+          }
+        }
+        if (live.agent !== 'claude' && (live.claudeTitle || live.conversations.length)) {
+          live.claudeTitle = null;
+          live.conversations = [];
+          changed = true;
+        }
+        if (live.autoName) {
+          const name = this.autoNameOf(live);
+          if (name !== live.info.name) {
+            live.info.name = name;
+            changed = true;
+          }
         }
         if (dead === '1' && live.info.status !== 'exited') {
           live.info.status = 'exited';
@@ -645,6 +771,7 @@ export class SessionManager extends EventEmitter {
         }
         this.record(live);
       }
+      if (await this.readClaude()) changed = true;
       for (const live of ended) void this.attention(live, live.info.exitCode ? 'failed' : 'done').catch((err) => this.emit('error', err));
       for (const live of closed) void this.kill(live.info.id).catch((err) => this.emit('error', err));
       if (changed) this.emit('changed');

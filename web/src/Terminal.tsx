@@ -1,5 +1,6 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
+import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Terminal as XTerm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState } from 'react';
@@ -20,6 +21,12 @@ interface Props {
 export type TermCommand = 'clear' | 'find' | 'focus';
 export function termCommand(cmd: TermCommand): void {
   window.dispatchEvent(new CustomEvent<TermCommand>('torre:term', { detail: cmd }));
+}
+
+/** Web links leave for the browser (in the app, for the Mac's default browser). */
+function openLink(uri: string): void {
+  if (!/^https?:\/\//i.test(uri)) return;
+  window.open(uri, '_blank', 'noopener,noreferrer');
 }
 
 const SEARCH_COLORS = {
@@ -53,6 +60,8 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
       cursorBlink: true,
       scrollback: 5000,
       allowProposedApi: true, // search highlights use decorations
+      // Links a program marks itself (OSC 8, as Claude Code does) open with a click, like plain URLs.
+      linkHandler: { activate: (_e, uri) => openLink(uri), allowNonHttpProtocols: false },
       theme: {
         background: '#0a0c0f',
         foreground: '#c9ced6',
@@ -64,10 +73,20 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
     const search = new SearchAddon();
     term.loadAddon(fit);
     term.loadAddon(search);
+    term.loadAddon(new WebLinksAddon((_e, uri) => openLink(uri)));
     term.open(el);
     fit.fit();
     // Torre's own shortcuts (⌥T, ⌘K…) are handled by the page; the terminal must not type them.
-    term.attachCustomKeyEventHandler((e) => !isAppShortcut(e));
+    term.attachCustomKeyEventHandler((e) => {
+      if (isAppShortcut(e)) return false;
+      // Shift+Enter: a new line in the prompt instead of sending it. Claude Code (and other agents)
+      // read Ctrl+J as "new line" in any terminal; a shell reads it as Enter, as Terminal does.
+      if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.type === 'keydown') sendRef.current({ t: 'input', data: '\n' });
+        return false;
+      }
+      return true;
+    });
     termRef.current = term;
     searchRef.current = search;
 

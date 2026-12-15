@@ -55,4 +55,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
-        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+        # The notes are this version's section of CHANGELOG.md (the same the app shows).
+        run: |
+          awk -v v="${TAG#v}" '$0 ~ "^## "v"( |$)" {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
+          else gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes; fi
