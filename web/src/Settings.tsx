@@ -16,6 +16,7 @@ const SECTIONS: [Section, string][] = [
 const FONTS: [string, string][] = [
   ['SF Mono', '"SF Mono", Menlo, Monaco, monospace'],
   ['Menlo', 'Menlo, Monaco, monospace'],
+  ['MesloLGS NF', '"MesloLGS NF", Menlo, monospace'],
   ['Monaco', 'Monaco, Menlo, monospace'],
   ['JetBrains Mono', '"JetBrains Mono", "SF Mono", Menlo, monospace'],
   ['Fira Code', '"Fira Code", "SF Mono", Menlo, monospace'],
