@@ -135,6 +135,8 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       res.writeHead(204).end();
       return;
     }
+    const rs = /^\/api\/sessions\/([a-z0-9]+)\/resume$/.exec(url.pathname);
+    if (rs && req.method === 'POST') return sendJson(res, 200, { session: await sessions.resume(rs[1]!) });
     const tl = /^\/api\/sessions\/([a-z0-9]+)\/timeline$/.exec(url.pathname);
     if (tl && req.method === 'GET') return sendJson(res, 200, { events: sessions.timeline(tl[1]!) });
     const fl = /^\/api\/sessions\/([a-z0-9]+)\/files$/.exec(url.pathname);

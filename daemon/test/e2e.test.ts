@@ -786,3 +786,41 @@ test("a Claude session shows its running subagents and background commands, unti
     await api('DELETE', `/api/sessions/${id}`);
   }
 });
+
+test('an ended Claude session can be resumed in its conversation, in the same session', async () => {
+  const cid = '7e57c0de-0000-4000-8000-00000000dddd';
+  const dir = join(home, 'bin-resume');
+  mkdirSync(dir, { recursive: true });
+  const runs = join(home, 'resume-runs');
+  // First run: its hook says which conversation it is, then it ends. Later runs: note the arguments, stay up.
+  writeFileSync(
+    join(dir, 'claude'),
+    `#!/bin/sh\nif [ -f '${runs}' ]; then echo "$@" >> '${runs}'; sleep 30; exit 0; fi\n` +
+      `echo started > '${runs}'\necho '{"hook_event_name":"Stop","session_id":"${cid}"}' | node '${hookScript}'\nsleep 1\nexit 0\n`,
+    { mode: 0o755 },
+  );
+  const id = await createSession(join(dir, 'claude') + ' --model sonnet');
+  try {
+    const ended = await waitForSession(id, (s) => s.status === 'exited', 'claude ended');
+    assert.equal(ended.resumable, true);
+    assert.equal(ended.runs, 1);
+    const plain = await createSession('sleep 0.2');
+    await waitForSession(plain, (s) => s.status === 'exited', 'command ended');
+    assert.equal((await getSession(plain))?.resumable, false);
+    assert.equal((await api('POST', `/api/sessions/${plain}/resume`)).status, 400);
+
+    const { status, data } = await api<{ session: SessionInfo }>('POST', `/api/sessions/${id}/resume`);
+    assert.equal(status, 200);
+    assert.equal(data.session.status, 'running');
+    assert.equal(data.session.runs, 2);
+    await waitFor(() => readFileSync(runs, 'utf8').includes('--resume'), 'claude started again');
+    // Same command and flags, plus the conversation.
+    assert.match(readFileSync(runs, 'utf8'), new RegExp(`--model sonnet --resume ${cid}`));
+    const s = await waitForSession(id, (s) => s.status === 'running', 'running again');
+    assert.equal(s.resumable, false);
+    assert.equal((await api('POST', `/api/sessions/${id}/resume`)).status, 400);
+    await api('DELETE', `/api/sessions/${plain}`);
+  } finally {
+    await api('DELETE', `/api/sessions/${id}`);
+  }
+});

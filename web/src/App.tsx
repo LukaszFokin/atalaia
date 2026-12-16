@@ -618,6 +618,7 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
                         <button className="btn primary" onClick={() => onOpen(s.id)}>
                           Abrir
                         </button>
+                        {s.resumable && <ResumeButton session={s} onResumed={() => onOpen(s.id)} />}
                         {s.status === 'exited' && <RemoveButton session={s} />}
                       </div>
                     )}
@@ -987,6 +988,27 @@ function agentType(type: string): string {
   return type.includes(':') ? type.split(':').pop()! : type;
 }
 
+/** Reopen an ended Claude session in its conversation (claude --resume), in the same place. */
+function ResumeButton({ session, className = 'btn', onResumed }: { session: SessionInfo; className?: string; onResumed?: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button
+      className={className}
+      disabled={busy}
+      title="Abre o Claude de novo nesta sessão, na mesma conversa, de onde parou (claude --resume)"
+      onClick={() => {
+        setBusy(true);
+        api
+          .resume(session.id)
+          .then(() => onResumed?.(), (err: Error) => toast(err.message, 'error'))
+          .finally(() => setBusy(false));
+      }}
+    >
+      {busy ? 'Retomando…' : 'Retomar'}
+    </button>
+  );
+}
+
 const REVIEW_ORDER: PullInfo['review'][] = ['waiting', 'changes', 'approved', 'draft'];
 
 function reviewLabel(r: PullInfo['review'], short = false): string {
@@ -1158,6 +1180,7 @@ function WorkspaceSection({ ws, label, items, now, onOpen }: { ws: Workspace | n
               <td className="num muted">{s.kind === 'shell' && s.status !== 'exited' ? '' : ago(now, s.stateSince, false)}</td>
               <td className="row-actions">
                 <button className="btn" onClick={() => onOpen(s.id)}>Abrir</button>
+                {s.resumable && <ResumeButton session={s} onResumed={() => onOpen(s.id)} />}
                 {s.status === 'exited' && <RemoveButton session={s} />}
               </td>
             </tr>
@@ -1481,6 +1504,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
         <button className={'btn' + (panel === 'timeline' ? ' on' : '')} aria-pressed={panel === 'timeline'} onClick={() => toggle('timeline')}>
           Linha do tempo
         </button>
+        {session.resumable && <ResumeButton session={session} className="btn primary" />}
         <RemoveButton session={session} label={exited ? 'Remover' : 'Encerrar'} className={'btn ' + (exited ? 'quiet' : 'danger')} onRemoved={() => {}} />
       </header>
       <div className="session-body">
@@ -1566,7 +1590,8 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
                   </div>
                 )}
                 <div className="term-wrap">
-                  <Terminal sessionId={s.id} focused={focused} onFocus={() => onFocus(s.id)} />
+                  {/* A resumed session is a new run: a fresh terminal, reconnected. */}
+                  <Terminal key={s.runs} sessionId={s.id} focused={focused} onFocus={() => onFocus(s.id)} />
                   {focused && openFile && panel === 'files' && <DiffView sessionId={s.id} file={openFile} onClose={() => setOpenFile(null)} />}
                 </div>
               </section>

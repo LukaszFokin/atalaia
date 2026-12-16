@@ -48,6 +48,9 @@ interface Live {
   claudeIds: string[];
   /** The conversation its claude's hooks last spoke for (when `claude agents` does not list that claude). */
   hookClaude: string | null;
+  /** The conversation of its own claude (not a background one), to resume after it ends. Kept in tmux. */
+  resumeId: string | null;
+  runs: number;
   /** Subagents and background commands running now, in its Claude conversations. */
   tasks: AgentTask[];
   /** Your open pull requests from those branches. */
@@ -536,6 +539,8 @@ export class SessionManager extends EventEmitter {
       agent: l.agent,
       conversations: l.conversations,
       tasks: exited ? [] : l.tasks,
+      resumable: exited && !!l.resumeId,
+      runs: l.runs,
       pulls: l.pulls,
       state: exited ? (l.info.exitCode ? 'failed' : 'done') : l.activity.state,
       stateSince: exited ? l.exitedAt : l.activity.since,
@@ -629,6 +634,7 @@ export class SessionManager extends EventEmitter {
     if (typeof h.s === 'string' && h.s) {
       if (!live.claudeIds.includes(h.s)) this.rememberClaude(live, [h.s]);
       live.hookClaude = h.s;
+      this.setResumeId(live, h.s);
     }
     const before = live.activity.state;
     const ev = live.activity.hook(String(h.e ?? ''), String(h.m ?? ''), String(h.k ?? ''), Date.now());
@@ -688,6 +694,8 @@ export class SessionManager extends EventEmitter {
       places: new Set(),
       claudeIds: [],
       hookClaude: null,
+      resumeId: null,
+      runs: 1,
       tasks: [],
       pulls: [],
       panePid: null,
@@ -873,6 +881,7 @@ export class SessionManager extends EventEmitter {
       const f = found.get(live.info.id);
       const ids = [f?.sessionId, ...(f?.conversations ?? []).map((c) => c.id)].filter((x): x is string => !!x && !live.claudeIds.includes(x));
       if (ids.length) this.rememberClaude(live, ids);
+      if (f?.sessionId) this.setResumeId(live, f.sessionId);
       const title = f?.title ?? null;
       const convs = f?.conversations ?? [];
       if (title !== live.claudeTitle || JSON.stringify(convs) !== JSON.stringify(live.conversations)) {
@@ -910,6 +919,42 @@ export class SessionManager extends EventEmitter {
     void tmux(this.tmuxOpts, ['set-option', '-t', '=' + live.info.id + ':', '@torre_claude', live.claudeIds.join(' ')]).catch(() => {});
   }
 
+  private setResumeId(live: Live, id: string): void {
+    if (live.resumeId === id) return;
+    live.resumeId = id;
+    void tmux(this.tmuxOpts, ['set-option', '-t', '=' + live.info.id + ':', '@torre_resume', id]).catch(() => {});
+  }
+
+  /**
+   * Start Claude again in an ended session, in the conversation it had (claude --resume), in the same
+   * pane: the session keeps its name, workspace, place in the list and history.
+   */
+  async resume(id: string): Promise<SessionInfo> {
+    const live = this.sessions.get(id);
+    if (!live) throw new UserError('Sessão não existe');
+    if (live.info.status !== 'exited') throw new UserError('A sessão ainda está rodando');
+    const conv = live.resumeId;
+    if (!conv || !/^[0-9a-f-]{36}$/i.test(conv)) throw new UserError('Não há conversa do Claude para retomar nesta sessão');
+    // The same command (its model, its flags), unless it already picked a conversation.
+    const own = agentOf(live.info.command) === 'claude' && !/(^|\s)(--resume|-r|--continue|-c|--session-id)(\s|=|$)/.test(live.info.command);
+    const full = `${own ? live.info.command : 'claude'} --resume ${conv}`;
+    const st = await stat(live.info.folder).catch(() => null);
+    const cwd = st?.isDirectory() ? live.info.folder : live.info.cwd;
+    const shell = this.tmuxOpts.env.SHELL || '/bin/zsh';
+    await tmux(this.tmuxOpts, ['respawn-pane', '-k', '-t', live.paneId ?? '=' + id + ':', '-c', cwd, '--', shell, '-l', '-i', '-c', commandToRun(full, this.claudeSettings)]);
+    live.info.status = 'running';
+    live.info.exitCode = null;
+    live.exitedAt = 0;
+    live.activity = new Activity(Date.now(), this.timing);
+    live.prompt = null;
+    live.runs += 1;
+    live.dirty = true;
+    this.store?.setEnded(id, null, null);
+    this.store?.addEvent(id, Date.now(), 'message', 'Conversa do Claude retomada');
+    this.emit('changed');
+    return this.view(live);
+  }
+
   private async refreshPane(live: Live): Promise<void> {
     const out = await tmux(this.tmuxOpts, ['display-message', '-p', '-t', '=' + live.info.id + ':', '#{pane_id}']).catch(() => '');
     live.paneId = out.trim() || live.paneId;
@@ -922,7 +967,7 @@ export class SessionManager extends EventEmitter {
     try {
       let out = '';
       try {
-        out = await tmux(this.tmuxOpts, ['list-panes', '-a', '-F', ['#{session_name}', '#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', '#{pane_dead_time}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_title}', '#{pane_pid}', '#{@torre_hook}', '#{@torre_claude}'].join(SEP)]);
+        out = await tmux(this.tmuxOpts, ['list-panes', '-a', '-F', ['#{session_name}', '#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', '#{pane_dead_time}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_title}', '#{pane_pid}', '#{@torre_hook}', '#{@torre_claude}', '#{@torre_resume}'].join(SEP)]);
       } catch (err) {
         if (!isNoServer(err)) throw err;
       }
@@ -932,7 +977,7 @@ export class SessionManager extends EventEmitter {
       const now = Date.now();
       let changed = false;
       for (const line of out.split('\n')) {
-        const [id, pane, dead, code, deadTime, path, current, paneTitle, panePid, hook, claudeIds] = line.split(SEP);
+        const [id, pane, dead, code, deadTime, path, current, paneTitle, panePid, hook, claudeIds, resumeId] = line.split(SEP);
         const live = id ? this.sessions.get(id) : undefined;
         if (!live || seen.has(live.info.id)) continue;
         seen.add(live.info.id);
@@ -941,6 +986,7 @@ export class SessionManager extends EventEmitter {
         // What tmux keeps, plus any just noted whose saving has not landed yet.
         const kept = claudeIds ? claudeIds.split(' ').filter(Boolean) : [];
         live.claudeIds = [...kept, ...live.claudeIds.filter((x) => !kept.includes(x))].slice(-40);
+        if (resumeId && !live.resumeId) live.resumeId = resumeId;
         if (hook && live.info.status === 'running' && this.applyHook(live, hook)) changed = true;
         if (path && dead !== '1' && path !== live.info.folder) {
           live.info.folder = path;

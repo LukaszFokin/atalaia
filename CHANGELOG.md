@@ -3,6 +3,10 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- Retomar: uma sessão em que o Claude terminou ganha o botão Retomar, que abre o Claude de novo ali mesmo, na mesma conversa (claude --resume), com o mesmo comando.
+
 ## 0.8.4 — 2026-12-15
 
 - Em execução: embaixo de cada sessão do Claude, na barra lateral, aparecem os subagentes e os comandos em segundo plano que ele tem rodando agora, com o tipo do agente ou o comando e há quanto tempo; somem quando terminam.

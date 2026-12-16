@@ -148,7 +148,7 @@ export class Store {
     this.db.prepare('UPDATE sessions SET unseen = ? WHERE id = ?').run(unseen ? 1 : 0, id);
   }
 
-  setEnded(id: string, at: number, code: number | null): void {
+  setEnded(id: string, at: number | null, code: number | null): void {
     this.db.prepare('UPDATE sessions SET ended_at = ?, exit_code = ? WHERE id = ?').run(at, code, id);
   }
 

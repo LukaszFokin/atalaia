@@ -27,6 +27,10 @@ export interface SessionInfo {
   conversations: Conversation[];
   /** Subagents and background commands its Claude has running now. */
   tasks: AgentTask[];
+  /** Ended, with a Claude conversation it can reopen where it stopped (claude --resume). */
+  resumable: boolean;
+  /** Times its program was started here (1, then 2 after a resume…): a new run means a new terminal. */
+  runs: number;
   /** Your open pull requests from branches this session was on. */
   pulls: PullInfo[];
   /** The folder it started in (what "Arquivos" compares against). */
