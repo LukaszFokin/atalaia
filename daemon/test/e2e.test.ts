@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -753,4 +753,36 @@ test('pick-folder asks the picker on this machine and returns its answer; cancel
   assert.equal(pickerStarts.at(-1), null);
   const foreign = await fetch(`${base}/api/pick-folder`, { method: 'POST', headers: { Cookie: cookie(), Origin: 'http://evil.example', 'Content-Type': 'application/json' }, body: '{}' });
   assert.equal(foreign.status, 403, 'other sites cannot open the dialog');
+});
+
+test("a Claude session shows its running subagents and background commands, until they end", async () => {
+  // A stand-in claude: its hook says which conversation it is, then it stays up.
+  const cid = '7e57c0de-0000-4000-8000-00000000bbbb';
+  const fake = join(home, 'bin', 'claude');
+  mkdirSync(join(home, 'bin'), { recursive: true });
+  writeFileSync(fake, `#!/bin/sh\necho '{"hook_event_name":"UserPromptSubmit","session_id":"${cid}"}' | node '${hookScript}'\nsleep 60\n`, { mode: 0o755 });
+  const dir = join(home, 'claude-projects', '-work');
+  mkdirSync(join(dir, cid, 'subagents'), { recursive: true });
+  const file = join(dir, cid + '.jsonl');
+  const now = new Date().toISOString();
+  writeFileSync(
+    file,
+    JSON.stringify({ type: 'assistant', timestamp: now, message: { content: [{ type: 'tool_use', id: 'toolu_x', name: 'Bash', input: { command: 'npm run dev', description: 'Servidor', run_in_background: true } }] } }) + '\n' +
+      JSON.stringify({ type: 'user', timestamp: now, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_x', content: 'ok' }] }, toolUseResult: { backgroundTaskId: 'bdev1' } }) + '\n',
+  );
+  writeFileSync(join(dir, cid, 'subagents', 'agent-ax1.meta.json'), JSON.stringify({ agentType: 'Explore', description: 'Mapear rotas', requestShape: 'foreground' }));
+  writeFileSync(join(dir, cid, 'subagents', 'agent-ax1.jsonl'), '');
+  const id = await createSession(fake);
+  try {
+    const s = await waitForSession(id, (s) => s.tasks.length === 2, 'two running tasks');
+    assert.deepEqual(
+      s.tasks.map((t) => [t.kind, t.label, t.detail]).sort(),
+      [['agent', 'Mapear rotas', 'Explore'], ['command', 'Servidor', 'npm run dev']],
+    );
+    appendFileSync(file, JSON.stringify({ type: 'queue-operation', content: '<task-notification> <task-id>bdev1</task-id> <status>killed</status>' }) + '\n');
+    const after = await waitForSession(id, (s) => s.tasks.length === 1, 'the command ended');
+    assert.equal(after.tasks[0]!.label, 'Mapear rotas');
+  } finally {
+    await api('DELETE', `/api/sessions/${id}`);
+  }
 });

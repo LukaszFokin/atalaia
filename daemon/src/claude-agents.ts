@@ -14,6 +14,8 @@ export interface ClaudeAgent {
   name: string;
   status: string | null;
   state: string | null;
+  /** When its process started (ms). */
+  startedAt: number | null;
 }
 
 /** Parse `claude agents --json`; anything unexpected is dropped, never thrown. */
@@ -36,6 +38,7 @@ export function parseAgents(text: string): ClaudeAgent[] {
       name: str(a.name).replace(/\s+/g, ' ').trim().slice(0, 80),
       status: str(a.status) || null,
       state: str(a.state) || null,
+      startedAt: typeof a.startedAt === 'number' ? a.startedAt : null,
     }))
     .filter((a) => a.sessionId);
 }
@@ -85,6 +88,8 @@ export interface PaneAgents {
   sessionId: string | null;
   /** Background conversations started from here. */
   conversations: Conversation[];
+  /** The conversations whose claude runs now (this pane's and the background ones), with when it started. */
+  running: { id: string; since: number | null }[];
 }
 
 /**
@@ -98,12 +103,15 @@ export function assign(
   parent: Map<number, number>,
 ): Map<string, PaneAgents> {
   const out = new Map<string, PaneAgents>();
-  for (const s of sessions) if (s.claude) out.set(s.id, { title: null, sessionId: null, conversations: [] });
+  for (const s of sessions) if (s.claude) out.set(s.id, { title: null, sessionId: null, conversations: [], running: [] });
   const claudeSessions = sessions.filter((s) => s.claude).sort((a, b) => b.createdAt - a.createdAt);
   for (const a of agents) {
     if (a.kind === 'background') {
       const home = claudeSessions.find((s) => s.folder === a.cwd);
-      if (home) out.get(home.id)!.conversations.push({ id: a.sessionId, name: a.name || 'Conversa sem título', state: conversationState(a) });
+      if (home) {
+        out.get(home.id)!.conversations.push({ id: a.sessionId, name: a.name || 'Conversa sem título', state: conversationState(a) });
+        out.get(home.id)!.running.push({ id: a.sessionId, since: a.startedAt });
+      }
       continue;
     }
     if (a.pid === null) continue;
@@ -111,6 +119,7 @@ export function assign(
     if (!home) continue;
     const mine = out.get(home.id)!;
     mine.sessionId = a.sessionId;
+    mine.running.unshift({ id: a.sessionId, since: a.startedAt });
     if (a.name) mine.title = a.name;
   }
   return out;

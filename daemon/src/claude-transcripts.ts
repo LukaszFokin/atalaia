@@ -5,15 +5,53 @@
 // Read a bit at a time: only what was added since the last look, and only those fields.
 
 import { existsSync } from 'node:fs';
-import { open, readdir, stat } from 'node:fs/promises';
+import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import type { AgentTask } from '../../shared/src/protocol.ts';
 
 export interface TranscriptFacts {
   /** Pull request links Claude recorded, https://github.com/owner/name/pull/N. */
   prUrls: Set<string>;
   /** Folders and the branch checked out there, as cwd + "\n" + branch. */
   places: Set<string>;
+  /** Commands Claude left running in the background, by task id. */
+  commands: Map<string, AgentTask>;
+  /** Background tasks that ended (a <task-notification> came, or Claude stopped them). */
+  ended: Set<string>;
+  /** Background calls seen, by tool call id, until their task id comes back. */
+  launched: Map<string, { label: string; detail: string }>;
+}
+
+export function emptyFacts(): TranscriptFacts {
+  return { prUrls: new Set(), places: new Set(), commands: new Map(), ended: new Set(), launched: new Map() };
+}
+
+const TASK_ID = /<task-id>([\w-]+)<\/task-id>/g;
+const BG_TASK = /"backgroundTaskId"\s*:\s*"([\w-]+)"/;
+const TOOL_USE_ID = /"tool_use_id"\s*:\s*"([\w-]+)"/;
+const TIMESTAMP = /"timestamp"\s*:\s*"([^"]+)"/;
+const clip = (s: unknown, n: number) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+
+/** Claude's own message with tool calls: background launches, and tasks it stopped. */
+function scanAssistant(line: string, facts: TranscriptFacts): void {
+  let rec: { type?: string; message?: { content?: unknown } };
+  try {
+    rec = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (rec.type !== 'assistant' || !Array.isArray(rec.message?.content)) return;
+  for (const b of rec.message.content as { type?: string; id?: string; name?: string; input?: Record<string, unknown> }[]) {
+    if (b?.type !== 'tool_use' || !b.input) continue;
+    const bg = b.input.run_in_background === true || b.input.run_in_background === 'true';
+    if (bg && b.name === 'Bash' && b.id) {
+      const command = clip(b.input.command, 300);
+      facts.launched.set(b.id, { label: clip(b.input.description, 120) || command.slice(0, 120), detail: command });
+    }
+    const stopped = b.input.task_id ?? b.input.shell_id;
+    if ((b.name === 'TaskStop' || b.name === 'KillShell') && typeof stopped === 'string') facts.ended.add(stopped);
+  }
 }
 
 const PR_URL = /"prUrl"\s*:\s*"(https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+)"/;
@@ -34,6 +72,19 @@ export function scanLines(text: string, facts: TranscriptFacts): void {
     if (line.includes('"pr-link"')) {
       const m = PR_URL.exec(line);
       if (m) facts.prUrls.add(m[1]!);
+    }
+    // Background work. The requests Claude sends (api-request records) repeat the tool list: skipped.
+    if (!line.includes('"type":"api-request')) {
+      if (line.includes('<task-notification>')) for (const m of line.matchAll(TASK_ID)) facts.ended.add(m[1]!);
+      if (line.includes('"run_in_background"') || line.includes('"TaskStop"') || line.includes('"KillShell"')) scanAssistant(line, facts);
+      const bg = BG_TASK.exec(line);
+      if (bg) {
+        const call = TOOL_USE_ID.exec(line)?.[1];
+        const what = (call && facts.launched.get(call)) || { label: 'Comando em segundo plano', detail: '' };
+        const at = Date.parse(TIMESTAMP.exec(line)?.[1] ?? '');
+        facts.commands.set(bg[1]!, { id: bg[1]!, kind: 'command', ...what, startedAt: Number.isFinite(at) ? at : Date.now(), background: true });
+        if (call) facts.launched.delete(call);
+      }
     }
     const b = BRANCH.exec(line);
     if (!b) continue;
@@ -59,7 +110,7 @@ export class Transcripts {
   async facts(sessionId: string): Promise<TranscriptFacts> {
     let f = this.files.get(sessionId);
     if (!f) {
-      f = { path: null, offset: 0, facts: { prUrls: new Set(), places: new Set() }, lookedAt: 0 };
+      f = { path: null, offset: 0, facts: emptyFacts(), lookedAt: 0 };
       this.files.set(sessionId, f);
     }
     if (!ID.test(sessionId)) return f.facts;
@@ -73,6 +124,45 @@ export class Transcripts {
     }
     await this.readNew(f);
     return f.facts;
+  }
+
+  /**
+   * What this conversation has running now: background commands not yet ended, and subagents
+   * (Claude keeps each in <conversation>/subagents/agent-*.meta.json, marked "finished" when done).
+   * Only what started after `since` (when its claude process started): a conversation resumed after
+   * a crash never heard of the end of what was running then.
+   */
+  async tasks(sessionId: string, since: number): Promise<AgentTask[]> {
+    const facts = await this.facts(sessionId);
+    const path = this.files.get(sessionId)?.path;
+    if (!path) return [];
+    const out: AgentTask[] = [];
+    for (const c of facts.commands.values()) if (!facts.ended.has(c.id) && c.startedAt >= since) out.push(c);
+    const dir = join(dirname(path), sessionId, 'subagents');
+    const names = await readdir(dir).catch(() => [] as string[]);
+    for (const name of names) {
+      const m = /^agent-([\w-]+)\.meta\.json$/.exec(name);
+      if (!m || facts.ended.has(m[1]!)) continue;
+      let meta: Record<string, unknown>;
+      try {
+        meta = JSON.parse(await readFile(join(dir, name), 'utf8')) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (meta.finished === true) continue;
+      const born = await stat(join(dir, `agent-${m[1]}.jsonl`)).catch(() => stat(join(dir, name)).catch(() => null));
+      const startedAt = born ? born.birthtimeMs || born.mtimeMs : 0;
+      if (startedAt < since) continue;
+      out.push({
+        id: m[1]!,
+        kind: 'agent',
+        label: clip(meta.description, 120) || 'Subagente',
+        detail: clip(meta.agentType, 60),
+        startedAt,
+        background: meta.requestShape === 'background',
+      });
+    }
+    return out.sort((a, b) => a.startedAt - b.startedAt);
   }
 
   private async find(sessionId: string): Promise<string | null> {

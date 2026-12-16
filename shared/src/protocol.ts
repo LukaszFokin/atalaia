@@ -25,6 +25,8 @@ export interface SessionInfo {
   agent: string | null;
   /** Claude conversations sent to the background from this session (← or /bg in Claude Code). */
   conversations: Conversation[];
+  /** Subagents and background commands its Claude has running now. */
+  tasks: AgentTask[];
   /** Your open pull requests from branches this session was on. */
   pulls: PullInfo[];
   /** The folder it started in (what "Arquivos" compares against). */
@@ -99,6 +101,19 @@ export interface PullsStatus {
 }
 
 /** One of Claude Code's own conversations, as `claude agents` reports it. */
+/** Something Claude started that is still running: a subagent, or a command it left in the background. */
+export interface AgentTask {
+  id: string;
+  kind: 'agent' | 'command';
+  /** What it is doing, in Claude's words (the description it gave). */
+  label: string;
+  /** An agent's type (general-purpose, Explore…); a command's command line. */
+  detail: string;
+  startedAt: number;
+  /** In the background (Claude goes on meanwhile), or the turn waits for it. */
+  background: boolean;
+}
+
 export interface Conversation {
   id: string;
   name: string;

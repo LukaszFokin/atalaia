@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { realpath, rm, stat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import type { Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
+import type { AgentTask, Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
 import { Changes, fallbackBaseline, takeBaseline, type Baseline, type Media } from './changes.ts';
 import { addWorktree, GitError, removeWorktree, repoInfo, slug } from './git.ts';
 import type { Store } from './store.ts';
@@ -46,6 +46,10 @@ interface Live {
   places: Set<string>;
   /** Ids of Claude conversations that ran here (kept in tmux, so they survive a daemon restart). */
   claudeIds: string[];
+  /** The conversation its claude's hooks last spoke for (when `claude agents` does not list that claude). */
+  hookClaude: string | null;
+  /** Subagents and background commands running now, in its Claude conversations. */
+  tasks: AgentTask[];
   /** Your open pull requests from those branches. */
   pulls: PullInfo[];
   panePid: number | null;
@@ -531,6 +535,7 @@ export class SessionManager extends EventEmitter {
       kind: l.agent ? 'agent' : l.info.command ? 'command' : 'shell',
       agent: l.agent,
       conversations: l.conversations,
+      tasks: exited ? [] : l.tasks,
       pulls: l.pulls,
       state: exited ? (l.info.exitCode ? 'failed' : 'done') : l.activity.state,
       stateSince: exited ? l.exitedAt : l.activity.since,
@@ -621,7 +626,10 @@ export class SessionManager extends EventEmitter {
     const t = Number(h.t);
     if (!Number.isFinite(t) || t <= live.hookAt) return false;
     live.hookAt = t;
-    if (typeof h.s === 'string' && h.s && !live.claudeIds.includes(h.s)) this.rememberClaude(live, [h.s]);
+    if (typeof h.s === 'string' && h.s) {
+      if (!live.claudeIds.includes(h.s)) this.rememberClaude(live, [h.s]);
+      live.hookClaude = h.s;
+    }
     const before = live.activity.state;
     const ev = live.activity.hook(String(h.e ?? ''), String(h.m ?? ''), String(h.k ?? ''), Date.now());
     // Hooks found when the daemon starts set the state but are old news.
@@ -679,6 +687,8 @@ export class SessionManager extends EventEmitter {
       conversations: [],
       places: new Set(),
       claudeIds: [],
+      hookClaude: null,
+      tasks: [],
       pulls: [],
       panePid: null,
       unseen: false,
@@ -839,7 +849,18 @@ export class SessionManager extends EventEmitter {
   /** Every few seconds, while a claude runs: its conversations' names and the background ones. */
   private async readClaude(): Promise<boolean> {
     const claude = [...this.sessions.values()].filter((l) => l.agent === 'claude' && l.info.status === 'running');
-    if (!claude.length || Date.now() - this.claudeAt < 3000) return false;
+    if (!claude.length) {
+      // A claude that ended leaves nothing running.
+      let cleared = false;
+      for (const live of this.sessions.values()) {
+        if (live.tasks.length) {
+          live.tasks = [];
+          cleared = true;
+        }
+      }
+      return cleared;
+    }
+    if (Date.now() - this.claudeAt < 3000) return false;
     this.claudeAt = Date.now();
     const { agents, parent } = await readClaudeAgents(this.tmuxOpts.env);
     const found = assign(
@@ -858,6 +879,22 @@ export class SessionManager extends EventEmitter {
         live.claudeTitle = title;
         live.conversations = convs;
         if (live.autoName) live.info.name = this.autoNameOf(live);
+        changed = true;
+      }
+      // What those conversations have running. A claude that `claude agents` does not list is known by its
+      // hooks only, without a start time: then the last 12 hours.
+      const running = f?.running.length ? f.running : live.hookClaude ? [{ id: live.hookClaude, since: null }] : [];
+      const tasks: AgentTask[] = [];
+      for (const r of running) tasks.push(...(await this.transcripts.tasks(r.id, r.since ?? Date.now() - 12 * 3600_000)));
+      if (JSON.stringify(tasks) !== JSON.stringify(live.tasks)) {
+        live.tasks = tasks;
+        changed = true;
+      }
+    }
+    // A claude that ended leaves nothing running.
+    for (const live of this.sessions.values()) {
+      if (live.tasks.length && !claude.includes(live)) {
+        live.tasks = [];
         changed = true;
       }
     }

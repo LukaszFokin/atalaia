@@ -916,6 +916,7 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
           {s.kind !== 'shell' && <span className={'session-state ' + s.state}>{stateLabel(s)}</span>}
         </button>
       )}
+      {s.tasks.length > 0 && <TaskList session={s} onOpen={() => onOpen(false)} />}
       {s.pulls.length > 0 && (
         <ul className="convs pulls" aria-label={`Pull requests de ${s.name}`}>
           {s.pulls.map((p) => (
@@ -944,6 +945,46 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
       )}
     </li>
   );
+}
+
+/** What the session's Claude has running: subagents and commands it left in the background. */
+function TaskList({ session: s, onOpen }: { session: SessionInfo; onOpen: () => void }) {
+  const now = useNow(5000);
+  return (
+    <ul className="convs tasks" aria-label={`Em execução em ${s.name}`}>
+      {s.tasks.map((t) => {
+        const since = ago(now, t.startedAt, false);
+        const tip =
+          t.kind === 'agent'
+            ? `Subagente${t.detail ? ` ${t.detail}` : ''}${t.background ? ', em segundo plano' : ''}, rodando há ${since}\n${t.label}\nAbre a sessão.`
+            : `Comando em segundo plano, rodando há ${since}\n${t.detail}\nAbre a sessão.`;
+        return (
+          <li key={t.id}>
+            <button className="conv task" onClick={onOpen} title={tip}>
+              <span className="task-spin" aria-hidden="true" />
+              <span className="task-text">
+                <span className="conv-name">{t.label}</span>
+                <span className="task-sub">
+                  {t.kind === 'agent' ? (
+                    <span className="task-kind">{agentType(t.detail)}</span>
+                  ) : (
+                    <span className="task-cmd">$ {t.detail}</span>
+                  )}
+                  <span className="task-time">{since}</span>
+                </span>
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** A subagent's type, short: "general-purpose" says nothing, a named one does. */
+function agentType(type: string): string {
+  if (!type || type === 'general-purpose') return 'agente';
+  return type.includes(':') ? type.split(':').pop()! : type;
 }
 
 const REVIEW_ORDER: PullInfo['review'][] = ['waiting', 'changes', 'approved', 'draft'];
