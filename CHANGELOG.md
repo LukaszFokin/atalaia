@@ -5,6 +5,9 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 
 ## Próxima versão
 
+- **⌘K busca uma sessão**: digite partes do nome, da pasta, do comando, do branch, do workspace ou do número do PR, sem ligar para maiúscula ou acento. ↑↓ escolhem, Enter abre, ⇧Enter abre ao lado.
+- Limpar a tela e o histórico do terminal passa de ⌘K para **⇧⌘K**. Se você tinha trocado esse atalho, o seu continua valendo.
+- **⌘Enter em Nova sessão** inicia a sessão de qualquer campo, inclusive da primeira mensagem, onde Enter quebra a linha.
 - **Recuperar uma sessão removida**: a visão geral mostra em **Anteriores** as últimas sessões que você removeu, e o ⌘K acha todas elas. Recuperar abre de novo na mesma pasta, com o mesmo comando e workspace, e a conversa do Claude volta de onde parou.
 
 ## 0.9.6 — 2026-12-16
