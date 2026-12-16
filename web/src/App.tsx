@@ -5,9 +5,10 @@ import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
 import { SettingsDialog, type Section } from './Settings.tsx';
 import { useSettings } from './prefs.ts';
+import { UsageChip, UsageView } from './Usage.tsx';
 import { leaves, loadLayout, MAX_PANES, movePane, neighbour, place, rects, saveLayout, spotAt, unplace, type Dir, type Layout, type Spot } from './layout.ts';
 
-type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' } | { kind: 'pulls' };
+type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' } | { kind: 'pulls' } | { kind: 'usage' };
 
 /** The modifier Atalaia's shortcuts use here: ⌘ in the app, ⌥ in a browser tab. */
 const MOD = IN_APP ? '⌘' : '⌥';
@@ -291,6 +292,9 @@ export function App() {
           <span>Pull requests</span>
           {pullsWaiting > 0 && <span className="badge review" aria-label={`${pullsWaiting} aguardando review`}>{pullsWaiting}</span>}
         </button>
+        <button className={'nav-item' + (effective.kind === 'usage' ? ' active' : '')} onClick={() => setView({ kind: 'usage' })} title="Tokens e custo estimado das conversas do Claude">
+          <span>Uso</span>
+        </button>
         <div className="sidebar-actions">
           <button className="btn primary" onClick={() => setView({ kind: 'new' })} title={`Lançador (${MOD}N)`}>
             Nova sessão
@@ -391,6 +395,7 @@ export function App() {
           />
         )}
         {effective.kind === 'pulls' && <PullsView sessions={all} workspaces={workspaces} now={now} onOpen={open} />}
+        {effective.kind === 'usage' && <UsageView onOpen={open} />}
         {effective.kind === 'new' && (
           <NewSession
             workspaces={workspaces}
@@ -1502,6 +1507,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
         <SessionName key={session.id} session={session} />
         {session.kind !== 'shell' && <span className={'pill ' + session.state}>{stateLabel(session)}</span>}
         <span className="muted mono cmd" title={session.command}>{programLabel(session)}</span>
+        <UsageChip session={session} />
         <span className="spacer" />
         <WorkspacePicker session={session} workspace={workspace} workspaces={workspaces} />
         {session.worktree ? (

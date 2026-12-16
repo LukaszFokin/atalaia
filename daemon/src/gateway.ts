@@ -164,6 +164,9 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     if (url.pathname === '/api/pulls/refresh' && req.method === 'POST') {
       return sendJson(res, 200, await sessions.refreshPulls());
     }
+    if (url.pathname === '/api/usage' && req.method === 'GET') {
+      return sendJson(res, 200, await sessions.usageReport());
+    }
     if (url.pathname === '/api/settings' && req.method === 'GET') {
       return sendJson(res, 200, settings?.get() ?? DEFAULT_SETTINGS);
     }

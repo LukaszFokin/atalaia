@@ -27,6 +27,8 @@ export interface SessionInfo {
   conversations: Conversation[];
   /** Subagents and background commands its Claude has running now. */
   tasks: AgentTask[];
+  /** What its Claude conversations used: tokens and estimated cost at API prices. Null without any. */
+  usage: { tokens: number; cost: number } | null;
   /** Ended, with a Claude conversation it can reopen where it stopped (claude --resume). */
   resumable: boolean;
   /** Times its program was started here (1, then 2 after a resume…): a new run means a new terminal. */
@@ -258,6 +260,31 @@ export interface Notice {
   options?: string[];
   /** It takes a typed reply: an agent finished its turn, or asks something without options. */
   canReply?: boolean;
+}
+
+/** Tokens and estimated cost (dollars, at API prices) of one thing: a day, a model, a session. */
+export interface UsageRow {
+  key: string;
+  label: string;
+  tokens: number;
+  cost: number;
+}
+
+/** What Claude Code used in the last 30 days, from its transcripts. */
+export interface UsageReport {
+  totals: Record<'today' | 'week' | 'month', { tokens: number; cost: number }>;
+  /** Oldest first, one per day, days with nothing included. */
+  days: UsageRow[];
+  models: UsageRow[];
+  sessions: UsageRow[];
+  workspaces: UsageRow[];
+  /** Conversations that ran outside Atalaia, by project folder. */
+  outside: UsageRow[];
+  /** Tokens of models with no known price (left out of the cost). */
+  unpricedTokens: number;
+  /** The last usage limit Claude Code reported, if any in these days. */
+  limit: { at: number; text: string } | null;
+  updatedAt: number | null;
 }
 
 /** Your preferences, kept by the daemon so the app and every browser share them. */

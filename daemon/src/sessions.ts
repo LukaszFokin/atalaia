@@ -3,13 +3,14 @@ import { EventEmitter } from 'node:events';
 import { realpath, rm, stat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import type { AgentTask, Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
+import type { AgentTask, Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, UsageReport, Workspace } from '../../shared/src/protocol.ts';
 import { Changes, fallbackBaseline, takeBaseline, type Baseline, type Media } from './changes.ts';
 import { addWorktree, GitError, removeWorktree, repoInfo, slug } from './git.ts';
 import type { Store } from './store.ts';
 import { commandToRun } from './adapters.ts';
 import { assign, readClaudeAgents } from './claude-agents.ts';
 import { gitPlace, listPulls, matchPulls, remoteRepo, repoOfPull } from './pulls.ts';
+import { buildReport, UsageIndex } from './usage.ts';
 import { Transcripts } from './claude-transcripts.ts';
 import { Activity, findPrompt, lastMeaningfulLine, type ActivityEvent, type ActivityTiming, type ScreenPrompt } from './activity.ts';
 import { ControlClient } from './tmux/control.ts';
@@ -51,6 +52,7 @@ interface Live {
   /** The conversation of its own claude (not a background one), to resume after it ends. Kept in tmux. */
   resumeId: string | null;
   runs: number;
+  usage: { tokens: number; cost: number } | null;
   /** Subagents and background commands running now, in its Claude conversations. */
   tasks: AgentTask[];
   /** Your open pull requests from those branches. */
@@ -153,6 +155,32 @@ export class SessionManager extends EventEmitter {
     this.baselinesDir = opts.baselinesDir ?? null;
     this.gh = opts.gh === undefined ? 'gh' : opts.gh;
     this.transcripts = new Transcripts(opts.claudeProjects);
+    this.usage = new UsageIndex(opts.claudeProjects);
+  }
+
+  /** What Claude Code used, from its transcripts (refreshed by refreshUsage). */
+  readonly usage: UsageIndex;
+  private usageTimer: NodeJS.Timeout | null = null;
+
+  /** Read new replies in the transcripts and update each session's total. Every 20 s while running. */
+  async refreshUsage(): Promise<void> {
+    await this.usage.refresh();
+    let changed = false;
+    for (const live of this.sessions.values()) {
+      const u = live.claudeIds.length ? this.usage.total(live.claudeIds) : null;
+      if (u?.tokens !== live.usage?.tokens) {
+        live.usage = u && u.tokens ? u : null;
+        changed = true;
+      }
+    }
+    if (changed) this.emit('changed');
+  }
+
+  /** The last 30 days of use, with each session's conversations. */
+  async usageReport(): Promise<UsageReport> {
+    await this.refreshUsage();
+    const sessions = [...this.sessions.values()].map((l) => ({ id: l.info.id, name: l.info.name, workspaceId: l.meta.workspaceId, conversations: l.claudeIds }));
+    return buildReport(this.usage, sessions, this.workspaces());
   }
 
   // ---- workspaces (emit 'workspaces' when they change)
@@ -239,11 +267,14 @@ export class SessionManager extends EventEmitter {
       this.pullsTimer = setInterval(() => void this.readPulls(false), PULLS_LOOK_MS);
       void this.readPulls(false);
     }
+    this.usageTimer = setInterval(() => void this.refreshUsage().catch((err) => this.emit('error', err)), 20_000);
+    void this.refreshUsage().catch((err) => this.emit('error', err));
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     if (this.pullsTimer) clearInterval(this.pullsTimer);
+    if (this.usageTimer) clearInterval(this.usageTimer);
     for (const s of this.sessions.values()) {
       s.client?.close();
       s.changes?.close();
@@ -540,6 +571,7 @@ export class SessionManager extends EventEmitter {
       conversations: l.conversations,
       tasks: exited ? [] : l.tasks,
       resumable: exited && !!l.resumeId,
+      usage: l.usage,
       runs: l.runs,
       pulls: l.pulls,
       state: exited ? (l.info.exitCode ? 'failed' : 'done') : l.activity.state,
@@ -700,6 +732,7 @@ export class SessionManager extends EventEmitter {
       hookClaude: null,
       resumeId: null,
       runs: 1,
+      usage: null,
       tasks: [],
       pulls: [],
       panePid: null,

@@ -5,6 +5,7 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 
 ## Próxima versão
 
+- Uso: página com os tokens e o custo estimado (preço da API) das conversas do Claude nos últimos 30 dias, por dia, sessão, workspace, modelo e pasta; cada sessão mostra o seu no topo.
 - Responder pelo aviso do Mac (no app): as opções da pergunta viram botões no aviso, e quando o agente espera você dá para digitar a resposta ali mesmo, sem abrir a janela.
 - Configurações: tema claro, escuro ou igual ao Mac; fonte, tamanho e cursor do terminal; quais avisos aparecem e o som; e atalhos que você muda como quiser. Valem no app e no navegador ao mesmo tempo.
 - Retomar: uma sessão em que o Claude terminou ganha o botão Retomar, que abre o Claude de novo ali mesmo, na mesma conversa (claude --resume), com o mesmo comando.

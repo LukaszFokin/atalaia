@@ -582,6 +582,38 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 .link-button { border: 0; background: none; padding: 0; color: var(--run); font: inherit; cursor: pointer; }
 .link-button:hover { text-decoration: underline; }
 
+/* Uso */
+.usage-chip { flex: none; font-size: 12px; color: var(--text-2); background: var(--raised); border-radius: 999px; padding: 2px 9px; font-variant-numeric: tabular-nums; cursor: default; }
+.usage-note { font-size: 13px; }
+.usage-limit { margin: 0; padding: 10px 12px; border: 1px solid var(--wait-line); background: var(--wait-bg); color: var(--text); border-radius: 8px; font-size: 13px; }
+.usage-limit strong { color: var(--wait); margin-right: 6px; }
+.usage-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.usage-tile { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg-panel); }
+.usage-tile-label { font-size: 12px; color: var(--muted); }
+.usage-tile-value { font-size: 24px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.usage-tile .muted { font-size: 12px; }
+.usage-chart { margin: 0; padding: 14px 16px 10px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg-panel); }
+.usage-chart-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 10px; }
+.usage-chart-head .muted { font-weight: 400; font-variant-numeric: tabular-nums; }
+.usage-bars { height: 120px; display: flex; align-items: stretch; gap: 2px; border-bottom: 1px solid var(--line-2); }
+.usage-bar-slot { flex: 1; min-width: 0; display: flex; align-items: flex-end; border-radius: 4px 4px 0 0; }
+.usage-bar-slot.on { background: var(--hover); }
+.usage-bar { width: 100%; background: var(--run); border-radius: 4px 4px 0 0; opacity: .85; }
+.usage-bar-slot.on .usage-bar { opacity: 1; }
+.usage-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); padding-top: 6px; font-variant-numeric: tabular-nums; }
+.usage-api-note { margin: -16px 0 0; }
+.usage-tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px 28px; }
+.usage-ranked h2 { font-size: 13px; margin: 0 0 8px; color: var(--text); }
+.usage-ranked p { margin: 0; font-size: 13px; }
+.usage-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.usage-table td { padding: 7px 0; border-bottom: 1px solid var(--row-line); vertical-align: middle; }
+.usage-table td.num { text-align: right; white-space: nowrap; padding-left: 12px; font-variant-numeric: tabular-nums; width: 1%; }
+.usage-table tr.pick { cursor: pointer; }
+.usage-table tr.pick:hover td { background: var(--row-hover); }
+.usage-name { position: relative; max-width: 0; }
+.usage-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.usage-inline { display: block; height: 3px; margin-top: 4px; border-radius: 2px; background: var(--run); opacity: .7; min-width: 2px; }
+
 /* Light theme: the same parts, light. Chosen in Configurações (or following the Mac). */
 :root[data-theme='light'] {
   --bg: #f7f7f8;
