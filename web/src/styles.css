@@ -692,3 +692,31 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
   --swatch-ring: rgb(0 0 0 / 0.14);
   color-scheme: light;
 }
+
+/* Plan: limits and when they renew, the month's quota, the context of a session */
+.plan { padding: 14px 16px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg-panel); }
+.plan-meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 24px; }
+.plan-meter { display: flex; flex-direction: column; gap: 6px; min-width: 0; --level: var(--run); }
+.plan-meter.mid { --level: var(--wait); }
+.plan-meter.high { --level: var(--fail); }
+.plan-meter-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.plan-meter-pct { font-size: 22px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.plan-meter.high .plan-meter-pct { color: var(--fail); }
+.plan-bar { height: 6px; border-radius: 3px; background: var(--raised); overflow: hidden; }
+.plan-bar span { display: block; height: 100%; border-radius: 3px; background: var(--level); }
+.plan-meter-main { font-size: 13px; color: var(--text); }
+.plan-meter .muted { font-size: 12px; }
+.plan-empty { margin: 0; font-size: 13px; line-height: 1.6; }
+.plan .small-note { margin: 12px 0 0; }
+.link-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--run); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.plan-brief { margin-left: auto; display: flex; gap: 6px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plan-brief .mid { color: var(--wait); }
+.plan-brief .high { color: var(--fail); }
+.context-chip { display: inline-flex; align-items: center; gap: 6px; }
+.context-meter { width: 28px; height: 4px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
+.context-meter span { display: block; height: 100%; background: var(--muted); }
+.context-chip.mid .context-meter span { background: var(--wait); }
+.context-chip.high { color: var(--fail); }
+.context-chip.high .context-meter span { background: var(--fail); }
+.quota-field { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.quota-field .input { max-width: 140px; }

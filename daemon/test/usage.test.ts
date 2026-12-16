@@ -4,6 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildReport, costOf, UsageIndex } from '../src/usage.ts';
+import type { PlanStatus } from '../../shared/src/protocol.ts';
+
+const NO_PLAN: PlanStatus = { at: null, fiveHour: null, week: null, spend: null, quota: null };
 
 const reply = (id: string, model: string, at: string, usage: object, text = 'ok') =>
   JSON.stringify({ type: 'assistant', message: { model, id, type: 'message', role: 'assistant', content: [{ type: 'text', text }], usage }, cwd: '/Users/me/code/Loja', timestamp: at }) + '\n';
@@ -33,14 +36,14 @@ test('usage: replies summed once each, priced per model, per session and per day
     // Only what was added is read later.
     appendFileSync(join(dir, conv + '.jsonl'), reply('msg_3', 'claude-sonnet-5-5', today, { input_tokens: 0, output_tokens: 1e6 }));
     await index.refresh();
-    const report = buildReport(index, [{ id: 's1', name: 'Loja', workspaceId: null, conversations: [conv] }], []);
+    const report = buildReport(index, [{ id: 's1', name: 'Loja', workspaceId: null, conversations: [conv] }], [], NO_PLAN);
     assert.equal(report.sessions[0]!.label, 'Loja');
     assert.ok(Math.abs(report.totals.today.cost - (0.196 + 10)) < 1e-9);
     assert.equal(report.days.length, 30);
     assert.equal(report.days.at(-1)!.cost, report.totals.today.cost);
     assert.deepEqual(report.outside, []);
     // Outside Atalaia: grouped by the folder it ran in.
-    const other = buildReport(index, [], []);
+    const other = buildReport(index, [], [], NO_PLAN);
     assert.equal(other.outside[0]!.label, 'Loja');
   } finally {
     rmSync(root, { recursive: true, force: true });

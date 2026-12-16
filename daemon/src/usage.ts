@@ -6,7 +6,7 @@
 import { open, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import type { UsageReport, UsageRow } from '../../shared/src/protocol.ts';
+import type { PlanStatus, UsageReport, UsageRow } from '../../shared/src/protocol.ts';
 
 export interface Reply {
   at: number;
@@ -203,6 +203,20 @@ export class UsageIndex {
     for (const f of this.files.values()) for (const r of f.replies.values()) yield { ...r, conversation: f.conversation, project: f.project };
   }
 
+  /** Everything since a time (ms), every conversation on this Mac: tokens and estimated cost. */
+  since(from: number): { tokens: number; cost: number } {
+    let tokens = 0;
+    let cost = 0;
+    for (const f of this.files.values()) {
+      for (const r of f.replies.values()) {
+        if (r.at < from) continue;
+        tokens += tokensOf(r);
+        cost += costOf(r) ?? 0;
+      }
+    }
+    return { tokens, cost };
+  }
+
   /** The total of some conversations (a session's): tokens and estimated cost. */
   total(conversations: Iterable<string>): { tokens: number; cost: number } {
     const want = new Set(conversations);
@@ -238,6 +252,7 @@ export function buildReport(
   index: UsageIndex,
   sessions: { id: string; name: string; workspaceId: string | null; conversations: string[] }[],
   workspaces: { id: string; name: string }[],
+  plan: PlanStatus,
   now = Date.now(),
 ): UsageReport {
   const midnight = new Date(now);
@@ -293,6 +308,7 @@ export function buildReport(
     outside: sorted(outside).slice(0, 20),
     unpricedTokens: unpriced,
     limit: index.limit,
+    plan,
     updatedAt: index.readyAt || null,
   };
 }

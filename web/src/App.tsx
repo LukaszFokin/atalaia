@@ -5,7 +5,7 @@ import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
 import { SettingsDialog, type Section } from './Settings.tsx';
 import { useSettings } from './prefs.ts';
-import { UsageChip, UsageView } from './Usage.tsx';
+import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
 import { leaves, loadLayout, MAX_PANES, movePane, neighbour, place, rects, saveLayout, spotAt, unplace, type Dir, type Layout, type Spot } from './layout.ts';
 
 type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' } | { kind: 'pulls' } | { kind: 'usage' };
@@ -294,6 +294,7 @@ export function App() {
         </button>
         <button className={'nav-item' + (effective.kind === 'usage' ? ' active' : '')} onClick={() => setView({ kind: 'usage' })} title="Tokens e custo estimado das conversas do Claude">
           <span>Uso</span>
+          <PlanBrief />
         </button>
         <div className="sidebar-actions">
           <button className="btn primary" onClick={() => setView({ kind: 'new' })} title={`Lançador (${MOD}N)`}>
@@ -395,7 +396,7 @@ export function App() {
           />
         )}
         {effective.kind === 'pulls' && <PullsView sessions={all} workspaces={workspaces} now={now} onOpen={open} />}
-        {effective.kind === 'usage' && <UsageView onOpen={open} />}
+        {effective.kind === 'usage' && <UsageView onOpen={open} onSettings={() => setSettingsAt('plan')} />}
         {effective.kind === 'new' && (
           <NewSession
             workspaces={workspaces}
@@ -1532,6 +1533,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
         {session.kind !== 'shell' && <span className={'pill ' + session.state}>{stateLabel(session)}</span>}
         <span className="muted mono cmd" title={session.command}>{programLabel(session)}</span>
         <UsageChip session={session} />
+        <ContextChip session={session} />
         <span className="spacer" />
         <WorkspacePicker session={session} workspace={workspace} workspaces={workspaces} />
         {session.worktree ? (

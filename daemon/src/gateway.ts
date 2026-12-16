@@ -1,5 +1,5 @@
 import type { SettingsStore } from './settings.ts';
-import { DEFAULT_SETTINGS, type Settings } from '../../shared/src/protocol.ts';
+import { DEFAULT_SETTINGS, type PlanStatus, type Settings } from '../../shared/src/protocol.ts';
 import type { Updates } from './updates.ts';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -281,6 +281,9 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     const pushSettings = (s: Settings) => send({ t: 'settings', settings: s });
     pushSettings(settings?.get() ?? DEFAULT_SETTINGS);
     settings?.on('changed', pushSettings);
+    const pushPlan = (plan: PlanStatus) => send({ t: 'plan', plan });
+    pushPlan(sessions.plan());
+    sessions.on('plan', pushPlan);
     ws.on('message', (raw, isBinary) => {
       if (isBinary) return;
       let msg: EventsClientMessage;
@@ -299,6 +302,7 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       sessions.off('workspaces', pushWorkspaces);
       updates?.off('changed', pushUpdate);
       settings?.off('changed', pushSettings);
+      sessions.off('plan', pushPlan);
       notifier.removePage(show);
     });
   }

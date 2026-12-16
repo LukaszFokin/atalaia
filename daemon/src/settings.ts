@@ -35,8 +35,18 @@ export function cleanSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS): 
       failed: bool(notices.failed, base.notices.failed),
       pull: bool(notices.pull, base.notices.pull),
     },
+    quota: {
+      usd: r.quota && typeof r.quota === 'object' && 'usd' in r.quota ? quotaUsd((r.quota as { usd: unknown }).usd, base.quota.usd) : base.quota.usd,
+      day: Math.round(clamp((r.quota as { day?: unknown } | undefined)?.day, 1, 28, base.quota.day)),
+    },
     keys,
   };
+}
+
+/** A quota in dollars; null or 0 means none. */
+function quotaUsd(v: unknown, d: number | null): number | null {
+  if (v === null || v === 0) return null;
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(Math.min(v, 1e7) * 100) / 100 : d;
 }
 
 /** Preferences in a JSON file. Emits 'changed' with the new settings. */
@@ -63,7 +73,7 @@ export class SettingsStore extends EventEmitter {
   /** Change some of them; what is not given stays. */
   update(patch: unknown): Settings {
     const p = (patch && typeof patch === 'object' ? patch : {}) as Record<string, unknown>;
-    const merged = { ...this.current, ...p, notices: { ...this.current.notices, ...((p.notices as object) ?? {}) } };
+    const merged = { ...this.current, ...p, notices: { ...this.current.notices, ...((p.notices as object) ?? {}) }, quota: { ...this.current.quota, ...((p.quota as object) ?? {}) } };
     this.current = cleanSettings(merged, this.current);
     const tmp = this.file + '.tmp';
     writeFileSync(tmp, JSON.stringify(this.current, null, 2) + '\n', { mode: 0o600 });

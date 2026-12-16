@@ -10,7 +10,7 @@ import { SessionManager } from './sessions.ts';
 import { Store } from './store.ts';
 import { SettingsStore } from './settings.ts';
 import { Updates } from './updates.ts';
-import type { UpdateInfo } from '../../shared/src/protocol.ts';
+import type { Settings, UpdateInfo } from '../../shared/src/protocol.ts';
 
 const cfg = loadConfig();
 // The hook script calls tmux by full path: Claude may run hooks with a PATH that lacks Homebrew.
@@ -29,8 +29,10 @@ if (!tmuxPath) {
 }
 const claudeSettings = installClaudeAdapter(cfg.home, tmuxPath);
 const store = new Store(join(cfg.home, 'torre.db'));
-const sessions = new SessionManager(cfg.tmux, { claudeSettings, store, worktreesDir: join(cfg.home, 'worktrees'), baselinesDir: join(cfg.home, 'baselines'), gh: process.env.TORRE_GH === 'off' ? null : process.env.TORRE_GH || 'gh' });
+const sessions = new SessionManager(cfg.tmux, { claudeSettings, limitsFile: join(cfg.home, 'limits.json'), store, worktreesDir: join(cfg.home, 'worktrees'), baselinesDir: join(cfg.home, 'baselines'), gh: process.env.TORRE_GH === 'off' ? null : process.env.TORRE_GH || 'gh' });
 const settings = new SettingsStore(join(cfg.home, 'settings.json'));
+sessions.setQuota(settings.get().quota);
+settings.on('changed', (s: Settings) => sessions.setQuota(s.quota));
 const sounds = cfg.sound ? writeSounds(join(cfg.home, 'sounds')) : null;
 const notifier = new Notifier(cfg.notify, { sound: sounds ? (n) => playFile(sounds[n.kind]) : undefined, prefs: () => settings.get() });
 sessions.on('error', (err) => console.error('[atalaia] erro:', err));

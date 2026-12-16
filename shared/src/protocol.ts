@@ -31,6 +31,8 @@ export interface SessionInfo {
   queue: QueuedMessage[];
   /** What its Claude conversations used: tokens and estimated cost at API prices. Null without any. */
   usage: { tokens: number; cost: number } | null;
+  /** How full Claude's context is, as its status line last said (sessions Atalaia started Claude in). */
+  context: { percent: number; used: number | null; size: number | null; at: number } | null;
   /** Ended, with a Claude conversation it can reopen where it stopped (claude --resume). */
   resumable: boolean;
   /** Times its program was started here (1, then 2 after a resume…): a new run means a new terminal. */
@@ -305,7 +307,32 @@ export interface UsageReport {
   unpricedTokens: number;
   /** The last usage limit Claude Code reported, if any in these days. */
   limit: { at: number; text: string } | null;
+  plan: PlanStatus;
   updatedAt: number | null;
+}
+
+/** One of the plan's usage windows (5 hours, 7 days), as Claude Code last reported it. */
+export interface PlanWindow {
+  /** 0–100. */
+  percent: number;
+  /** When it renews (ms); null once that time has passed and Claude has not reported the new window yet. */
+  resetsAt: number | null;
+  /** What Claude used on this Mac since the window began (all conversations, estimated at API prices). */
+  tokens: number;
+  cost: number;
+}
+
+/** Where you stand against your plan's limits. Each Mac has its own: its own account and plan. */
+export interface PlanStatus {
+  /** When Claude Code last reported the limits, in a session Atalaia started; null if never. */
+  at: number | null;
+  /** Pro and Max plans: the 5-hour and weekly windows. */
+  fiveHour: PlanWindow | null;
+  week: PlanWindow | null;
+  /** A spend limit your company's Claude gateway sets. */
+  spend: { percent: number; resetsAt: number | null; usedUsd: number | null; limitUsd: number | null; period: string | null } | null;
+  /** The monthly quota you set in Settings, against the estimated cost since it renewed. */
+  quota: { usd: number; spent: number; tokens: number; since: number; renews: number } | null;
 }
 
 /** Your preferences, kept by the daemon so the app and every browser share them. */
@@ -322,6 +349,8 @@ export interface Settings {
   sound: boolean;
   /** Which notices to show: someone waits for you, a turn ended, a session stopped or ended, one failed. */
   notices: Record<'waiting' | 'turn' | 'done' | 'failed' | 'pull', boolean>;
+  /** A monthly quota in dollars (Enterprise plans), renewing on that day of the month. null: none. */
+  quota: { usd: number | null; day: number };
   /** Shortcuts you changed: action id → key combo ("alt+KeyT", "meta+shift+KeyD"). The rest keep their default. */
   keys: Record<string, string>;
 }
@@ -335,6 +364,7 @@ export const DEFAULT_SETTINGS: Settings = {
   scrollback: 5000,
   sound: true,
   notices: { waiting: true, turn: true, done: true, failed: true, pull: true },
+  quota: { usd: null, day: 1 },
   keys: {},
 };
 
@@ -346,7 +376,9 @@ export type EventsServerMessage =
   /** Whether a newer release exists; sent on connect and whenever that changes. */
   | { t: 'update'; update: UpdateInfo }
   /** Sent on connect and whenever they change (on this page or another). */
-  | { t: 'settings'; settings: Settings };
+  | { t: 'settings'; settings: Settings }
+  /** Sent on connect and whenever it changes. */
+  | { t: 'plan'; plan: PlanStatus };
 
 /** Messages the browser sends on /ws/events. */
 export type EventsClientMessage =

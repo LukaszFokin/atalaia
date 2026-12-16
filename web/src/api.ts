@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getSettings, setSettings } from './prefs.ts';
+import { setPlan } from './plan.ts';
 import type {
   BranchesResponse,
   QueuedMessage,
@@ -198,6 +199,7 @@ export function useSessions(onOpen: (id: string) => void): {
         else if (msg.t === 'notify') show(msg);
         else if (msg.t === 'update') setUpdate(msg.update);
         else if (msg.t === 'settings') setSettings(msg.settings);
+        else if (msg.t === 'plan') setPlan(msg.plan);
       };
       ws.onclose = () => {
         if (stopped) return;

@@ -4,11 +4,12 @@ import { api, type NotifyPermission } from './api.ts';
 import { browserTakes, comboFor, comboLabel, comboOf, IN_APP, KEY_DEFS, setRecording } from './keys.ts';
 import { useSettings } from './prefs.ts';
 
-export type Section = 'look' | 'terminal' | 'notices' | 'keys';
+export type Section = 'look' | 'terminal' | 'notices' | 'plan' | 'keys';
 const SECTIONS: [Section, string][] = [
   ['look', 'Aparência'],
   ['terminal', 'Terminal'],
   ['notices', 'Avisos'],
+  ['plan', 'Plano'],
   ['keys', 'Atalhos'],
 ];
 
@@ -70,6 +71,7 @@ export function SettingsDialog({ start = 'look', onClose, permission, askPermiss
             {section === 'look' && <Look s={s} save={save} />}
             {section === 'terminal' && <TerminalPrefs s={s} save={save} />}
             {section === 'notices' && <Notices s={s} save={save} permission={permission} askPermission={askPermission} />}
+            {section === 'plan' && <Plan s={s} save={save} />}
             {section === 'keys' && <Keys s={s} save={save} />}
             {error && <p className="settings-error">{error}</p>}
           </div>
@@ -179,6 +181,50 @@ function TerminalPrefs({ s, save }: Props) {
         <br />
         <span className="sample-ok">✓</span> 42 testes passaram em 1,8 s
       </div>
+    </>
+  );
+}
+
+function Plan({ s, save }: Props) {
+  const [text, setText] = useState(s.quota.usd === null ? '' : String(s.quota.usd).replace('.', ','));
+  useEffect(() => setText(s.quota.usd === null ? '' : String(s.quota.usd).replace('.', ',')), [s.quota.usd]);
+  const commit = () => {
+    const t = text.trim().replace(/\./g, '').replace(',', '.');
+    const usd = t === '' ? null : Number(t);
+    if (usd !== null && !(usd > 0)) return setText(s.quota.usd === null ? '' : String(s.quota.usd).replace('.', ','));
+    if (usd !== s.quota.usd) save({ quota: { ...s.quota, usd } });
+  };
+  return (
+    <>
+      <p className="set-intro muted">
+        Nos planos Pro e Max, o Claude informa sozinho os limites de 5 horas e da semana, e o Atalaia mostra quando cada um renova. No Enterprise com cota em dólares por mês, ele não informa:
+        diga a cota aqui e o Atalaia compara com o custo estimado das conversas deste Mac.
+      </p>
+      <Row label="Cota mensal" hint="Em dólares. Vazio: sem cota.">
+        <label className="quota-field">
+          <span>US$</span>
+          <input
+            type="text"
+            className="input"
+            inputMode="decimal"
+            placeholder="sem cota"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
+            aria-label="Cota mensal em dólares"
+          />
+        </label>
+      </Row>
+      <Row label="Renova no dia" hint="Dia do mês em que a cota começa de novo.">
+        <select className="input narrow" value={s.quota.day} onChange={(e) => save({ quota: { ...s.quota, day: Number(e.target.value) } })} aria-label="Dia em que a cota renova">
+          {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+      </Row>
     </>
   );
 }

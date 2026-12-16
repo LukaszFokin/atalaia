@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { realpath, rm, stat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import type { AgentTask, Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, UsageReport, Workspace, BranchesResponse, QueuedMessage } from '../../shared/src/protocol.ts';
+import type { AgentTask, Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, UsageReport, Workspace, BranchesResponse, QueuedMessage, PlanStatus, Settings } from '../../shared/src/protocol.ts';
 import { Changes, fallbackBaseline, takeBaseline, type Baseline, type Media } from './changes.ts';
 import { addWorktree, branches, CheckedOutError, GitError, removeWorktree, repoInfo, slug } from './git.ts';
 import type { Store } from './store.ts';
@@ -12,6 +12,7 @@ import { commandToRun } from './adapters.ts';
 import { assign, readClaudeAgents } from './claude-agents.ts';
 import { gitPlace, listPulls, matchPulls, pullNews, remoteRepo, repoOfPull } from './pulls.ts';
 import { buildReport, UsageIndex } from './usage.ts';
+import { planStatus, readLimits } from './plan.ts';
 import { Transcripts } from './claude-transcripts.ts';
 import { Activity, findPrompt, lastMeaningfulLine, type ActivityEvent, type ActivityTiming, type ScreenPrompt } from './activity.ts';
 import { ControlClient } from './tmux/control.ts';
@@ -54,6 +55,9 @@ interface Live {
   resumeId: string | null;
   runs: number;
   usage: { tokens: number; cost: number } | null;
+  /** The context's size, from the status line Atalaia gives Claude (raw @torre_status, and read). */
+  statusRaw: string;
+  context: SessionInfo['context'];
   /** Messages for the agent, sent one per finished turn. */
   queue: QueuedMessage[];
   /** When the last queued message went: the agent has it, and the next waits for its turn to end. */
@@ -149,6 +153,8 @@ export class SessionManager extends EventEmitter {
       gh?: string | null;
       /** Where Claude Code keeps its conversations (default ~/.claude/projects). */
       claudeProjects?: string;
+      /** Where Atalaia's status line writes the plan's limits. */
+      limitsFile?: string | null;
     } = {},
   ) {
     super();
@@ -161,6 +167,51 @@ export class SessionManager extends EventEmitter {
     this.gh = opts.gh === undefined ? 'gh' : opts.gh;
     this.transcripts = new Transcripts(opts.claudeProjects);
     this.usage = new UsageIndex(opts.claudeProjects);
+    this.limitsFile = opts.limitsFile ?? null;
+  }
+
+  // ---- the plan's limits (emit 'plan' when they change)
+
+  private readonly limitsFile: string | null;
+  private limitsMtime = 0;
+  private quota: Settings['quota'] = { usd: null, day: 1 };
+  private planNow: PlanStatus | null = null;
+  private planKey = '';
+
+  /** The monthly quota you set (Settings), counted against the estimated cost. */
+  setQuota(quota: Settings['quota']): void {
+    this.quota = quota;
+    this.updatePlan();
+  }
+
+  plan(): PlanStatus {
+    return this.planNow ?? this.updatePlan();
+  }
+
+  private updatePlan(): PlanStatus {
+    const raw = this.limitsFile ? readLimits(this.limitsFile) : null;
+    const plan = planStatus(raw, this.quota, (from) => this.usage.since(from));
+    this.planNow = plan;
+    const key = JSON.stringify(plan);
+    if (key !== this.planKey) {
+      this.planKey = key;
+      this.emit('plan', plan);
+    }
+    return plan;
+  }
+
+  /** Read the limits again when the status line wrote new ones, or a window renewed. */
+  private checkPlan(): void {
+    let mtime = 0;
+    try {
+      mtime = this.limitsFile ? statSync(this.limitsFile).mtimeMs : 0;
+    } catch {}
+    const p = this.planNow;
+    const renewed = !!p && [p.fiveHour, p.week].some((w) => w?.resetsAt && w.resetsAt <= Date.now());
+    if (mtime !== this.limitsMtime || renewed || !p) {
+      this.limitsMtime = mtime;
+      this.updatePlan();
+    }
   }
 
   /** What Claude Code used, from its transcripts (refreshed by refreshUsage). */
@@ -179,13 +230,14 @@ export class SessionManager extends EventEmitter {
       }
     }
     if (changed) this.emit('changed');
+    this.updatePlan();
   }
 
   /** The last 30 days of use, with each session's conversations. */
   async usageReport(): Promise<UsageReport> {
     await this.refreshUsage();
     const sessions = [...this.sessions.values()].map((l) => ({ id: l.info.id, name: l.info.name, workspaceId: l.meta.workspaceId, conversations: l.claudeIds }));
-    return buildReport(this.usage, sessions, this.workspaces());
+    return buildReport(this.usage, sessions, this.workspaces(), this.plan());
   }
 
   // ---- workspaces (emit 'workspaces' when they change)
@@ -268,7 +320,10 @@ export class SessionManager extends EventEmitter {
     }
     await this.poll();
     this.loaded = true;
-    this.timer = setInterval(() => void this.poll(), pollMs);
+    this.timer = setInterval(() => {
+      void this.poll();
+      this.checkPlan();
+    }, pollMs);
     if (this.gh) {
       this.pullsTimer = setInterval(() => void this.readPulls(false), PULLS_LOOK_MS);
       void this.readPulls(false);
@@ -582,6 +637,7 @@ export class SessionManager extends EventEmitter {
       tasks: exited ? [] : l.tasks,
       resumable: exited && !!l.resumeId,
       usage: l.usage,
+      context: l.agent === 'claude' && !exited ? l.context : null,
       queue: l.queue,
       runs: l.runs,
       pulls: l.pulls,
@@ -812,6 +868,8 @@ export class SessionManager extends EventEmitter {
       resumeId: null,
       runs: 1,
       usage: null,
+      statusRaw: '',
+      context: null,
       queue: this.store?.queued(info.id) ?? [],
       queueSentAt: 0,
       tasks: [],
@@ -1110,7 +1168,7 @@ export class SessionManager extends EventEmitter {
     try {
       let out = '';
       try {
-        out = await tmux(this.tmuxOpts, ['list-panes', '-a', '-F', ['#{session_name}', '#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', '#{pane_dead_time}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_title}', '#{pane_pid}', '#{@torre_hook}', '#{@torre_claude}', '#{@torre_resume}'].join(SEP)]);
+        out = await tmux(this.tmuxOpts, ['list-panes', '-a', '-F', ['#{session_name}', '#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', '#{pane_dead_time}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_title}', '#{pane_pid}', '#{@torre_hook}', '#{@torre_claude}', '#{@torre_resume}', '#{@torre_status}'].join(SEP)]);
       } catch (err) {
         if (!isNoServer(err)) throw err;
       }
@@ -1120,7 +1178,7 @@ export class SessionManager extends EventEmitter {
       const now = Date.now();
       let changed = false;
       for (const line of out.split('\n')) {
-        const [id, pane, dead, code, deadTime, path, current, paneTitle, panePid, hook, claudeIds, resumeId] = line.split(SEP);
+        const [id, pane, dead, code, deadTime, path, current, paneTitle, panePid, hook, claudeIds, resumeId, status] = line.split(SEP);
         const live = id ? this.sessions.get(id) : undefined;
         if (!live || seen.has(live.info.id)) continue;
         seen.add(live.info.id);
@@ -1130,6 +1188,11 @@ export class SessionManager extends EventEmitter {
         const kept = claudeIds ? claudeIds.split(' ').filter(Boolean) : [];
         live.claudeIds = [...kept, ...live.claudeIds.filter((x) => !kept.includes(x))].slice(-40);
         if (resumeId && !live.resumeId) live.resumeId = resumeId;
+        if ((status ?? '') !== live.statusRaw) {
+          live.statusRaw = status ?? '';
+          live.context = contextOf(live.statusRaw);
+          changed = true;
+        }
         if (hook && live.info.status === 'running' && this.applyHook(live, hook)) changed = true;
         if (path && dead !== '1' && path !== live.info.folder) {
           live.info.folder = path;
@@ -1232,4 +1295,20 @@ export function expandHome(p: string): string {
 
 function clamp(n: number, lo: number, hi: number): number {
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : lo;
+}
+
+/** How full Claude's context is, from what Atalaia's status line noted ({p, u, w, t}). */
+export function contextOf(raw: string): SessionInfo['context'] {
+  if (!raw) return null;
+  try {
+    const s = JSON.parse(raw) as { p?: unknown; u?: unknown; w?: unknown; t?: unknown };
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+    const used = n(s.u);
+    const size = n(s.w);
+    const percent = n(s.p) ?? (used !== null && size ? (used * 100) / size : null);
+    if (percent === null) return null;
+    return { percent: Math.min(100, percent), used, size, at: n(s.t) ?? Date.now() };
+  } catch {
+    return null;
+  }
 }
