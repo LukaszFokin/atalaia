@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { BranchesResponse, FileChange, FileDiff, FilesResponse, FolderInfo, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
 import { api, OPEN_UPDATE, useNow, useSessions, type NotifyPermission } from './api.ts';
 import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
@@ -1297,7 +1298,9 @@ function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () => void
   const update = () => {
     (window as { webkit?: { messageHandlers: { atalaia: { postMessage: (m: unknown) => void } } } }).webkit?.messageHandlers.atalaia.postMessage({ t: 'update', version: `v${info.latest}` });
   };
-  return (
+  // On the body, not in the sidebar's foot where its button lives: that foot's styles (small, muted
+  // buttons) would leak into the dialog's own.
+  return createPortal(
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="dialog update-dialog" role="dialog" aria-modal="true" aria-labelledby="upd-title">
         {info.latest ? (
@@ -1341,7 +1344,8 @@ function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () => void
           </>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
