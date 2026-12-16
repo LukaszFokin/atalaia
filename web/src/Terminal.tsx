@@ -6,6 +6,7 @@ import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState } from 'react';
 import type { TermClientMessage, TermServerMessage } from '../../shared/src/protocol.ts';
 import { api, wsUrl } from './api.ts';
+import { editingInput } from './editing.ts';
 import { isAppShortcut } from './keys.ts';
 import { effectiveTheme, getSettings, subscribeSettings } from './prefs.ts';
 import type { ILink, ITheme } from '@xterm/xterm';
@@ -194,6 +195,15 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
     // Torre's own shortcuts (⌥T, ⌘K…) are handled by the page; the terminal must not type them.
     term.attachCustomKeyEventHandler((e) => {
       if (isAppShortcut(e)) return false;
+      const edit = editingInput(e);
+      if (edit !== null) {
+        // preventDefault: no navegador, ⌘← volta a página e ⌘⌫ apagaria o textarea escondido.
+        if (e.type === 'keydown') {
+          e.preventDefault();
+          sendRef.current({ t: 'input', data: edit });
+        }
+        return false;
+      }
       // Shift+Enter: a new line in the prompt instead of sending it. Claude Code (and other agents)
       // read Ctrl+J as "new line" in any terminal; a shell reads it as Enter, as Terminal does.
       if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {

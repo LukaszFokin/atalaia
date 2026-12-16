@@ -147,6 +147,8 @@ export function shortcuts(keys: Record<string, string>): [string, string][] {
     ['⌥↑  ⌥↓', 'Na barra lateral: subir / descer a sessão'],
     ['Arrastar o título', 'Terminal dividido: no meio de outro, trocam de lugar; perto da borda, vai para aquele lado'],
     ['⇧Enter', 'Nova linha no prompt do agente'],
+    ['⌘⌫  ⌥⌫', 'Apagar até o começo da linha / a palavra anterior'],
+    ['⌘← ⌘→  ⌥← ⌥→', 'Ir ao começo ou fim da linha / pular palavra'],
     ['Clique no link', 'Abrir no navegador'],
     ['⌘C  ⌘V', 'Copiar a seleção / colar'],
   ];
