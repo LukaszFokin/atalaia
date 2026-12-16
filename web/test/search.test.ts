@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { SessionInfo, Workspace } from '../../shared/src/protocol.ts';
-import { searchSessions } from '../src/search.ts';
+import type { PastSession, SessionInfo, Workspace } from '../../shared/src/protocol.ts';
+import { searchPast, searchSessions } from '../src/search.ts';
 
 const session = (id: string, over: Partial<SessionInfo> = {}) =>
   ({ id, name: id, agent: null, command: '', cwd: '/Users/eu/x', folder: '/Users/eu/x', worktree: null, workspaceId: null, pulls: [], ...over }) as SessionInfo;
@@ -33,4 +33,20 @@ test('cada termo precisa aparecer em algum lugar, sem ligar para maiúscula ou a
 test('quem começa com o termo vem antes, depois quem tem no nome, depois o resto', () => {
   assert.deepEqual(ids('webhook'), ['d', 'a']);
   assert.deepEqual(ids('eu'), ['a', 'b', 'c', 'd']); // só na pasta: mantém a ordem
+});
+
+const past = (id: string, over: Partial<PastSession> = {}): PastSession => ({
+  id, name: id, cwd: '/Users/eu/x', command: '', agent: null, workspaceId: null, branch: null, createdAt: 0, removedAt: 0, resumable: false, ...over,
+});
+
+test('sessões anteriores: mesmos campos e mesma ordem', () => {
+  const old = [
+    past('p1', { name: 'Migração do banco', agent: 'claude', command: 'claude', resumable: true }),
+    past('p2', { name: 'Build', command: 'npm run build', workspaceId: 'w1', branch: 'feat/migracao' }),
+  ];
+  const pids = (q: string) => searchPast(old, ws, q).map((p) => p.id);
+  assert.deepEqual(pids(''), ['p1', 'p2']);
+  assert.deepEqual(pids('migracao'), ['p1', 'p2']); // nome antes de branch
+  assert.deepEqual(pids('pagamentos build'), ['p2']);
+  assert.deepEqual(pids('claude'), ['p1']);
 });

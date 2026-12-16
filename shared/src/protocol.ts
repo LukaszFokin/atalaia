@@ -65,6 +65,24 @@ export interface SessionInfo {
   worktree: { path: string; branch: string } | null;
 }
 
+/** A session you removed, that can be brought back (GET /api/sessions/past, POST /api/sessions/:id/restore). */
+export interface PastSession {
+  id: string;
+  /** The name it showed when it went. */
+  name: string;
+  cwd: string;
+  command: string;
+  /** The agent that ran in it, if any. */
+  agent: string | null;
+  workspaceId: string | null;
+  /** The worktree's branch, when it ran in one. */
+  branch: string | null;
+  createdAt: number;
+  removedAt: number;
+  /** It had a Claude conversation: bringing it back reopens it where it stopped (claude --resume). */
+  resumable: boolean;
+}
+
 /** A version's part of CHANGELOG.md. */
 export interface ReleaseNote {
   version: string;
@@ -385,6 +403,8 @@ export const DEFAULT_SETTINGS: Settings = {
 export type EventsServerMessage =
   | { t: 'sessions'; sessions: SessionInfo[] }
   | { t: 'workspaces'; workspaces: Workspace[]; recentFolders: string[] }
+  /** Sessions you removed, newest first; sent on connect and whenever one is removed or brought back. */
+  | { t: 'past'; sessions: PastSession[] }
   | ({ t: 'notify' } & Notice)
   /** Whether a newer release exists; sent on connect and whenever that changes. */
   | { t: 'update'; update: UpdateInfo }

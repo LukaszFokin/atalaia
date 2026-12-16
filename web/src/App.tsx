@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { BranchesResponse, ModelAgent, FileChange, FileDiff, FilesResponse, FolderInfo, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
+import type { BranchesResponse, ModelAgent, FileChange, FileDiff, FilesResponse, FolderInfo, PastSession, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
 import { api, OPEN_UPDATE, useNow, useSessions, type NotifyPermission } from './api.ts';
 import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
 import { SettingsDialog, type Section } from './Settings.tsx';
 import { useSettings } from './prefs.ts';
 import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
-import { searchSessions } from './search.ts';
+import { searchPast, searchSessions } from './search.ts';
 import { leaves, loadLayout, MAX_PANES, movePane, neighbour, place, rects, saveLayout, spotAt, unplace, type Dir, type Layout, type Spot } from './layout.ts';
 
 type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' } | { kind: 'pulls' } | { kind: 'usage' };
@@ -55,12 +55,15 @@ export function App() {
     setLayout((l) => place(l, id, split));
     setView({ kind: 'session' });
   };
-  const { sessions: all, workspaces, recentFolders, connection, permission, askPermission, update, setUpdate } = useSessions(open);
+  const { sessions: all, workspaces, recentFolders, past, connection, permission, askPermission, update, setUpdate } = useSessions(open);
   const now = useNow();
   /** Workspace shown in the overview; null shows every session. */
   const [filter, setFilter] = useState<string | null>(null);
   const filterWs = workspaces.find((w) => w.id === filter) ?? null;
   const sessions = filterWs ? all.filter((s) => s.workspaceId === filterWs.id) : all;
+  /** Bring back a removed session and open it (beside the focused pane, if asked and there is one). */
+  const restore = (id: string, beside = false) =>
+    api.restore(id).then((s) => open(s.id, beside && effective.kind === 'session' ? 'v' : null));
 
   const byId = new Map(all.map((s) => [s.id, s]));
   const paneIds = leaves(layout.root);
@@ -418,6 +421,9 @@ export function App() {
             workspaces={workspaces}
             filter={filterWs}
             setFilter={setFilter}
+            past={filterWs ? past.filter((p) => p.workspaceId === filterWs.id) : past}
+            onRestore={(id) => restore(id)}
+            onSearch={() => setSearching(true)}
           />
         )}
         {effective.kind === 'pulls' && <PullsView sessions={all} workspaces={workspaces} now={now} onOpen={open} />}
@@ -453,7 +459,11 @@ export function App() {
       {searching && (
         <SessionSearch
           sessions={order}
+          past={past}
           workspaces={workspaces}
+          onRestore={(id, beside) =>
+            restore(id, beside).then(() => setSearching(false))
+          }
           onClose={() => setSearching(false)}
           onOpen={(id, beside) => {
             setSearching(false);
@@ -581,14 +591,22 @@ interface OverviewProps {
   workspaces: Workspace[];
   filter: Workspace | null;
   setFilter: (id: string | null) => void;
+  /** Sessions you removed, newest first (of the workspace shown). */
+  past: PastSession[];
+  onRestore: (id: string) => Promise<void>;
+  onSearch: () => void;
 }
 
-function Overview({ sessions, now, onOpen, onNew, permission, askPermission, workspaces, filter, setFilter }: OverviewProps) {
+/** How many removed sessions the overview lists; ⌘K finds the rest. */
+const PAST_SHOWN = 5;
+
+function Overview({ sessions, now, onOpen, onNew, permission, askPermission, workspaces, filter, setFilter, past, onRestore, onSearch }: OverviewProps) {
   // Most urgent first: asking for you, then failures, then the rest; newest change first within each.
   const rank = (s: SessionInfo) => (s.state === 'waiting' ? 0 : s.state === 'failed' ? 1 : 2);
   const needs = sessions.filter(needsYou).sort((a, b) => rank(a) - rank(b) || b.stateSince - a.stateSince);
   const rest = sessions.filter((s) => !needsYou(s));
   const wsOf = (s: SessionInfo) => workspaces.find((w) => w.id === s.workspaceId) ?? null;
+  const pastSection = past.length > 0 && <PastSection past={past} now={now} workspaces={filter ? [] : workspaces} onRestore={onRestore} onSearch={onSearch} />;
 
   return (
     <div className="overview">
@@ -696,9 +714,64 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
             .map((g) => (
               <WorkspaceSection key={g.ws?.id ?? 'none'} ws={g.ws} label={workspaces.length ? 'Sem workspace' : 'Sessões'} items={g.items} now={now} onOpen={onOpen} />
             ))}
+          {pastSection}
         </div>
       )}
+      {sessions.length === 0 && past.length > 0 && <div className="past-alone">{pastSection}</div>}
     </div>
+  );
+}
+
+/** The sessions you removed last, to bring one back: its folder, command and Claude conversation. */
+function PastSection({ past, now, workspaces, onRestore, onSearch }: {
+  past: PastSession[];
+  now: number;
+  workspaces: Workspace[];
+  onRestore: (id: string) => Promise<void>;
+  onSearch: () => void;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const wsById = new Map(workspaces.map((w) => [w.id, w]));
+  const restore = (id: string) => {
+    setBusy(id);
+    onRestore(id).catch((err: Error) => {
+      setBusy(null);
+      toast(err.message, 'error');
+    });
+  };
+  return (
+    <section className="past" aria-labelledby="sec-past">
+      <h2 id="sec-past" className="section-title">
+        Anteriores <span className="count">{past.length}</span>
+        <span className="spacer" />
+        {past.length > PAST_SHOWN && (
+          <button className="link" onClick={onSearch} title="⌘K">
+            Buscar entre todas
+          </button>
+        )}
+      </h2>
+      <ul className="past-list">
+        {past.slice(0, PAST_SHOWN).map((p) => {
+          const ws = p.workspaceId ? wsById.get(p.workspaceId) : undefined;
+          return (
+            <li key={p.id} className="past-row">
+              <span className="past-name">{p.name}</span>
+              {ws && <WsTag ws={ws} />}
+              <span className="muted past-where">{pastWhere(p)}</span>
+              <span className="muted time">removida {ago(now, p.removedAt)}</span>
+              <button
+                className="btn"
+                disabled={busy !== null}
+                onClick={() => restore(p.id)}
+                title={p.resumable ? 'Abre de novo na mesma pasta, com a conversa do Claude de onde parou (claude --resume)' : 'Abre de novo na mesma pasta, com o mesmo comando'}
+              >
+                {busy === p.id ? 'Recuperando…' : 'Recuperar'}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -1933,27 +2006,47 @@ function CloseTerminal({ session, onScreen, onHide, onClose }: {
   );
 }
 
-/** Busca de sessão (⌘K): digite partes do nome, pasta, branch ou workspace; Enter abre. */
-function SessionSearch({ sessions, workspaces, onOpen, onClose }: {
+/** Busca de sessão (⌘K): as abertas e as que você removeu. Enter abre, ou recupera uma anterior. */
+function SessionSearch({ sessions, past, workspaces, onOpen, onRestore, onClose }: {
   sessions: SessionInfo[];
+  past: PastSession[];
   workspaces: Workspace[];
   onOpen: (id: string, beside: boolean) => void;
+  onRestore: (id: string, beside: boolean) => Promise<void>;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [at, setAt] = useState(0);
+  /** The past session being brought back, and why it could not be. */
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const now = useNow();
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
   const opened = useRef(false);
-  const choose = (id: string, beside: boolean) => {
-    opened.current = true;
-    onOpen(id, beside);
-  };
-  const hits = searchSessions(sessions, workspaces, query);
+  const live = searchSessions(sessions, workspaces, query);
+  const old = searchPast(past, workspaces, query);
+  const hits: ({ past: false; s: SessionInfo } | { past: true; p: PastSession })[] = [
+    ...live.map((s) => ({ past: false as const, s })),
+    ...old.map((p) => ({ past: true as const, p })),
+  ];
+  const hitId = (h: (typeof hits)[number]) => (h.past ? `past-${h.p.id}` : `hit-${h.s.id}`);
   const pick = Math.min(at, Math.max(0, hits.length - 1));
   const wsById = new Map(workspaces.map((w) => [w.id, w]));
+  const choose = (h: (typeof hits)[number], beside: boolean) => {
+    if (restoring) return;
+    opened.current = true;
+    if (!h.past) return onOpen(h.s.id, beside);
+    setError('');
+    setRestoring(h.p.id);
+    onRestore(h.p.id, beside).catch((err: Error) => {
+      opened.current = false;
+      setRestoring(null);
+      setError(err.message);
+    });
+  };
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     input.current?.focus();
@@ -1980,8 +2073,8 @@ function SessionSearch({ sessions, workspaces, onOpen, onClose }: {
       if (hits.length) setAt((pick + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length);
     } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      const s = hits[pick];
-      if (s) choose(s.id, e.shiftKey);
+      const h = hits[pick];
+      if (h) choose(h, e.shiftKey);
     }
   };
   return (
@@ -1993,43 +2086,66 @@ function SessionSearch({ sessions, workspaces, onOpen, onClose }: {
           role="combobox"
           aria-expanded="true"
           aria-controls="search-hits"
-          aria-activedescendant={hits[pick] ? `hit-${hits[pick]!.id}` : undefined}
+          aria-activedescendant={hits[pick] ? hitId(hits[pick]!) : undefined}
           aria-label="Buscar sessão"
           placeholder="Buscar sessão por nome, pasta, branch ou workspace"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
             setAt(0);
+            setError('');
           }}
           onKeyDown={onKeyDown}
           spellCheck={false}
           autoComplete="off"
         />
+        {error && <p className="error search-error" role="alert">{error}</p>}
         {hits.length ? (
           <ul ref={list} id="search-hits" className="search-hits" role="listbox" aria-label="Sessões">
-            {hits.map((s, i) => {
-              const ws = s.workspaceId ? wsById.get(s.workspaceId) : undefined;
+            {hits.map((h, i) => {
+              const ws = h.past ? (h.p.workspaceId ? wsById.get(h.p.workspaceId) : undefined) : h.s.workspaceId ? wsById.get(h.s.workspaceId) : undefined;
+              const first = h.past && i === live.length;
               return (
-                <li
-                  key={s.id}
-                  id={`hit-${s.id}`}
-                  role="option"
-                  aria-selected={i === pick}
-                  className={'search-hit' + (i === pick ? ' on' : '')}
-                  onMouseMove={() => i !== pick && setAt(i)}
-                  onClick={(e) => choose(s.id, e.shiftKey)}
-                >
-                  <KindMark s={s} />
-                  <span className="search-name">{s.name}</span>
-                  <span className="search-where muted">{where(s)}</span>
-                  {ws && <WsTag ws={ws} />}
-                  <span className="search-state muted">{s.kind === 'shell' ? '' : stateLabel(s)}</span>
-                </li>
+                <Fragment key={hitId(h)}>
+                  {first && (
+                    <li role="presentation" className="search-group muted">
+                      Anteriores
+                    </li>
+                  )}
+                  <li
+                    id={hitId(h)}
+                    role="option"
+                    aria-selected={i === pick}
+                    className={'search-hit' + (i === pick ? ' on' : '') + (h.past ? ' past' : '')}
+                    onMouseMove={() => i !== pick && setAt(i)}
+                    onClick={(e) => choose(h, e.shiftKey)}
+                  >
+                    {h.past ? (
+                      <>
+                        <span className="kind-past" aria-hidden="true">↺</span>
+                        <span className="search-name">{h.p.name}</span>
+                        <span className="search-where muted">{pastWhere(h.p)}</span>
+                        {ws && <WsTag ws={ws} />}
+                        <span className="search-state muted">
+                          {restoring === h.p.id ? 'Recuperando…' : `Removida ${ago(now, h.p.removedAt)}`}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <KindMark s={h.s} />
+                        <span className="search-name">{h.s.name}</span>
+                        <span className="search-where muted">{where(h.s)}</span>
+                        {ws && <WsTag ws={ws} />}
+                        <span className="search-state muted">{h.s.kind === 'shell' ? '' : stateLabel(h.s)}</span>
+                      </>
+                    )}
+                  </li>
+                </Fragment>
               );
             })}
           </ul>
         ) : (
-          <p className="search-empty muted">{sessions.length ? 'Nenhuma sessão com esses termos.' : 'Nenhuma sessão ainda.'}</p>
+          <p className="search-empty muted">{sessions.length || past.length ? 'Nenhuma sessão com esses termos.' : 'Nenhuma sessão ainda.'}</p>
         )}
       </div>
     </div>
@@ -2778,6 +2894,11 @@ function stateLabel(s: SessionInfo): string {
 function programLabel(s: SessionInfo): string {
   if (s.agent) return AGENT_NAMES[s.agent] ?? s.agent;
   return s.command || 'Terminal';
+}
+
+function pastWhere(p: PastSession): string {
+  const program = p.agent ? AGENT_NAMES[p.agent] ?? p.agent : p.command || 'Terminal';
+  return `${program}, ${p.branch ? `⎇ ${p.branch}` : shortPath(p.cwd)}`;
 }
 
 function where(s: SessionInfo): string {

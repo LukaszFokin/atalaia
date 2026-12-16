@@ -16,7 +16,7 @@ import { SessionManager } from '../src/sessions.ts';
 import { tmux } from '../src/tmux/server.ts';
 import { Store } from '../src/store.ts';
 import { SettingsStore } from '../src/settings.ts';
-import type { FileDiff, FilesResponse, Notice, SessionInfo, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
+import type { FileDiff, FilesResponse, Notice, PastSession, SessionInfo, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
 
 // Runs a real daemon against a throwaway tmux server (own socket, own home).
 let cfg: Config;
@@ -856,6 +856,54 @@ test('an ended Claude session can be resumed in its conversation, in the same se
     await api('DELETE', `/api/sessions/${plain}`);
   } finally {
     await api('DELETE', `/api/sessions/${id}`);
+  }
+});
+
+test('a removed session can be brought back: same folder and command, its Claude conversation reopened', async () => {
+  const cid = '7e57c0de-0000-4000-8000-00000000eeee';
+  const dir = join(home, 'bin-restore');
+  mkdirSync(dir, { recursive: true });
+  const runs = join(home, 'restore-runs');
+  // First run: its hook says which conversation it is, then it waits. Later runs: note the arguments.
+  writeFileSync(
+    join(dir, 'claude'),
+    `#!/bin/sh\nif [ -f '${runs}' ]; then echo "$@" >> '${runs}'; sleep 30; exit 0; fi\n` +
+      `echo started > '${runs}'\necho '{"hook_event_name":"Stop","session_id":"${cid}"}' | node '${hookScript}'\nsleep 30\n`,
+    { mode: 0o755 },
+  );
+  const past = async () => (await api<{ sessions: PastSession[] }>('GET', '/api/sessions/past')).data.sessions;
+  const id = await createSession(join(dir, 'claude') + ' --model sonnet');
+  const shell = await createSession('');
+  let restored: string | null = null;
+  try {
+    await waitFor(() => existsSync(runs), 'claude started');
+    await waitForSession(id, (s) => s.agent === 'claude', 'claude seen');
+    await new Promise((r) => setTimeout(r, 600)); // the hook is read on the next polls
+    await api('DELETE', `/api/sessions/${id}`);
+    await api('DELETE', `/api/sessions/${shell}`);
+    const list = await past();
+    const p = list.find((x) => x.id === id);
+    assert.ok(p, 'listed among the past ones');
+    assert.equal(p.resumable, true);
+    assert.equal(p.agent, 'claude');
+    assert.ok(!list.some((x) => x.id === shell), 'a plain shell has nothing to bring back');
+
+    const { status, data } = await api<{ session: SessionInfo }>('POST', `/api/sessions/${id}/restore`);
+    assert.equal(status, 201);
+    restored = data.session.id;
+    assert.notEqual(restored, id);
+    assert.equal(data.session.cwd, realpathSync('/tmp'));
+    assert.equal(data.session.command, join(dir, 'claude') + ' --model sonnet', 'the command stays as you gave it');
+    await waitFor(() => readFileSync(runs, 'utf8').includes('--resume'), 'claude started again');
+    assert.match(readFileSync(runs, 'utf8'), new RegExp(`--model sonnet --resume ${cid}`));
+    assert.ok(!(await past()).some((x) => x.id === id), 'no longer among the past ones');
+    assert.equal((await api('POST', `/api/sessions/${id}/restore`)).status, 400);
+    assert.equal((await api('POST', `/api/sessions/${restored}/restore`)).status, 400, 'a live session is not a past one');
+    const events = (await api<{ events: TimelineEvent[] }>('GET', `/api/sessions/${restored}/timeline`)).data.events;
+    assert.ok(events.some((e) => e.text === 'Conversa do Claude retomada'));
+  } finally {
+    if (restored) await api('DELETE', `/api/sessions/${restored}`);
+    if (await getSession(id)) await api('DELETE', `/api/sessions/${id}`);
   }
 });
 
