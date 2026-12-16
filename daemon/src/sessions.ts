@@ -1208,7 +1208,9 @@ export class SessionManager extends EventEmitter {
           changed = true;
         }
         if (hook && live.info.status === 'running' && this.applyHook(live, hook)) changed = true;
-        if (path && dead !== '1' && path !== live.info.folder) {
+        // Right after it starts, tmux can report the folder of the process that started it (on Linux,
+        // before the shell has moved to its own): trust where it is only after a moment.
+        if (path && dead !== '1' && path !== live.info.folder && now - live.addedAt > 1500) {
           live.info.folder = path;
           changed = true;
         }
