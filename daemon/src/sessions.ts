@@ -268,6 +268,7 @@ export class SessionManager extends EventEmitter {
       void this.readPulls(false);
     }
     this.usageTimer = setInterval(() => void this.refreshUsage().catch((err) => this.emit('error', err)), 20_000);
+    this.usageTimer.unref(); // never what keeps the process alive
     void this.refreshUsage().catch((err) => this.emit('error', err));
   }
 
