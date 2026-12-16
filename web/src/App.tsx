@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { BranchesResponse, FileChange, FileDiff, FilesResponse, FolderInfo, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
+import type { BranchesResponse, ModelAgent, FileChange, FileDiff, FilesResponse, FolderInfo, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
 import { api, OPEN_UPDATE, useNow, useSessions, type NotifyPermission } from './api.ts';
 import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
@@ -19,6 +19,17 @@ const PRESETS = [
   { label: 'Codex', command: 'codex' },
   { label: 'Shell', command: '' },
 ];
+
+/** Aliases que o próprio agente resolve para o modelo mais novo da família. Outros nomes vão no campo de texto. */
+const MODEL_PRESETS: Record<ModelAgent, { label: string; model: string }[]> = {
+  claude: [
+    { label: 'Fable', model: 'fable' },
+    { label: 'Opus', model: 'opus' },
+    { label: 'Sonnet', model: 'sonnet' },
+    { label: 'Haiku', model: 'haiku' },
+  ],
+  codex: [],
+};
 
 export function App() {
   const [view, setView] = useState<View>({ kind: 'overview' });
@@ -2349,6 +2360,22 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
   const [folder, setFolder] = useState<FolderInfo | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const settings = useSettings();
+  const modelAgent = (/^\s*(claude|codex)(\s|$)/.exec(command)?.[1] ?? null) as ModelAgent | null;
+  // null: você ainda não escolheu, vale o favorito do agente.
+  const [picked, setPicked] = useState<string | null>(null);
+  const favorite = modelAgent ? settings.models[modelAgent] : '';
+  const model = modelAgent ? (picked ?? favorite) : '';
+  const modelInCommand = /(^|\s)(--model|-m)(\s|=|$)/.test(command);
+  // Outro agente, outro favorito.
+  useEffect(() => setPicked(null), [modelAgent]);
+  const toggleFavorite = () => {
+    if (!modelAgent) return;
+    const next = model.trim() === favorite ? '' : model.trim();
+    // Desmarcar o favorito não troca o modelo desta sessão.
+    setPicked(model);
+    api.saveSettings({ models: { ...settings.models, [modelAgent]: next } }).catch((err: Error) => setError(err.message));
+  };
 
   // Is the folder there, and in a git repository? Decides whether a worktree is possible.
   useEffect(() => {
@@ -2415,6 +2442,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
           workspaceId: wsId,
           worktree: isolate && canIsolate ? { branch, ...(pull && known?.pulls.some((p) => p.number === pull && p.branch === branch.trim()) ? { pull } : {}) } : null,
           message: agent ? message : '',
+          model: model.trim(),
         }),
       );
     } catch (err) {
@@ -2522,6 +2550,33 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
             )}
           </div>
 
+          {modelAgent && (
+            <div className="field">
+              <span className="label">Modelo</span>
+              <div className="chips" role="group" aria-label="Modelos">
+                {[{ label: 'Padrão do shell', model: '' }, ...MODEL_PRESETS[modelAgent]].map((m) => (
+                  <button type="button" key={m.label} className={'chip' + (model.trim() === m.model ? ' on' : '')} aria-pressed={model.trim() === m.model} onClick={() => setPicked(m.model)}>
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+              <div className="input-row">
+                <label className="sr-only" htmlFor="model">Nome do modelo</label>
+                <input id="model" className="input mono" value={model} onChange={(e) => setPicked(e.target.value)} placeholder={modelAgent === 'claude' ? 'Outro: nome completo, ex.: claude-opus-5-5' : 'Nome do modelo, ex.: gpt-5-codex'} />
+                <button type="button" className={'btn' + (model.trim() === favorite ? ' on' : '')} aria-pressed={model.trim() === favorite} onClick={toggleFavorite} disabled={model.trim() === favorite && !favorite}>
+                  {model.trim() === favorite && favorite ? 'Favorito' : 'Tornar favorito'}
+                </button>
+              </div>
+              <span className={'hint' + (modelInCommand && model.trim() ? ' warn' : '')}>
+                {modelInCommand && model.trim()
+                  ? 'O comando já tem --model; ele vale mais que este campo.'
+                  : favorite
+                    ? `Favorito: ${favorite}. Já vem escolhido nas próximas sessões.`
+                    : 'Sem favorito: as sessões usam o modelo que o agente já usa no seu shell.'}
+              </span>
+            </div>
+          )}
+
           {agent && (
             <div className="field">
               <label className="label" htmlFor="msg">Primeira mensagem <span className="muted">(opcional)</span></label>
@@ -2541,6 +2596,12 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
           <dl>
             <dt>Programa</dt>
             <dd className="mono">{program}</dd>
+            {modelAgent && (
+              <>
+                <dt>Modelo</dt>
+                <dd className={model.trim() && !modelInCommand ? 'mono' : ''}>{modelInCommand ? 'o do comando' : model.trim() || 'padrão do shell'}</dd>
+              </>
+            )}
             <dt>Pasta</dt>
             <dd className="mono">{isolate && canIsolate ? `worktree de ${shortPath(folder!.repo!.root)}` : cwd}</dd>
             <dt>Workspace</dt>
