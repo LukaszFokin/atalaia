@@ -3,6 +3,10 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- Tirar uma sessão de um workspace arrastando: agora dá para soltar em qualquer lugar do espaço vazio da barra lateral, abaixo das listas. Antes só valia soltar em cima da lista "Sem workspace".
+
 ## 0.9.5 — 2026-12-16
 
 - Botão **Dispensar** nos cards de "Precisa de você": tira a sessão dali quando o aviso não precisa de você, até ela avisar algo novo.

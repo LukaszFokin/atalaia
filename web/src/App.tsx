@@ -364,6 +364,8 @@ export function App() {
           </div>
           );
         })}
+        {/* The empty space below the lists: dropping there takes a session out of its workspace. */}
+        <div className="sidebar-rest" {...groupDrop('')} />
         {connection !== 'open' && <div className="conn-note">{connection === 'closed' ? 'Sem conexão com o daemon. Tentando de novo…' : 'Conectando…'}</div>}
         <div className="sidebar-foot">
           <button className="btn quiet" onClick={() => setSettingsAt('look')} title="Tema, fonte, avisos e atalhos">
