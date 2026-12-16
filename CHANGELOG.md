@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.9.0 — 2026-12-15
 
 - Ícone do app maior: ocupa o quadrado inteiro no Dock e no ⌘Tab, sem a moldura cinza que o macOS punha em volta.
 - Fila de mensagens: "quando terminar, manda isso". Cada mensagem vai ao agente quando ele termina de responder, uma por vez.
