@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.9.2 — 2026-12-16
 
 - Caminhos de arquivo no terminal viram links: clique para abrir no app do Mac (pastas no Finder; programas e scripts só aparecem selecionados no Finder, não rodam). Vale para caminhos com espaço e acento, mesmo quando quebram de linha, e para nomes relativos à pasta da sessão (src/app.ts, narracao.wav).
 - Uma sessão recém-criada podia sumir da lista por um instante, se a checagem do tmux acontecesse no mesmo momento.
