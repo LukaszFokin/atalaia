@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { getSettings, setSettings } from './prefs.ts';
 import type {
+  BranchesResponse,
   Settings,
   UsageReport,
   CreateSessionRequest,
@@ -64,6 +65,7 @@ export const api = {
   diff: (id: string, path: string) => call<FileDiff>('GET', `/api/sessions/${id}/diff?path=${encodeURIComponent(path)}`),
   timeline: (id: string) => call<{ events: TimelineEvent[] }>('GET', `/api/sessions/${id}/timeline`).then((r) => r.events),
   folder: (path: string) => call<FolderInfo>('GET', `/api/folder?path=${encodeURIComponent(path)}`),
+  branches: (path: string) => call<BranchesResponse>('GET', `/api/branches?path=${encodeURIComponent(path)}`),
   createWorkspace: (name: string, root: string) => call<{ workspace: Workspace }>('POST', '/api/workspaces', { name, root }).then((r) => r.workspace),
   removeWorkspace: (id: string) => call<void>('DELETE', `/api/workspaces/${id}`),
   pullsStatus: () => call<PullsStatus>('GET', '/api/pulls'),

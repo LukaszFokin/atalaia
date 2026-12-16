@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { existsSync } from 'node:fs';
 import { realpath, rm, stat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import type { AgentTask, Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, UsageReport, Workspace } from '../../shared/src/protocol.ts';
+import type { AgentTask, Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, UsageReport, Workspace, BranchesResponse } from '../../shared/src/protocol.ts';
 import { Changes, fallbackBaseline, takeBaseline, type Baseline, type Media } from './changes.ts';
-import { addWorktree, GitError, removeWorktree, repoInfo, slug } from './git.ts';
+import { addWorktree, branches, CheckedOutError, GitError, removeWorktree, repoInfo, slug } from './git.ts';
 import type { Store } from './store.ts';
 import { commandToRun } from './adapters.ts';
 import { assign, readClaudeAgents } from './claude-agents.ts';
@@ -364,13 +365,16 @@ export class SessionManager extends EventEmitter {
       if (!this.worktreesDir) throw new UserError('Worktrees não configuradas');
       const branch = (req.worktree.branch ?? '').trim() || `torre/${slug(name)}-${id.slice(1, 5)}`;
       try {
-        const wt = await addWorktree(repo.root, this.worktreesDir, name, branch);
+        const pull = Number.isInteger(req.worktree.pull) && req.worktree.pull! > 0 ? req.worktree.pull : undefined;
+        const wt = await addWorktree(repo.root, this.worktreesDir, name, branch, pull);
         // Keep the same subfolder inside the new checkout.
         cwd = join(wt.path, relative(repo.root, cwd));
         Object.assign(meta, { worktree: wt.path, worktreeRoot: repo.root, branch: wt.branch });
       } catch (err) {
-        if (err instanceof GitError) throw new UserError(err.message);
-        throw err;
+        // Already open in another folder (your checkout, or another worktree): start there, on it.
+        if (err instanceof CheckedOutError && existsSync(err.path)) cwd = err.path;
+        else if (err instanceof GitError) throw new UserError(err.message);
+        else throw err;
       }
     }
     const message = (req.message ?? '').trim();
@@ -777,6 +781,20 @@ export class SessionManager extends EventEmitter {
 
   pullStatus(): PullsStatus {
     return this.pullsStatus;
+  }
+
+  /** For the launcher: a repository's branches, and your open pull requests there. */
+  async branchesOf(path: string): Promise<BranchesResponse> {
+    const repo = await repoInfo(path);
+    if (!repo) return { branches: [], pulls: [] };
+    const name = await remoteRepo(repo.root, this.tmuxOpts.env);
+    let pulls: PullInfo[] = [];
+    if (name && this.gh) pulls = await listPulls(name, this.gh, this.tmuxOpts.env).catch(() => []);
+    if (name && !pulls.length) {
+      // gh did not answer: the ones already known.
+      for (const l of this.sessions.values()) for (const p of l.pulls) if (p.repo.toLowerCase() === name.toLowerCase() && !pulls.some((x) => x.url === p.url)) pulls.push(p);
+    }
+    return { branches: await branches(repo.root), pulls: pulls.map((p) => ({ number: p.number, title: p.title, branch: p.branch, url: p.url })) };
   }
 
   /** Look up pull requests now (the page's "Atualizar"). */

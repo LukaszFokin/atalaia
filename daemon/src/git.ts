@@ -8,8 +8,42 @@ import { SAFE_GIT } from './changes.ts';
 const run = promisify(execFile);
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run('git', [...SAFE_GIT, '-C', cwd, ...args], { timeout: 30_000, maxBuffer: 4 * 1024 * 1024 });
+  // Never waits for a password: a fetch that needs one fails instead.
+  const { stdout } = await run('git', [...SAFE_GIT, '-C', cwd, ...args], { timeout: 30_000, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   return stdout.trim();
+}
+
+const hasRef = (root: string, ref: string) =>
+  git(root, ['rev-parse', '--verify', '--quiet', ref]).then(
+    () => true,
+    () => false,
+  );
+
+/** Branches of a repository, newest first: local ones, then origin's that are not local. */
+export async function branches(root: string): Promise<{ name: string; remote: boolean }[]> {
+  const out = await git(root, ['for-each-ref', '--sort=-committerdate', '--count=200', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin']).catch(() => '');
+  const local = new Set<string>();
+  const list: { name: string; remote: boolean }[] = [];
+  for (const ref of out.split('\n')) {
+    if (ref.startsWith('refs/heads/')) {
+      local.add(ref.slice(11));
+      list.push({ name: ref.slice(11), remote: false });
+    }
+  }
+  for (const ref of out.split('\n')) {
+    const name = ref.startsWith('refs/remotes/origin/') ? ref.slice(20) : '';
+    if (name && name !== 'HEAD' && !local.has(name)) list.push({ name, remote: true });
+  }
+  return list;
+}
+
+/** The branch is checked out in another folder already: where. */
+export class CheckedOutError extends Error {
+  readonly path: string;
+  constructor(branch: string, path: string) {
+    super(`A branch ${branch} já está aberta em ${path}`);
+    this.path = path;
+  }
 }
 
 /** The repository a folder belongs to, or null when it is not in one (or git is missing). */
@@ -40,8 +74,13 @@ export class GitError extends Error {}
  * A new worktree of `root` under `dir`, on `branch` (created from the current HEAD if it does not
  * exist yet). Your checkout is not touched.
  */
-export async function addWorktree(root: string, dir: string, name: string, branch: string): Promise<{ path: string; branch: string }> {
+/**
+ * A new worktree on this branch. A branch that is not here yet is fetched from origin (or, for a
+ * pull request from a fork, from the pull request itself) and followed.
+ */
+export async function addWorktree(root: string, dir: string, name: string, branch: string, pull?: number): Promise<{ path: string; branch: string }> {
   try {
+    if (branch.startsWith('-')) throw new Error('option');
     await git(root, ['check-ref-format', '--branch', branch]);
   } catch {
     throw new GitError(`Nome de branch inválido: ${branch}`);
@@ -50,14 +89,23 @@ export async function addWorktree(root: string, dir: string, name: string, branc
   const base = `${slug(basename(root))}-${slug(name)}`;
   let path = join(dir, base);
   for (let i = 2; existsSync(path); i++) path = join(dir, `${base}-${i}`);
-  const exists = await git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then(
-    () => true,
-    () => false,
-  );
+  let args = ['worktree', 'add', path, branch];
+  if (!(await hasRef(root, `refs/heads/${branch}`))) {
+    // On origin? Fetch it fresh; else, for a pull request, its head.
+    const fetched = await git(root, ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`]).then(
+      () => true,
+      () => false,
+    );
+    if (fetched || (await hasRef(root, `refs/remotes/origin/${branch}`))) args = ['worktree', 'add', '--track', '-b', branch, path, `origin/${branch}`];
+    else if (pull && (await git(root, ['fetch', '--quiet', 'origin', `pull/${pull}/head:refs/heads/${branch}`]).then(() => true, () => false))) args = ['worktree', 'add', path, branch];
+    else args = ['worktree', 'add', '-b', branch, path];
+  }
   try {
-    await git(root, exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path]);
+    await git(root, args);
   } catch (err) {
-    const msg = String((err as { stderr?: string }).stderr ?? (err as Error).message).trim().split('\n').at(-1);
+    const msg = String((err as { stderr?: string }).stderr ?? (err as Error).message).trim().split('\n').at(-1) ?? '';
+    const at = /(?:already checked out at|is already used by worktree at) '([^']+)'/.exec(msg)?.[1];
+    if (at) throw new CheckedOutError(branch, at);
     throw new GitError(`Não consegui criar a worktree: ${msg}`);
   }
   return { path, branch };

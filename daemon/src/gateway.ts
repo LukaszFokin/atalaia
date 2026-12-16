@@ -209,6 +209,10 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
         picking = false;
       }
     }
+    if (url.pathname === '/api/branches' && req.method === 'GET') {
+      const path = expandHome(String(url.searchParams.get('path') ?? '').trim() || '~');
+      return sendJson(res, 200, await sessions.branchesOf(path));
+    }
     if (url.pathname === '/api/folder' && req.method === 'GET') {
       const path = expandHome(String(url.searchParams.get('path') ?? '').trim() || '~');
       const st = await stat(path).catch(() => null);

@@ -213,12 +213,22 @@ export interface CreateSessionRequest {
   /** Empty means an interactive login shell. */
   command?: string;
   workspaceId?: string | null;
-  /** Run in a new git worktree of the folder's repository, on this branch (default torre/<name>). */
-  worktree?: { branch?: string } | null;
+  /**
+   * Run in a new git worktree of the folder's repository, on this branch (default torre/<name>).
+   * A branch only on origin is fetched; `pull` is the pull request to fetch it from otherwise.
+   * When the branch is already open in another folder, the session starts there instead.
+   */
+  worktree?: { branch?: string; pull?: number } | null;
   /** First message for an agent (claude, codex), passed on its command line. */
   message?: string;
   /** Open beside this session: in the folder it is in now, and in its workspace. Overrides cwd. */
   beside?: string;
+}
+
+/** GET /api/branches?path=: a repository's branches, newest first, and your open pull requests there. */
+export interface BranchesResponse {
+  branches: { name: string; remote: boolean }[];
+  pulls: { number: number; title: string; branch: string; url: string }[];
 }
 
 /** Rename a session (empty: follow the agent's title or the folder again) or move it to another workspace (null: no workspace). */

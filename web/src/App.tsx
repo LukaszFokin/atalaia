@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
-import type { FileChange, FileDiff, FilesResponse, FolderInfo, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
+import type { BranchesResponse, FileChange, FileDiff, FilesResponse, FolderInfo, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
 import { api, OPEN_UPDATE, useNow, useSessions, type NotifyPermission } from './api.ts';
 import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
@@ -1112,6 +1112,7 @@ function PullsView({ sessions, workspaces, now, onOpen }: { sessions: SessionInf
                           {w && <span className="ws-mark" style={{ background: w.color }} aria-hidden="true" />}
                           {s.name}
                         </button>
+                        <PullWorkButton pull={p} session={s} onCreated={(made) => onOpen(made.id)} />
                         <span className="muted pr-when">{ago(now, p.updatedAt)}</span>
                       </li>
                     );
@@ -1123,6 +1124,29 @@ function PullsView({ sessions, workspaces, now, onOpen }: { sessions: SessionInf
         )}
       </div>
     </div>
+  );
+}
+
+/** A new Claude session on the pull request's branch, in a worktree of its own. */
+function PullWorkButton({ pull, session, onCreated }: { pull: PullInfo; session: SessionInfo; onCreated: (s: SessionInfo) => void }) {
+  const [busy, setBusy] = useState(false);
+  const start = () => {
+    setBusy(true);
+    api
+      .create({
+        command: 'claude',
+        cwd: session.folder,
+        name: `PR #${pull.number} ${pull.title}`.slice(0, 60),
+        workspaceId: session.workspaceId,
+        worktree: { branch: pull.branch, pull: pull.number },
+      })
+      .then(onCreated, (err: Error) => toast(err.message, 'error'))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <button className="btn pr-work" onClick={start} disabled={busy} title={`Claude novo numa worktree do branch ${pull.branch}`}>
+      {busy ? 'Abrindo…' : 'Sessão nova'}
+    </button>
   );
 }
 
@@ -2219,6 +2243,8 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
   const [name, setName] = useState('');
   const [isolate, setIsolate] = useState(false);
   const [branch, setBranch] = useState('');
+  const [pull, setPull] = useState<number | null>(null);
+  const [known, setKnown] = useState<BranchesResponse | null>(null);
   const [message, setMessage] = useState('');
   const [folder, setFolder] = useState<FolderInfo | null>(null);
   const [error, setError] = useState('');
@@ -2240,6 +2266,27 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
   }, [cwd]);
 
   const canIsolate = !!folder?.repo;
+  const repoRoot = folder?.repo?.root ?? null;
+
+  // Branches and open pull requests of the repository, to start on one of them.
+  useEffect(() => {
+    setKnown(null);
+    if (!isolate || !repoRoot) return;
+    let live = true;
+    api.branches(repoRoot).then(
+      (b) => live && setKnown(b),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [isolate, repoRoot]);
+
+  const pickPull = (p: BranchesResponse['pulls'][number]) => {
+    setBranch(p.branch);
+    setPull(p.number);
+    if (!name.trim()) setName(`PR #${p.number} ${p.title}`.slice(0, 60));
+  };
   const agent = /^\s*(claude|codex)(\s|$)/.test(command);
   const program = command.trim() ? command.trim().split(/\s+/)[0]! : 'shell';
   const ws = workspaces.find((w) => w.id === workspaceId) ?? null;
@@ -2266,7 +2313,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
           cwd,
           name,
           workspaceId: wsId,
-          worktree: isolate && canIsolate ? { branch } : null,
+          worktree: isolate && canIsolate ? { branch, ...(pull && known?.pulls.some((p) => p.number === pull && p.branch === branch.trim()) ? { pull } : {}) } : null,
           message: agent ? message : '',
         }),
       );
@@ -2347,7 +2394,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
                 Isolar em worktree
                 <span className="hint">
                   {canIsolate
-                    ? `Cópia de trabalho separada do repositório, a partir de ${folder!.repo!.branch || 'HEAD'}. Seu checkout não muda.`
+                    ? `Cópia de trabalho separada do repositório. Seu checkout não muda. Um branch novo sai de ${folder!.repo!.branch || 'HEAD'}; um que já existe (aqui ou no origin) abre nele.`
                     : 'Só para pastas dentro de um repositório git.'}
                 </span>
               </span>
@@ -2355,7 +2402,22 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
             {isolate && canIsolate && (
               <>
                 <label className="sr-only" htmlFor="branch">Branch</label>
-                <input id="branch" className="input mono" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="Branch (vazio: torre/<nome>)" />
+                <input id="branch" className="input mono" list="branch-list" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="Branch (vazio: torre/<nome>)" />
+                <datalist id="branch-list">
+                  {known?.branches.map((b) => (
+                    <option key={b.name} value={b.name}>{b.remote ? 'no origin' : ''}</option>
+                  ))}
+                </datalist>
+                {!!known?.pulls.length && (
+                  <div className="recent">
+                    <span className="muted">Seus PRs abertos:</span>
+                    {known.pulls.map((p) => (
+                      <button type="button" key={p.url} className={'link' + (pull === p.number && branch === p.branch ? ' on' : '')} onClick={() => pickPull(p)} title={p.branch}>
+                        #{p.number} {p.title.length > 40 ? p.title.slice(0, 39) + '…' : p.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </>
             )}
           </div>
