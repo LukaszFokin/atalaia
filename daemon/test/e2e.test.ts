@@ -280,6 +280,8 @@ test('a confirmation left on screen counts as waiting even without a bell', asyn
   const s = await waitForSession(id, (s) => s.state === 'waiting', 'waiting from screen');
   assert.equal(s.notice, 'Apagar 3 arquivos? [y/N]');
   await waitFor(() => systemNotices.some((n) => n.sessionId === id && n.kind === 'waiting'), 'notice');
+  // The notice carries the question's options, to answer from it (the app shows them as buttons).
+  assert.deepEqual(systemNotices.find((n) => n.sessionId === id && n.kind === 'waiting')!.options, ['Sim', 'Não']);
 });
 
 test('Claude hooks: Stop means your turn, a permission Notification means a question', async () => {
@@ -290,6 +292,8 @@ test('Claude hooks: Stop means your turn, a permission Notification means a ques
   );
   await waitForSession(id, (s) => s.state === 'waiting' && s.waitReason === 'turn', 'your turn');
   await waitFor(() => systemNotices.some((n) => n.sessionId === id && n.kind === 'turn'), 'turn notice');
+  // An agent whose turn ended takes a typed reply from the notice.
+  assert.equal(systemNotices.find((n) => n.sessionId === id && n.kind === 'turn')!.canReply, true);
   const s = await waitForSession(id, (s) => s.waitReason === 'ask', 'permission question');
   assert.equal(s.notice, 'Claude needs your permission to use Bash');
   // The conversation's id is kept with the session, to read the pull requests it links.

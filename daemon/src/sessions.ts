@@ -586,7 +586,11 @@ export class SessionManager extends EventEmitter {
       : kind === 'done' ? `${name} terminou`
       : `${name} falhou${live.info.exitCode !== null ? ` (código ${live.info.exitCode})` : ''}`;
     this.emit('changed');
-    this.emit('notice', { sessionId: live.info.id, title, body: text || live.lastLine, kind } satisfies Notice);
+    // Answerable from the notice: the options on screen now, or a typed reply to an agent that waits.
+    const options = kind === 'waiting' && live.info.status === 'running' ? live.prompt?.options.map((o) => o.label) ?? [] : [];
+    // "Your turn" only comes from an agent (its hooks); a question without options, from an agent you run.
+    const canReply = live.info.status === 'running' && (kind === 'turn' || (kind === 'waiting' && !options.length && !!(live.agent || live.hookClaude)));
+    this.emit('notice', { sessionId: live.info.id, title, body: text || live.lastLine, kind, ...(options.length ? { options } : {}), ...(canReply ? { canReply } : {}) } satisfies Notice);
   }
 
   /**
@@ -653,7 +657,7 @@ export class SessionManager extends EventEmitter {
       if (!text) throw new UserError('Resposta vazia');
       if (text.length > 4000) throw new UserError('Resposta longa demais');
       this.record(live);
-      this.store?.addEvent(id, Date.now(), 'message', 'Você enviou uma mensagem pela visão geral');
+      this.store?.addEvent(id, Date.now(), 'message', 'Você enviou uma mensagem sem abrir a sessão');
       // Enter goes separately: some programs (Claude Code) read a burst ending in Enter as a paste.
       await this.input(id, text);
       await new Promise((r) => setTimeout(r, 150));

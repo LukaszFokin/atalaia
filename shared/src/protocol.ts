@@ -254,6 +254,10 @@ export interface Notice {
   title: string;
   body: string;
   kind: 'waiting' | 'turn' | 'stopped' | 'done' | 'failed' | 'update';
+  /** The question's options, to answer from the notice itself (the app's notices). */
+  options?: string[];
+  /** It takes a typed reply: an agent finished its turn, or asks something without options. */
+  canReply?: boolean;
 }
 
 /** Your preferences, kept by the daemon so the app and every browser share them. */

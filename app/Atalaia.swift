@@ -454,7 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             opts = opts || {};
             this.id = 'n' + (++seq); this.onclick = null;
             notes[this.id] = this;
-            post({ t: 'notify', id: this.id, title: String(title), body: String(opts.body || ''), tag: String(opts.tag || '') });
+            post({ t: 'notify', id: this.id, title: String(title), body: String(opts.body || ''), tag: String(opts.tag || ''), answer: opts.data || null });
           }
           N.prototype.close = function () { post({ t: 'close', id: this.id }); delete notes[this.id]; };
           N.permission = '\(permission)';
@@ -666,6 +666,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             content.threadIdentifier = body["tag"] as? String ?? ""
             let tag = (body["tag"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
             shown[id] = tag
+            if let answer = body["answer"] as? [String: Any], let session = answer["session"] as? String {
+                content.categoryIdentifier = answerCategory(session: session, options: answer["options"] as? [String] ?? [], reply: answer["reply"] as? Bool ?? false)
+                content.userInfo = ["id": id, "session": session, "options": answer["options"] as? [String] ?? []]
+            }
             // Same tag (session) replaces the previous notice, like the browser does.
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: tag, content: content, trigger: nil))
         case "close":
@@ -700,9 +704,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
-    // A click on a notification opens that session.
+    /// Notices you can answer: one category per notice, with the question's options as buttons and,
+    /// for an agent that waits for you, a reply field. The newest few are kept registered.
+    var answerCategories: [(String, UNNotificationCategory)] = []
+
+    func answerCategory(session: String, options: [String], reply: Bool) -> String {
+        var actions: [UNNotificationAction] = options.prefix(6).enumerated().map { i, label in
+            UNNotificationAction(identifier: "opt:\(i)", title: label.count > 60 ? String(label.prefix(59)) + "…" : label, options: [])
+        }
+        if reply {
+            actions.append(UNTextInputNotificationAction(identifier: "reply", title: "Responder", options: [], textInputButtonTitle: "Enviar", textInputPlaceholder: "Sua resposta"))
+        }
+        let id = "answer-\(session)-\(UUID().uuidString.prefix(8))"
+        answerCategories.append((id, UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: [])))
+        answerCategories = Array(answerCategories.suffix(30))
+        UNUserNotificationCenter.current().setNotificationCategories(Set(answerCategories.map { $0.1 }))
+        return id
+    }
+
+    // A click on a notification opens that session; a button or a reply answers it, without opening anything.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
-        let id = response.notification.request.content.userInfo["id"] as? String ?? ""
+        let info = response.notification.request.content.userInfo
+        let action = response.actionIdentifier
+        if let session = info["session"] as? String, action == "reply" || action.hasPrefix("opt:") {
+            var answer: [String: Any] = ["session": session]
+            if let text = (response as? UNTextInputNotificationResponse)?.userText {
+                answer["text"] = text
+            } else if let i = Int(action.dropFirst(4)), let options = info["options"] as? [String], i < options.count {
+                answer["option"] = i
+                answer["label"] = options[i]
+            }
+            let json = (try? JSONSerialization.data(withJSONObject: answer)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            let arg = (try? JSONSerialization.data(withJSONObject: [json])).flatMap { String(data: $0, encoding: .utf8) } ?? "[\"{}\"]"
+            DispatchQueue.main.async {
+                self.web.evaluateJavaScript("window.__atalaiaAnswer && window.__atalaiaAnswer(\(arg)[0])", completionHandler: nil)
+                done()
+            }
+            return
+        }
+        let id = info["id"] as? String ?? ""
         DispatchQueue.main.async {
             self.showWindow()
             self.web.evaluateJavaScript("window.__atalaiaClicked && window.__atalaiaClicked('\(id.filter { $0.isLetter || $0.isNumber })')", completionHandler: nil)

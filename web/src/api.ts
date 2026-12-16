@@ -83,6 +83,18 @@ export function useNow(ms = 10_000): number {
 
 export type NotifyPermission = NotificationPermission | 'unsupported';
 
+/** The app's notices answer through here: an option picked, or a reply typed, in the notice itself. */
+if (typeof window !== 'undefined') {
+  (window as { __atalaiaAnswer?: (raw: string) => void }).__atalaiaAnswer = (raw) => {
+    const a = JSON.parse(raw) as { session: string; option?: number; label?: string; text?: string };
+    const req: ReplyRequest = a.text !== undefined ? { text: a.text } : { option: Number(a.option), label: String(a.label) };
+    api.reply(a.session, req).catch((err: Error) => {
+      // You are not looking at the page: say so where you are, in a notice that opens the session.
+      if ('Notification' in window) new Notification('Não deu para responder', { body: err.message, tag: a.session });
+    });
+  };
+}
+
 const notifyPermission = (): NotifyPermission => ('Notification' in window ? Notification.permission : 'unsupported');
 
 /**
@@ -129,7 +141,9 @@ export function useSessions(onOpen: (id: string) => void): {
     // While you are looking at this page it already shows what changed.
     if (document.visibilityState === 'visible' && document.hasFocus()) return;
     if (notifyPermission() !== 'granted') return;
-    const note = new Notification(n.title, { body: n.body, tag: n.sessionId, silent: true }); // the daemon plays Torre's own sound
+    // In the app the notice can carry the question's options and a reply field (data, read by its bridge).
+    const answer = n.options?.length || n.canReply ? { session: n.sessionId, options: n.options ?? [], reply: !!n.canReply } : undefined;
+    const note = new Notification(n.title, { body: n.body, tag: n.sessionId, silent: true, data: answer }); // the daemon plays Torre's own sound
     note.onclick = () => {
       window.focus();
       // A notice about Atalaia itself (a new version) opens what changed; the others, their session.
