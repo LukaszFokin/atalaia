@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds Atalaia.app and installs it in ~/Applications. Needs the Xcode command line tools (swiftc).
 # The app remembers this folder and this node, to turn the daemon on (npm run service -- install).
-# Icons: app/icon.png (1024x1024, art inside the macOS margin) and the menu bar's AtalaiaTemplate(@2x).png.
+# Icons: app/icon.png (1024x1024, full-bleed square: macOS rounds it; art with its own margin gets put inside a grey tile) and the menu bar's AtalaiaTemplate(@2x).png.
 set -e
 cd "$(dirname "$0")"
 REPO="$(cd .. && pwd)"
