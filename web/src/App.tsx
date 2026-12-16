@@ -7,6 +7,7 @@ import { Terminal, termCommand } from './Terminal.tsx';
 import { SettingsDialog, type Section } from './Settings.tsx';
 import { useSettings } from './prefs.ts';
 import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
+import { searchSessions } from './search.ts';
 import { leaves, loadLayout, MAX_PANES, movePane, neighbour, place, rects, saveLayout, spotAt, unplace, type Dir, type Layout, type Spot } from './layout.ts';
 
 type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' } | { kind: 'pulls' } | { kind: 'usage' };
@@ -35,6 +36,7 @@ export function App() {
   const [view, setView] = useState<View>({ kind: 'overview' });
   const [layout, setLayout] = useState<Layout>(loadLayout);
   const [help, setHelp] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [settingsAt, setSettingsAt] = useState<Section | null>(null);
   const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('torre.sidebar') !== 'closed');
   useEffect(() => {
@@ -196,6 +198,10 @@ export function App() {
         return true;
       case 'new':
         setView({ kind: 'new' });
+        return true;
+      case 'search':
+        setHelp(false);
+        setSearching((on) => !on);
         return true;
       case 'clear':
       case 'find':
@@ -439,6 +445,17 @@ export function App() {
           />
         )}
       </main>
+      {searching && (
+        <SessionSearch
+          sessions={order}
+          workspaces={workspaces}
+          onClose={() => setSearching(false)}
+          onOpen={(id, beside) => {
+            setSearching(false);
+            open(id, beside && effective.kind === 'session' ? 'v' : null);
+          }}
+        />
+      )}
       {help && (
         <Shortcuts
           onClose={() => setHelp(false)}
@@ -1906,6 +1923,109 @@ function CloseTerminal({ session, onScreen, onHide, onClose }: {
             {running ? 'Encerrar' : 'Fechar'}
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** Busca de sessão (⌘K): digite partes do nome, pasta, branch ou workspace; Enter abre. */
+function SessionSearch({ sessions, workspaces, onOpen, onClose }: {
+  sessions: SessionInfo[];
+  workspaces: Workspace[];
+  onOpen: (id: string, beside: boolean) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [at, setAt] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const opened = useRef(false);
+  const choose = (id: string, beside: boolean) => {
+    opened.current = true;
+    onOpen(id, beside);
+  };
+  const hits = searchSessions(sessions, workspaces, query);
+  const pick = Math.min(at, Math.max(0, hits.length - 1));
+  const wsById = new Map(workspaces.map((w) => [w.id, w]));
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    input.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      close.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      // Abriu uma sessão: o terminal dela pega o teclado (depois de a tela trocar). Senão, volta para onde estava.
+      if (opened.current) requestAnimationFrame(() => termCommand('focus'));
+      else if (before?.isConnected) before.focus();
+    };
+  }, []);
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [pick, query]);
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (hits.length) setAt((pick + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length);
+    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      const s = hits[pick];
+      if (s) choose(s.id, e.shiftKey);
+    }
+  };
+  return (
+    <div className="overlay search-overlay" onMouseDown={onClose}>
+      <div className="session-search" role="dialog" aria-modal="true" aria-label="Buscar sessão" onMouseDown={(e) => e.stopPropagation()}>
+        <input
+          ref={input}
+          className="input search-input"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="search-hits"
+          aria-activedescendant={hits[pick] ? `hit-${hits[pick]!.id}` : undefined}
+          aria-label="Buscar sessão"
+          placeholder="Buscar sessão por nome, pasta, branch ou workspace"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setAt(0);
+          }}
+          onKeyDown={onKeyDown}
+          spellCheck={false}
+          autoComplete="off"
+        />
+        {hits.length ? (
+          <ul ref={list} id="search-hits" className="search-hits" role="listbox" aria-label="Sessões">
+            {hits.map((s, i) => {
+              const ws = s.workspaceId ? wsById.get(s.workspaceId) : undefined;
+              return (
+                <li
+                  key={s.id}
+                  id={`hit-${s.id}`}
+                  role="option"
+                  aria-selected={i === pick}
+                  className={'search-hit' + (i === pick ? ' on' : '')}
+                  onMouseMove={() => i !== pick && setAt(i)}
+                  onClick={(e) => choose(s.id, e.shiftKey)}
+                >
+                  <KindMark s={s} />
+                  <span className="search-name">{s.name}</span>
+                  <span className="search-where muted">{where(s)}</span>
+                  {ws && <WsTag ws={ws} />}
+                  <span className="search-state muted">{s.kind === 'shell' ? '' : stateLabel(s)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="search-empty muted">{sessions.length ? 'Nenhuma sessão com esses termos.' : 'Nenhuma sessão ainda.'}</p>
+        )}
       </div>
     </div>
   );

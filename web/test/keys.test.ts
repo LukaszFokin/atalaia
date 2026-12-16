@@ -5,11 +5,14 @@ import { actionFor, browserTakes, comboLabel, setKeys, setRecording } from '../s
 const key = (code: string, mods: { alt?: boolean; meta?: boolean; shift?: boolean; ctrl?: boolean } = {}) =>
   ({ type: 'keydown', code, key: '', altKey: !!mods.alt, metaKey: !!mods.meta, shiftKey: !!mods.shift, ctrlKey: !!mods.ctrl }) as KeyboardEvent;
 
-test('in a browser the defaults use ⌥, plus ⌘K, ⌘F, ⌘B, ⌘Enter and ⌃⌘ arrows', () => {
+test('in a browser the defaults use ⌥, plus ⌘K, ⇧⌘K, ⌘F, ⌘B, ⌘Enter and ⌃⌘ arrows', () => {
   setKeys({});
   assert.deepEqual(actionFor(key('KeyT', { alt: true })), { kind: 'shell' });
   assert.deepEqual(actionFor(key('KeyD', { alt: true, shift: true })), { kind: 'split', dir: 'h' });
-  assert.deepEqual(actionFor(key('KeyK', { meta: true })), { kind: 'clear' });
+  assert.deepEqual(actionFor(key('KeyK', { meta: true })), { kind: 'search' });
+  assert.deepEqual(actionFor(key('KeyK', { alt: true })), { kind: 'search' });
+  assert.deepEqual(actionFor(key('KeyK', { meta: true, shift: true })), { kind: 'clear' });
+  assert.deepEqual(actionFor(key('Enter', { meta: true })), { kind: 'zoom' });
   assert.deepEqual(actionFor(key('KeyB', { alt: true })), { kind: 'sidebar' });
   assert.deepEqual(actionFor(key('Digit3', { alt: true })), { kind: 'goto', index: 3 });
   assert.deepEqual(actionFor(key('Digit0', { alt: true })), { kind: 'goto', index: 0 });

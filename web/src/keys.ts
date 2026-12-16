@@ -11,6 +11,7 @@ export type Action =
   | { kind: 'zoom' } // the focused pane fills the screen, or goes back (⌘Enter)
   | { kind: 'goto'; index: number } // 0: overview; 1–9: that session in the sidebar
   | { kind: 'new' } // the launcher
+  | { kind: 'search' } // busca de sessão por nome, pasta, branch…
   | { kind: 'clear' }
   | { kind: 'find' }
   | { kind: 'help' }
@@ -43,7 +44,8 @@ export const KEY_DEFS: KeyDef[] = [
   { id: 'overview', label: 'Visão geral', action: { kind: 'goto', index: 0 }, app: 'meta+Digit0', web: 'alt+Digit0' },
   { id: 'new', label: 'Nova sessão (lançador)', action: { kind: 'new' }, app: 'meta+KeyN', web: 'alt+KeyN' },
   { id: 'sidebar', label: 'Esconder / mostrar a barra lateral', action: { kind: 'sidebar' }, app: 'meta+KeyB', web: 'meta+KeyB', also: ['alt+KeyB'] },
-  { id: 'clear', label: 'Limpar a tela e o histórico do terminal', action: { kind: 'clear' }, app: 'meta+KeyK', web: 'meta+KeyK', also: ['alt+KeyK'] },
+  { id: 'search', label: 'Buscar sessão', action: { kind: 'search' }, app: 'meta+KeyK', web: 'meta+KeyK', also: ['alt+KeyK'] },
+  { id: 'clear', label: 'Limpar a tela e o histórico do terminal', action: { kind: 'clear' }, app: 'shift+meta+KeyK', web: 'shift+meta+KeyK', also: ['alt+shift+KeyK'] },
   { id: 'find', label: 'Buscar no terminal', action: { kind: 'find' }, app: 'meta+KeyF', web: 'meta+KeyF', also: ['alt+KeyF'] },
   { id: 'settings', label: 'Configurações', action: { kind: 'settings' }, app: 'meta+Comma', web: 'alt+Comma' },
   { id: 'help', label: 'Lista de atalhos', action: { kind: 'help' }, app: 'meta+Slash', web: 'alt+Slash' },
@@ -140,6 +142,7 @@ export function shortcuts(keys: Record<string, string>): [string, string][] {
   return [
     ...mine,
     ['⌃⌘ ←↑↓→', 'Ir pro painel daquele lado'],
+    ['↑↓  Enter', 'Na busca de sessão: escolher e abrir; ⇧Enter abre ao lado'],
     [k('⌥1 … ⌥9', '⌘1 … ⌘9'), 'Ir para a sessão nº 1 a 9 da barra lateral'],
     ['⇧ + clique', 'Na barra lateral: abrir a sessão ao lado'],
     ['Duplo clique', 'Na barra lateral: renomear a sessão'],
