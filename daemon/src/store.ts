@@ -17,6 +17,8 @@ export interface SessionRecord {
   worktreeRoot: string | null;
   branch: string | null;
   unseen: boolean;
+  /** Where it goes in the list, among the others; null until you move it (then it sorts by creation). */
+  position?: number | null;
 }
 
 const MAX_EVENTS_PER_SESSION = 500;
@@ -45,6 +47,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS baselines (session_id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS logins (hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
     `);
+    // Added in 0.8.4: the order you dragged the sessions into.
+    const cols = this.db.prepare('PRAGMA table_info(sessions)').all() as { name: string }[];
+    if (!cols.some((c) => c.name === 'position')) this.db.exec('ALTER TABLE sessions ADD COLUMN position REAL');
   }
 
   /** How a session's folder was at its start (see changes.ts), as JSON. */
@@ -117,7 +122,7 @@ export class Store {
     const row = this.db
       .prepare(
         `SELECT id, name, cwd, command, created_at AS createdAt, workspace_id AS workspaceId, worktree,
-                worktree_root AS worktreeRoot, branch, unseen FROM sessions WHERE id = ?`,
+                worktree_root AS worktreeRoot, branch, unseen, position FROM sessions WHERE id = ?`,
       )
       .get(id) as (Omit<SessionRecord, 'unseen'> & { unseen: number }) | undefined;
     return row ? { ...row, unseen: row.unseen === 1 } : undefined;
@@ -125,6 +130,18 @@ export class Store {
 
   updateSession(id: string, r: { name: string; workspaceId: string | null }): void {
     this.db.prepare('UPDATE sessions SET name = ?, workspace_id = ? WHERE id = ?').run(r.name, r.workspaceId, id);
+  }
+
+  setPositions(list: { id: string; position: number }[]): void {
+    const st = this.db.prepare('UPDATE sessions SET position = ? WHERE id = ?');
+    this.db.exec('BEGIN');
+    try {
+      for (const p of list) st.run(p.position, p.id);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   setUnseen(id: string, unseen: boolean): void {

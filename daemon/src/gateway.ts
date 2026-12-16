@@ -4,7 +4,7 @@ import { stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { CreateSessionRequest, CreateWorkspaceRequest, UpdateSessionRequest, UpdateWorkspaceRequest, EventsClientMessage, FolderInfo, ReplyRequest, EventsServerMessage, Notice, TermClientMessage, TermServerMessage, UpdateInfo } from '../../shared/src/protocol.ts';
+import type { ReorderSessionsRequest, CreateSessionRequest, CreateWorkspaceRequest, UpdateSessionRequest, UpdateWorkspaceRequest, EventsClientMessage, FolderInfo, ReplyRequest, EventsServerMessage, Notice, TermClientMessage, TermServerMessage, UpdateInfo } from '../../shared/src/protocol.ts';
 import { LOGIN_TTL_MS, type Auth } from './auth.ts';
 import type { Media } from './changes.ts';
 import type { Config } from './config.ts';
@@ -123,6 +123,11 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     if (url.pathname === '/api/sessions' && req.method === 'POST') {
       const body = (await readJson(req)) as CreateSessionRequest;
       return sendJson(res, 201, { session: await sessions.create(body) });
+    }
+    if (url.pathname === '/api/sessions/order' && req.method === 'POST') {
+      sessions.reorder(((await readJson(req)) as ReorderSessionsRequest).ids);
+      res.writeHead(204).end();
+      return;
     }
     const r = /^\/api\/sessions\/([a-z0-9]+)\/reply$/.exec(url.pathname);
     if (r && req.method === 'POST') {

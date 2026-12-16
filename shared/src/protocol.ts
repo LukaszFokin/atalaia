@@ -201,6 +201,11 @@ export interface CreateSessionRequest {
 }
 
 /** Rename a session (empty: follow the agent's title or the folder again) or move it to another workspace (null: no workspace). */
+/** POST /api/sessions/order: these sessions, in the order you want them. */
+export interface ReorderSessionsRequest {
+  ids: string[];
+}
+
 export interface UpdateSessionRequest {
   name?: string;
   workspaceId?: string | null;

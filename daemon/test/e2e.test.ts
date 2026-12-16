@@ -404,6 +404,32 @@ test('workspaces: create, assign a session, remember it across a restart, delete
   assert.equal((await getSession(created.data.session.id))?.workspaceId, null);
 });
 
+test('sessions keep the order you drag them into, also after a restart; new ones go to the end', async () => {
+  const a = await createSession('sleep 30');
+  const b = await createSession('sleep 30');
+  const c = await createSession('sleep 30');
+  const ids = async () => (await api<{ sessions: SessionInfo[] }>('GET', '/api/sessions')).data.sessions.map((s) => s.id).filter((id) => [a, b, c].includes(id));
+  assert.deepEqual(await ids(), [a, b, c]);
+  assert.equal((await api('POST', '/api/sessions/order', { ids: [c, a, b] })).status, 204);
+  assert.deepEqual(await ids(), [c, a, b]);
+  // Only the ones sent trade places.
+  assert.equal((await api('POST', '/api/sessions/order', { ids: [b, a] })).status, 204);
+  assert.deepEqual(await ids(), [c, b, a]);
+  assert.equal((await api('POST', '/api/sessions/order', { ids: [a, 'nope'] })).status, 400);
+  assert.equal((await api('POST', '/api/sessions/order', { ids: [a, a] })).status, 400);
+  const d = await createSession('sleep 30');
+  const all = (await api<{ sessions: SessionInfo[] }>('GET', '/api/sessions')).data.sessions.map((s) => s.id);
+  assert.equal(all.at(-1), d);
+
+  const second = new SessionManager(cfg.tmux, { store: new Store(join(home, 'torre.db')), gh: null });
+  await second.start(10_000);
+  try {
+    assert.deepEqual(second.list().map((s) => s.id).filter((id) => [a, b, c].includes(id)), [c, b, a]);
+  } finally {
+    second.stop();
+  }
+});
+
 test('a session in its own worktree runs on a new branch in the same subfolder, and removal can delete it', async () => {
   const repo = gitRepo();
   const folder = await api<{ exists: boolean; repo: { root: string; branch: string } | null }>('GET', `/api/folder?path=${encodeURIComponent(join(repo, 'src'))}`);

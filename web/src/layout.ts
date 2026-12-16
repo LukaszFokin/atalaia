@@ -81,6 +81,32 @@ export function unplace(l: Layout, id: string): Layout {
   return { root, focus };
 }
 
+/** Where a dragged pane lands on another: in its place (they trade), or beside it on one side. */
+export type Spot = 'swap' | 'left' | 'right' | 'top' | 'bottom';
+
+/** Move pane `id` onto pane `target` (dragged by its title bar). It keeps the keyboard. */
+export function movePane(l: Layout, id: string, target: string, spot: Spot): Layout {
+  const ids = leaves(l.root);
+  if (!l.root || id === target || !ids.includes(id) || !ids.includes(target)) return l;
+  if (spot === 'swap') {
+    return { root: map(l.root, (p) => (p.id === id ? { t: 'pane', id: target } : p.id === target ? { t: 'pane', id } : p)), focus: id };
+  }
+  const rest = without(l.root, id)!;
+  const moved: Node = { t: 'pane', id };
+  const dir: Dir = spot === 'left' || spot === 'right' ? 'v' : 'h';
+  const first = spot === 'left' || spot === 'top';
+  return { root: map(rest, (p) => (p.id === target ? { t: 'split', dir, a: first ? moved : p, b: first ? p : moved } : p)), focus: id };
+}
+
+/** Which spot of a pane the pointer is over: near an edge (a quarter of the way in), that side; else the middle. */
+export function spotAt(x: number, y: number, w: number, h: number): Spot {
+  const fx = x / w;
+  const fy = y / h;
+  const edges: [Spot, number][] = [['left', fx], ['right', 1 - fx], ['top', fy], ['bottom', 1 - fy]];
+  const [side, d] = edges.reduce((m, e) => (e[1] < m[1] ? e : m));
+  return d < 0.25 ? side : 'swap';
+}
+
 function valid(n: unknown, depth = 0): n is Node {
   if (!n || typeof n !== 'object' || depth > MAX_PANES) return false;
   const x = n as Record<string, unknown>;

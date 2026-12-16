@@ -60,6 +60,8 @@ interface Live {
   /** Output arrived since lastLine was read. */
   dirty: boolean;
   meta: { workspaceId: string | null; worktree: string | null; worktreeRoot: string | null; branch: string | null };
+  /** Its place in the list: its creation time until you drag it somewhere else. */
+  position: number;
   /** Last state written to the timeline. */
   recorded: string;
   /** What changed in its folder; made when first asked for (or at creation). */
@@ -220,6 +222,7 @@ export class SessionManager extends EventEmitter {
       if (rec) {
         live.unseen = rec.unseen;
         live.meta = { workspaceId: rec.workspaceId, worktree: rec.worktree, worktreeRoot: rec.worktreeRoot, branch: rec.branch };
+        if (typeof rec.position === 'number') live.position = rec.position;
       }
     }
     await this.poll();
@@ -276,7 +279,26 @@ export class SessionManager extends EventEmitter {
   }
 
   list(): SessionInfo[] {
-    return [...this.sessions.values()].map((s) => this.view(s)).sort((a, b) => a.createdAt - b.createdAt);
+    return [...this.sessions.values()]
+      .sort((a, b) => a.position - b.position || a.info.createdAt - b.info.createdAt)
+      .map((s) => this.view(s));
+  }
+
+  /**
+   * Put these sessions in this order (dragged in the sidebar). They trade places among themselves:
+   * the others, and sessions created later (which go to the end), keep where they are.
+   */
+  reorder(ids: unknown): void {
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string')) throw new UserError('Ordem inválida');
+    if (new Set(ids).size !== ids.length) throw new UserError('Ordem inválida');
+    const lives = ids.map((id) => this.sessions.get(id));
+    if (lives.some((l) => !l)) throw new UserError('Sessão não existe');
+    const slots = lives.map((l) => l!.position).sort((a, b) => a - b);
+    // Equal slots (never moved, created the same millisecond) would not keep the order: spread them.
+    for (let i = 1; i < slots.length; i++) if (slots[i]! <= slots[i - 1]!) slots[i] = slots[i - 1]! + 0.001;
+    lives.forEach((l, i) => (l!.position = slots[i]!));
+    this.store?.setPositions(lives.map((l) => ({ id: l!.info.id, position: l!.position })));
+    this.emit('changed');
   }
 
   has(id: string): boolean {
@@ -662,6 +684,7 @@ export class SessionManager extends EventEmitter {
       unseen: false,
       lastLine: '',
       meta: { workspaceId: null, worktree: null, worktreeRoot: null, branch: null },
+      position: info.createdAt,
       recorded: '',
       changes: null,
       screen: [],

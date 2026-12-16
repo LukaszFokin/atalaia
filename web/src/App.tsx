@@ -3,7 +3,7 @@ import type { FileChange, FileDiff, FilesResponse, FolderInfo, PullInfo, PullsSt
 import { api, OPEN_UPDATE, useNow, useSessions, type NotifyPermission } from './api.ts';
 import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
-import { leaves, loadLayout, MAX_PANES, neighbour, place, rects, saveLayout, unplace, type Dir, type Layout } from './layout.ts';
+import { leaves, loadLayout, MAX_PANES, movePane, neighbour, place, rects, saveLayout, spotAt, unplace, type Dir, type Layout, type Spot } from './layout.ts';
 
 type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' } | { kind: 'pulls' };
 
@@ -84,6 +84,61 @@ export function App() {
   };
 
   const order = groupSessions(all, workspaces).flatMap((g) => g.items);
+
+  /** The session being dragged in the sidebar, and where it would land: before `before`, or at the group's end. */
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [dropAt, setDropAt] = useState<{ group: string; before: string | null } | null>(null);
+  /** Put a session in a group (its workspace) before another one, or at the end; saves the whole order. */
+  const moveSession = (id: string, group: string, before: string | null) => {
+    const groups = groupSessions(all, workspaces, true);
+    const from = groups.find((g) => g.items.some((s) => s.id === id));
+    const to = groups.find((g) => (g.ws?.id ?? '') === group);
+    if (!from || !to || before === id) return;
+    const lists = groups.map((g) => g.items.map((s) => s.id).filter((x) => x !== id));
+    const list = lists[groups.indexOf(to)]!;
+    const at = before ? list.indexOf(before) : -1;
+    list.splice(at < 0 ? list.length : at, 0, id);
+    const ids = lists.flat();
+    if (from === to && ids.join(' ') === order.map((s) => s.id).join(' ')) return;
+    const save = async () => {
+      if (from !== to) await api.update(id, { workspaceId: to.ws?.id ?? null });
+      await api.reorder(ids);
+    };
+    save().catch((err: Error) => toast(err.message, 'error'));
+  };
+  const dragEnd = () => {
+    setDragging(null);
+    setDropAt(null);
+  };
+  /** A session moved with ⌥↑↓ keeps the keyboard, even when it lands in another workspace's list. */
+  const keepFocus = useRef<{ id: string; until: number } | null>(null);
+  useEffect(() => {
+    const k = keepFocus.current;
+    if (!k) return;
+    // Only while the move is being saved: afterwards, a list update never takes the keyboard.
+    if (Date.now() > k.until) {
+      keepFocus.current = null;
+      return;
+    }
+    const el = document.querySelector<HTMLElement>(`.session-item[data-session="${k.id}"]`);
+    if (el && el !== document.activeElement) el.focus();
+  }, [all]);
+  /** Drag handlers for a group's list and head: dropping there puts the session at the group's end. */
+  const groupDrop = (group: string) =>
+    dragging
+      ? {
+          onDragOver: (e: React.DragEvent) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (dropAt?.group !== group || dropAt.before !== null) setDropAt({ group, before: null });
+          },
+          onDrop: (e: React.DragEvent) => {
+            e.preventDefault();
+            moveSession(dragging, group, null);
+            dragEnd();
+          },
+        }
+      : {};
   const run = (a: Action): boolean => {
     const inSession = effective.kind === 'session' && !!current;
     switch (a.kind) {
@@ -237,8 +292,16 @@ export function App() {
             Shell
           </button>
         </div>
-        {groupSessions(all, workspaces).map((g) => (
-          <div key={g.ws?.id ?? 'none'} className={'sidebar-group' + (g.ws ? ' ws' : '')} style={g.ws ? ({ '--ws': g.ws.color } as CSSProperties) : undefined}>
+        {groupSessions(all, workspaces, !!dragging).map((g, gi, groups) => {
+          const key = g.ws?.id ?? '';
+          const into = dropAt?.group === key && dropAt.before === null;
+          return (
+          <div
+            key={g.ws?.id ?? 'none'}
+            className={'sidebar-group' + (g.ws ? ' ws' : '') + (into ? ' drop-end' : '')}
+            style={g.ws ? ({ '--ws': g.ws.color } as CSSProperties) : undefined}
+            {...groupDrop(key)}
+          >
             <WorkspaceHead
               ws={g.ws}
               label={workspaces.length ? 'Sem workspace' : 'Sessões'}
@@ -251,19 +314,43 @@ export function App() {
               }}
               onRemoved={() => setFilter(null)}
             />
-            <ul className="session-list">
-              {g.items.map((s) => (
+            <ul className={'session-list' + (dragging && !g.items.length ? ' drop-zone' : '')}>
+              {g.items.map((s, i) => (
                 <SessionItem
                   key={s.id}
                   session={s}
                   className={(effective.kind === 'session' && layout.focus === s.id ? ' active' : onScreen.has(s.id) ? ' shown' : '') + (s.unseen && s.kind !== 'shell' ? ' unseen' : '')}
-                  hint={order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ⇧ clique abre ao lado · duplo clique renomeia` : '⇧ clique abre ao lado · duplo clique renomeia'}
+                  hint={(order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ` : '') + '⇧ clique abre ao lado · duplo clique renomeia · arraste ou ⌥↑↓ para mudar de lugar'}
                   onOpen={(beside) => open(s.id, beside ? 'v' : null)}
+                  dragging={dragging === s.id}
+                  dropBefore={!!dragging && dropAt?.group === key && dropAt.before === s.id}
+                  onDragStart={() => setDragging(s.id)}
+                  onDragEnd={dragEnd}
+                  onDragOver={(after) => {
+                    if (!dragging) return;
+                    // Below an item's middle means before the next one (or the group's end).
+                    const before = after ? (g.items[i + 1]?.id ?? null) : s.id;
+                    if (dropAt?.group !== key || dropAt.before !== before) setDropAt({ group: key, before });
+                  }}
+                  onDrop={() => {
+                    if (dragging && dropAt) moveSession(dragging, dropAt.group, dropAt.before);
+                    dragEnd();
+                  }}
+                  onMove={(step) => {
+                    keepFocus.current = { id: s.id, until: Date.now() + 2000 };
+                    // ⌥↑/⌥↓: one place up or down; past the group's edge, into the next workspace.
+                    if (step < 0 && i > 0) moveSession(s.id, key, g.items[i - 1]!.id);
+                    else if (step > 0 && i < g.items.length - 1) moveSession(s.id, key, g.items[i + 2]?.id ?? null);
+                    else if (step < 0 && gi > 0) moveSession(s.id, groups[gi - 1]!.ws?.id ?? '', null);
+                    else if (step > 0 && gi < groups.length - 1) moveSession(s.id, groups[gi + 1]!.ws?.id ?? '', groups[gi + 1]!.items[0]?.id ?? null);
+                    else if (step > 0 && g.ws) moveSession(s.id, '', null); // out of the last workspace
+                  }}
                 />
               ))}
             </ul>
           </div>
-        ))}
+          );
+        })}
         {connection !== 'open' && <div className="conn-note">{connection === 'closed' ? 'Sem conexão com o daemon. Tentando de novo…' : 'Conectando…'}</div>}
         <div className="sidebar-foot">
           <button className="btn quiet" onClick={() => setHelp(true)} title={`${MOD}/`}>
@@ -318,6 +405,7 @@ export function App() {
             }}
             onClosePane={(id) => setLayout((l) => unplace(l, id))}
             onSplit={(dir) => run({ kind: 'split', dir })}
+            onMovePane={(id, target, spot) => setLayout((l) => movePane(l, id, target, spot))}
           />
         )}
       </main>
@@ -720,7 +808,21 @@ function SideResizer({ width, onWidth }: { width: number; onWidth: (w: number) =
   );
 }
 
-function SessionItem({ session: s, className, hint, onOpen }: { session: SessionInfo; className: string; hint: string; onOpen: (beside: boolean) => void }) {
+function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore, onDragStart, onDragEnd, onDragOver, onDrop, onMove }: {
+  session: SessionInfo;
+  className: string;
+  hint: string;
+  onOpen: (beside: boolean) => void;
+  dragging: boolean;
+  /** A dragged session would land just above this one. */
+  dropBefore: boolean;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  /** The pointer is over this item: in its lower half (`after`) or upper. */
+  onDragOver: (after: boolean) => void;
+  onDrop: () => void;
+  onMove: (step: -1 | 1) => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
   const cancelled = useRef(false);
@@ -732,7 +834,21 @@ function SessionItem({ session: s, className, hint, onOpen }: { session: Session
     api.update(s.id, { name }).catch((err: Error) => toast(err.message, 'error'));
   };
   return (
-    <li>
+    <li
+      className={(dragging ? 'dragging' : '') + (dropBefore ? ' drop-before' : '')}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'move';
+        const r = e.currentTarget.getBoundingClientRect();
+        onDragOver(e.clientY > r.top + r.height / 2);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onDrop();
+      }}
+    >
       {editing ? (
         <form
           className="session-item editing"
@@ -766,6 +882,21 @@ function SessionItem({ session: s, className, hint, onOpen }: { session: Session
       ) : (
         <button
           className={'session-item ' + s.kind + className}
+          data-session={s.id}
+          draggable
+          onDragStart={(e) => {
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', s.name);
+            onDragStart();
+          }}
+          onDragEnd={onDragEnd}
+          onKeyDown={(e) => {
+            if (e.altKey && !e.metaKey && !e.ctrlKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+              e.preventDefault();
+              e.stopPropagation();
+              onMove(e.key === 'ArrowUp' ? -1 : 1);
+            }
+          }}
           onClick={(e) => onOpen(e.shiftKey)}
           onDoubleClick={() => {
             setValue(s.autoName ? '' : s.name);
@@ -952,7 +1083,8 @@ function Rail({ groups, needs, overview, pullsView, pullsWaiting, onPulls, focus
 /** A workspace's sessions in the overview: agents and commands with their state, then terminals, then ended ones. */
 function WorkspaceSection({ ws, label, items, now, onOpen }: { ws: Workspace | null; label: string; items: SessionInfo[]; now: number; onOpen: (id: string) => void }) {
   const order = (s: SessionInfo) => (s.status === 'exited' ? 2 : s.kind === 'shell' ? 1 : 0);
-  const rows = [...items].sort((a, b) => order(a) - order(b) || a.createdAt - b.createdAt);
+  // Running sessions first, then shells, then ended ones; within each, your order from the sidebar.
+  const rows = [...items].sort((a, b) => order(a) - order(b));
   const id = 'sec-' + (ws?.id ?? 'none');
   return (
     <section aria-labelledby={id} className="ws-section" style={ws ? ({ '--ws': ws.color } as CSSProperties) : undefined}>
@@ -1249,7 +1381,9 @@ function RemoveButton({ session, label = 'Remover', className = 'btn quiet', onR
   );
 }
 
-function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspaces, onFocus, onClosePane, onSplit }: {
+function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspaces, onFocus, onClosePane, onSplit, onMovePane }: {
+  /** A pane dragged by its title bar onto another: they trade places, or it goes to that side. */
+  onMovePane: (id: string, target: string, spot: Spot) => void;
   /** The pane filling the screen, if any. */
   zoomed: string | null;
   onZoom: (id: string) => void;
@@ -1272,6 +1406,13 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
     setOpenFile(null);
   }, [session.id]);
   const split = panes.length > 1;
+  /** The pane being dragged by its title bar, and where it would land. */
+  const [paneDrag, setPaneDrag] = useState<string | null>(null);
+  const [over, setOver] = useState<{ id: string; spot: Spot } | null>(null);
+  const endPaneDrag = () => {
+    setPaneDrag(null);
+    setOver(null);
+  };
   return (
     <div className="session-view">
       <header className="toolbar">
@@ -1323,7 +1464,17 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
                 onMouseDown={() => onFocus(s.id)}
               >
                 {split && (
-                  <div className="pane-head">
+                  <div
+                    className={'pane-head' + (paneDrag === s.id ? ' dragging' : '')}
+                    draggable={!zoomed}
+                    title={zoomed ? undefined : 'Arraste para outro terminal: no meio, eles trocam de lugar; perto de uma borda, vai para aquele lado'}
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', s.name);
+                      setPaneDrag(s.id);
+                    }}
+                    onDragEnd={endPaneDrag}
+                  >
                     <KindMark s={s} />
                     <span className="pane-name">{s.name}</span>
                     {s.kind !== 'shell' && <span className={'session-state ' + s.state}>{stateLabel(s)}</span>}
@@ -1347,6 +1498,30 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
                     >
                       ✕
                     </button>
+                  </div>
+                )}
+                {paneDrag && paneDrag !== s.id && (
+                  // Over the terminal while a pane is dragged, so the drop lands here and not in xterm.
+                  <div
+                    className="pane-drop"
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      const r = e.currentTarget.getBoundingClientRect();
+                      const spot = spotAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height);
+                      if (over?.id !== s.id || over.spot !== spot) setOver({ id: s.id, spot });
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((o) => (o?.id === s.id ? null : o));
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      onMovePane(paneDrag, s.id, spotAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height));
+                      endPaneDrag();
+                    }}
+                  >
+                    {over?.id === s.id && <div className={'pane-drop-hint ' + over.spot}>{over.spot === 'swap' ? 'Trocar de lugar' : 'Pôr deste lado'}</div>}
                   </div>
                 )}
                 <div className="term-wrap">
@@ -2170,11 +2345,12 @@ function KindMark({ s }: { s: SessionInfo }) {
 }
 
 /** Sessions by workspace, in workspace order; those without one last. */
-function groupSessions(sessions: SessionInfo[], workspaces: Workspace[]): { ws: Workspace | null; items: SessionInfo[] }[] {
+/** Sessions by workspace, then those in none. `keepNone` shows that last group even when empty (a place to drop). */
+function groupSessions(sessions: SessionInfo[], workspaces: Workspace[], keepNone = false): { ws: Workspace | null; items: SessionInfo[] }[] {
   const groups: { ws: Workspace | null; items: SessionInfo[] }[] = workspaces.map((ws) => ({ ws, items: sessions.filter((s) => s.workspaceId === ws.id) }));
   const known = new Set(workspaces.map((w) => w.id));
   const rest = sessions.filter((s) => !s.workspaceId || !known.has(s.workspaceId));
-  if (rest.length || !workspaces.length) groups.push({ ws: null, items: rest });
+  if (rest.length || !workspaces.length || keepNone) groups.push({ ws: null, items: rest });
   return groups;
 }
 

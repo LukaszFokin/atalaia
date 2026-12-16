@@ -41,6 +41,8 @@ export const api = {
   create: (req: CreateSessionRequest) => call<{ session: SessionInfo }>('POST', '/api/sessions', req).then((r) => r.session),
   kill: (id: string, removeWorktree = false) =>
     call<{ worktreeKept: string | null }>('DELETE', `/api/sessions/${id}${removeWorktree ? '?worktree=remove' : ''}`),
+  /** These sessions, in this order (the others keep their places). */
+  reorder: (ids: string[]) => call<void>('POST', '/api/sessions/order', { ids }),
   update: (id: string, req: UpdateSessionRequest) => call<{ session: SessionInfo }>('PATCH', `/api/sessions/${id}`, req).then((r) => r.session),
   /** Opens the Mac's folder dialog; null when you cancel. */
   pickFolder: (start: string) => call<{ path: string | null }>('POST', '/api/pick-folder', { start }).then((r) => r.path),

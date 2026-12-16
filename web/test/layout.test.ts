@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { leaves, neighbour, parseLayout, place, rects, unplace, type Layout } from '../src/layout.ts';
+import { leaves, movePane, neighbour, parseLayout, place, rects, spotAt, unplace, type Layout } from '../src/layout.ts';
 
 const empty: Layout = { root: null, focus: null };
 
@@ -62,4 +62,31 @@ test('⌃⌘ arrows go to the pane on that side, and stop at the edge', () => {
   assert.equal(neighbour(l, 'a', 'left'), null);
   assert.equal(neighbour(l, 'b', 'up'), null);
   assert.equal(neighbour(l, 'd', 'right'), null);
+});
+
+test('dragging a pane: onto the middle of another they trade places, onto an edge it goes to that side', () => {
+  let l = place(empty, 'a', 'v');
+  l = place(l, 'b', 'v');
+  l = place(l, 'c', 'h'); // a | (b over c)
+  const swapped = movePane(l, 'a', 'c', 'swap'); // c | (b over a)
+  assert.deepEqual(leaves(swapped.root), ['c', 'b', 'a']);
+  assert.equal(swapped.focus, 'a');
+  assert.deepEqual(rects(swapped.root).get('a'), { x: 50, y: 50, w: 50, h: 50 });
+  const below = movePane(l, 'a', 'c', 'bottom'); // b over (c over a)
+  assert.deepEqual(leaves(below.root), ['b', 'c', 'a']);
+  assert.deepEqual(rects(below.root).get('b'), { x: 0, y: 0, w: 100, h: 50 });
+  assert.deepEqual(rects(below.root).get('a'), { x: 0, y: 75, w: 100, h: 25 });
+  const left = movePane(l, 'c', 'a', 'left'); // (c | a) | b
+  assert.deepEqual(leaves(left.root), ['c', 'a', 'b']);
+  assert.deepEqual(rects(left.root).get('b'), { x: 50, y: 0, w: 50, h: 100 });
+  assert.equal(movePane(l, 'a', 'a', 'left'), l);
+  assert.equal(movePane(l, 'a', 'zz', 'swap'), l);
+});
+
+test('the spot under the pointer: a quarter in from an edge, else the middle', () => {
+  assert.equal(spotAt(10, 50, 100, 100), 'left');
+  assert.equal(spotAt(95, 50, 100, 100), 'right');
+  assert.equal(spotAt(50, 5, 100, 100), 'top');
+  assert.equal(spotAt(50, 90, 100, 100), 'bottom');
+  assert.equal(spotAt(50, 50, 100, 100), 'swap');
 });
