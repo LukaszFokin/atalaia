@@ -5,10 +5,10 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState } from 'react';
 import type { TermClientMessage, TermServerMessage } from '../../shared/src/protocol.ts';
-import { wsUrl } from './api.ts';
+import { api, wsUrl } from './api.ts';
 import { isAppShortcut } from './keys.ts';
 import { effectiveTheme, getSettings, subscribeSettings } from './prefs.ts';
-import type { ITheme } from '@xterm/xterm';
+import type { ILink, ITheme } from '@xterm/xterm';
 import type { Settings } from '../../shared/src/protocol.ts';
 
 const DARK: ITheme = {
@@ -69,10 +69,75 @@ export function termCommand(cmd: TermCommand): void {
   window.dispatchEvent(new CustomEvent<TermCommand>('torre:term', { detail: cmd }));
 }
 
-/** Web links leave for the browser (in the app, for the Mac's default browser). */
+/** Web links leave for the browser (in the app, for the Mac's default browser); file links open on the Mac. */
 function openLink(uri: string): void {
+  if (/^file:\/\//i.test(uri)) {
+    try {
+      const url = new URL(uri);
+      if (!url.hostname || url.hostname === 'localhost') void api.openPath(decodeURIComponent(url.pathname)).catch(() => {});
+    } catch {
+      // Not a URL after all.
+    }
+    return;
+  }
   if (!/^https?:\/\//i.test(uri)) return;
   window.open(uri, '_blank', 'noopener,noreferrer');
+}
+
+/** Paths the daemon found in a line's text (only ones that exist), kept so hovering asks once. */
+const pathCache = new Map<string, Promise<{ start: number; end: number; path: string }[]>>();
+function pathsIn(sessionId: string, text: string) {
+  const key = sessionId + '\n' + text;
+  let p = pathCache.get(key);
+  if (!p) {
+    p = api.paths(sessionId, text).catch(() => []);
+    pathCache.set(key, p);
+    if (pathCache.size > 300) pathCache.delete(pathCache.keys().next().value!);
+    // A file made later becomes a link when you hover again.
+    window.setTimeout(() => pathCache.delete(key), 30_000);
+  }
+  return p;
+}
+
+/**
+ * File paths in the terminal's text open with a click, like web links: absolute ones (with spaces and
+ * accents too) and ones relative to the session's folder. A line wrapped on screen is read whole.
+ */
+function pathLinks(term: XTerm, sessionId: string) {
+  return {
+    provideLinks(y: number, callback: (links: ILink[] | undefined) => void) {
+      const buf = term.buffer.active;
+      let first = y - 1;
+      while (first > 0 && buf.getLine(first)?.isWrapped) first--;
+      let last = y - 1;
+      while (buf.getLine(last + 1)?.isWrapped) last++;
+      let text = '';
+      const at: { x: number; y: number }[] = [];
+      for (let row = first; row <= last; row++) {
+        const line = buf.getLine(row);
+        if (!line) break;
+        for (let x = 0; x < line.length; x++) {
+          const cell = line.getCell(x);
+          if (!cell || cell.getWidth() === 0) continue;
+          const chars = (cell.getChars() || ' ').normalize('NFC');
+          for (let k = 0; k < chars.length; k++) at.push({ x: x + 1, y: row + 1 });
+          text += chars;
+        }
+      }
+      const trimmed = text.trimEnd();
+      if (!/[/.]/.test(trimmed)) return callback(undefined);
+      void pathsIn(sessionId, trimmed).then((found) => {
+        const links: ILink[] = [];
+        for (const f of found) {
+          const start = at[f.start];
+          const end = at[f.end - 1];
+          if (!start || !end || end.y < y || start.y > y) continue;
+          links.push({ range: { start, end }, text: trimmed.slice(f.start, f.end), activate: () => void api.openPath(f.path).catch(() => {}) });
+        }
+        callback(links.length ? links : undefined);
+      });
+    },
+  };
 }
 
 const SEARCH_DARK = {
@@ -110,13 +175,14 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
       ...termOptions(getSettings()),
       allowProposedApi: true, // search highlights use decorations
       // Links a program marks itself (OSC 8, as Claude Code does) open with a click, like plain URLs.
-      linkHandler: { activate: (_e, uri) => openLink(uri), allowNonHttpProtocols: false },
+      linkHandler: { activate: (_e, uri) => openLink(uri), allowNonHttpProtocols: true },
     });
     const fit = new FitAddon();
     const search = new SearchAddon();
     term.loadAddon(fit);
     term.loadAddon(search);
     term.loadAddon(new WebLinksAddon((_e, uri) => openLink(uri)));
+    term.registerLinkProvider(pathLinks(term, sessionId));
     term.open(el);
     fit.fit();
     // Torre's own shortcuts (⌥T, ⌘K…) are handled by the page; the terminal must not type them.

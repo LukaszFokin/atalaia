@@ -1,4 +1,5 @@
 import type { SettingsStore } from './settings.ts';
+import { findPaths, openPath } from './links.ts';
 import { DEFAULT_SETTINGS, type PlanStatus, type Settings } from '../../shared/src/protocol.ts';
 import type { Updates } from './updates.ts';
 import { createReadStream } from 'node:fs';
@@ -208,6 +209,19 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       } finally {
         picking = false;
       }
+    }
+    // File paths in a terminal's line, to open with a click: only what exists on this Mac.
+    const lp = /^\/api\/sessions\/([a-z0-9]+)\/paths$/.exec(url.pathname);
+    if (lp && req.method === 'POST') {
+      const text = String(((await readJson(req)) as { text?: unknown }).text ?? '').slice(0, 4000);
+      return sendJson(res, 200, { paths: findPaths(text, sessions.folderOf(lp[1]!)) });
+    }
+    if (url.pathname === '/api/open' && req.method === 'POST') {
+      const path = ((await readJson(req)) as { path?: unknown }).path;
+      if (typeof path !== 'string' || !path.startsWith('/')) return sendJson(res, 400, { error: 'Caminho inválido.' });
+      const args = await openPath(path);
+      if (!args) return sendJson(res, 404, { error: 'Esse arquivo não existe mais.' });
+      return sendJson(res, 200, { opened: args });
     }
     const q = /^\/api\/sessions\/([a-z0-9]+)\/queue(?:\/(\d+))?$/.exec(url.pathname);
     if (q && !q[2] && req.method === 'POST') {

@@ -885,6 +885,30 @@ test('queued messages go to the agent one at a time, each when its turn ends', a
   }
 });
 
+test('file paths in a line: found with spaces and relative to the folder, opened on the Mac', async () => {
+  process.env.TORRE_OPEN = 'off';
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'atalaia-paths-')));
+  const file = join(dir, 'Vídeo novo', 'narração final.wav');
+  mkdirSync(join(dir, 'Vídeo novo'));
+  writeFileSync(file, '');
+  const id = await createSession(`cd '${dir}'; sleep 30`);
+  try {
+    await waitForSession(id, (s) => s.folder === dir, 'session in the folder');
+    const text = `- ${file}, e também Vídeo novo/narração final.wav:3 e nada.wav`;
+    const { status, data } = await api<{ paths: { start: number; end: number; path: string }[] }>('POST', `/api/sessions/${id}/paths`, { text });
+    assert.equal(status, 200);
+    assert.deepEqual(data.paths.map((p) => p.path), [file, file]);
+    assert.equal(text.slice(data.paths[0]!.start, data.paths[0]!.end), file);
+    const opened = await api<{ opened: string[] }>('POST', '/api/open', { path: file });
+    assert.deepEqual(opened.data.opened, [file]);
+    assert.equal((await api('POST', '/api/open', { path: join(dir, 'nada.wav') })).status, 404);
+    assert.equal((await api('POST', '/api/open', { path: 'relativo.wav' })).status, 400);
+  } finally {
+    await api('DELETE', `/api/sessions/${id}`);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('settings: read, changed in parts, and pushed to every open page', async () => {
   const events = new WebSocket(`ws://127.0.0.1:${cfg.port}/ws/events`, { headers: { Cookie: cookie(), Origin: base } });
   const seen: { theme: string; fontSize: number }[] = [];

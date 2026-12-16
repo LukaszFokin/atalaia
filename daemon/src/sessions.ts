@@ -58,6 +58,8 @@ interface Live {
   /** The context's size, from the status line Atalaia gives Claude (raw @torre_status, and read). */
   statusRaw: string;
   context: SessionInfo['context'];
+  /** When it joined the list here: a poll that asked tmux before then cannot see it yet. */
+  addedAt: number;
   /** Messages for the agent, sent one per finished turn. */
   queue: QueuedMessage[];
   /** When the last queued message went: the agent has it, and the next waits for its turn to end. */
@@ -368,6 +370,13 @@ export class SessionManager extends EventEmitter {
     }
   }
 
+  /** The folder a session's terminal is in now (where its relative paths start). */
+  folderOf(id: string): string {
+    const live = this.sessions.get(id);
+    if (!live) throw new UserError('Sessão não existe');
+    return live.info.folder;
+  }
+
   private async changesOf(id: string): Promise<Changes> {
     const live = this.sessions.get(id);
     if (!live) throw new UserError('Sessão não existe');
@@ -572,7 +581,9 @@ export class SessionManager extends EventEmitter {
       const visible = await client.command(`capture-pane -p -e -t ${pane}`);
       snapshot = normal.join('\r\n') + '\x1b[0m\x1b[?1049h\x1b[H\x1b[2J' + visible.join('\r\n');
     } else {
-      snapshot = (await client.command(`capture-pane -p -e -S -2000 -t ${pane}`)).join('\r\n');
+      // Wrapped lines joined (-J): the terminal wraps them again at the same width, and knows they are
+      // one line, so a long path or URL split on screen is still one link.
+      snapshot = (await client.command(`capture-pane -p -e -J -S -2000 -t ${pane}`)).join('\r\n');
     }
     snapshot += '\x1b[0m' + `\x1b[${(cy ?? 0) + 1};${(cx ?? 0) + 1}H`;
     const entry = live.subs.get(sub);
@@ -870,6 +881,7 @@ export class SessionManager extends EventEmitter {
       usage: null,
       statusRaw: '',
       context: null,
+      addedAt: 0,
       queue: this.store?.queued(info.id) ?? [],
       queueSentAt: 0,
       tasks: [],
@@ -886,6 +898,7 @@ export class SessionManager extends EventEmitter {
       hookAt: 0,
       dirty: true,
     };
+    live.addedAt = Date.now();
     this.sessions.set(info.id, live);
     this.ensureClient(live);
     return live;
@@ -1167,6 +1180,7 @@ export class SessionManager extends EventEmitter {
     this.polling = true;
     try {
       let out = '';
+      const asked = Date.now();
       try {
         out = await tmux(this.tmuxOpts, ['list-panes', '-a', '-F', ['#{session_name}', '#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', '#{pane_dead_time}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_title}', '#{pane_pid}', '#{@torre_hook}', '#{@torre_claude}', '#{@torre_resume}', '#{@torre_status}'].join(SEP)]);
       } catch (err) {
@@ -1234,7 +1248,8 @@ export class SessionManager extends EventEmitter {
         }
       }
       for (const [id, live] of this.sessions) {
-        if (seen.has(id)) continue;
+        // Not listed because it was made after tmux was asked: it is new, not gone.
+        if (seen.has(id) || live.addedAt >= asked) continue;
         live.client?.close();
         for (const sub of live.subs.keys()) sub.sendMessage({ t: 'exited', code: live.info.exitCode });
         this.sessions.delete(id);

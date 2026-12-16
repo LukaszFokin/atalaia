@@ -67,6 +67,8 @@ export const api = {
   diff: (id: string, path: string) => call<FileDiff>('GET', `/api/sessions/${id}/diff?path=${encodeURIComponent(path)}`),
   timeline: (id: string) => call<{ events: TimelineEvent[] }>('GET', `/api/sessions/${id}/timeline`).then((r) => r.events),
   folder: (path: string) => call<FolderInfo>('GET', `/api/folder?path=${encodeURIComponent(path)}`),
+  paths: (id: string, text: string) => call<{ paths: { start: number; end: number; path: string }[] }>('POST', `/api/sessions/${id}/paths`, { text }).then((r) => r.paths),
+  openPath: (path: string) => call<{ opened: string[] }>('POST', '/api/open', { path }),
   enqueue: (id: string, text: string) => call<{ queue: QueuedMessage[] }>('POST', `/api/sessions/${id}/queue`, { text }),
   dequeue: (id: string, messageId: number) => call<{ queue: QueuedMessage[] }>('DELETE', `/api/sessions/${id}/queue/${messageId}`),
   branches: (path: string) => call<BranchesResponse>('GET', `/api/branches?path=${encodeURIComponent(path)}`),
