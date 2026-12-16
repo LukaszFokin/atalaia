@@ -15,6 +15,7 @@ import { Notifier } from '../src/notify.ts';
 import { SessionManager } from '../src/sessions.ts';
 import { tmux } from '../src/tmux/server.ts';
 import { Store } from '../src/store.ts';
+import { SettingsStore } from '../src/settings.ts';
 import type { FileDiff, FilesResponse, Notice, SessionInfo, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
 
 // Runs a real daemon against a throwaway tmux server (own socket, own home).
@@ -25,6 +26,7 @@ let base: string;
 let home: string;
 let hookScript: string;
 let store: Store;
+let settings: SettingsStore;
 let auth: Auth;
 let login: string;
 const systemNotices: Notice[] = [];
@@ -49,10 +51,11 @@ before(async () => {
   sessions.on('notice', (n) => notifier.notify(n));
   auth = new Auth(cfg.token, store);
   login = auth.newLogin();
+  settings = new SettingsStore(join(home, 'settings.json'));
   server = createGateway(cfg, sessions, notifier, auth, async (start) => {
     pickerStarts.push(start);
     return pickerAnswer;
-  });
+  }, null, settings);
   await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
   base = `http://127.0.0.1:${port}`;
 });
@@ -822,5 +825,28 @@ test('an ended Claude session can be resumed in its conversation, in the same se
     await api('DELETE', `/api/sessions/${plain}`);
   } finally {
     await api('DELETE', `/api/sessions/${id}`);
+  }
+});
+
+test('settings: read, changed in parts, and pushed to every open page', async () => {
+  const events = new WebSocket(`ws://127.0.0.1:${cfg.port}/ws/events`, { headers: { Cookie: cookie(), Origin: base } });
+  const seen: { theme: string; fontSize: number }[] = [];
+  events.on('message', (raw) => {
+    const msg = JSON.parse(String(raw)) as { t: string; settings?: { theme: string; fontSize: number } };
+    if (msg.t === 'settings') seen.push(msg.settings!);
+  });
+  try {
+    await waitFor(() => seen.length === 1, 'settings on connect');
+    assert.equal(seen[0]!.theme, 'dark');
+    const { status, data } = await api<{ theme: string; fontSize: number; keys: Record<string, string> }>('PATCH', '/api/settings', { theme: 'light', keys: { shell: 'ctrl+alt+KeyS' } });
+    assert.equal(status, 200);
+    assert.equal(data.theme, 'light');
+    assert.equal(data.fontSize, 13);
+    await waitFor(() => seen.length === 2, 'settings pushed');
+    assert.equal(seen[1]!.theme, 'light');
+    assert.deepEqual((await api<{ keys: Record<string, string> }>('GET', '/api/settings')).data.keys, { shell: 'ctrl+alt+KeyS' });
+  } finally {
+    events.close();
+    settings.update({ theme: 'dark', keys: {} });
   }
 });

@@ -8,6 +8,7 @@ import { Notifier } from './notify.ts';
 import { playFile, writeSounds } from './sounds.ts';
 import { SessionManager } from './sessions.ts';
 import { Store } from './store.ts';
+import { SettingsStore } from './settings.ts';
 import { Updates } from './updates.ts';
 import type { UpdateInfo } from '../../shared/src/protocol.ts';
 
@@ -29,8 +30,9 @@ if (!tmuxPath) {
 const claudeSettings = installClaudeAdapter(cfg.home, tmuxPath);
 const store = new Store(join(cfg.home, 'torre.db'));
 const sessions = new SessionManager(cfg.tmux, { claudeSettings, store, worktreesDir: join(cfg.home, 'worktrees'), baselinesDir: join(cfg.home, 'baselines'), gh: process.env.TORRE_GH === 'off' ? null : process.env.TORRE_GH || 'gh' });
+const settings = new SettingsStore(join(cfg.home, 'settings.json'));
 const sounds = cfg.sound ? writeSounds(join(cfg.home, 'sounds')) : null;
-const notifier = new Notifier(cfg.notify, { sound: sounds ? (n) => playFile(sounds[n.kind]) : undefined });
+const notifier = new Notifier(cfg.notify, { sound: sounds ? (n) => playFile(sounds[n.kind]) : undefined, prefs: () => settings.get() });
 sessions.on('error', (err) => console.error('[atalaia] erro:', err));
 sessions.on('notice', (n) => notifier.notify(n));
 await sessions.start();
@@ -42,7 +44,7 @@ updates.on('new', (info: UpdateInfo) =>
   notifier.notify({ sessionId: '', kind: 'update', title: `Atalaia ${info.latest} disponível`, body: 'Clique para ver o que mudou e atualizar.' }),
 );
 updates.start();
-const server = createGateway(cfg, sessions, notifier, auth, undefined, updates);
+const server = createGateway(cfg, sessions, notifier, auth, undefined, updates, settings);
 server.listen(cfg.port, '127.0.0.1', () => {
   const base = cfg.dev ? 'http://localhost:5173' : `http://127.0.0.1:${cfg.port}`;
   // A login link only on a terminal you are looking at, never into the service's log file.

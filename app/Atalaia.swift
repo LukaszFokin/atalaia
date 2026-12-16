@@ -416,8 +416,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Atalaia"
         window.titlebarAppearsTransparent = true
-        window.backgroundColor = NSColor(red: 0x0f / 255, green: 0x11 / 255, blue: 0x15 / 255, alpha: 1)
-        window.appearance = NSAppearance(named: .darkAqua)
+        // Behind the page: its own background, dark or light as the appearance in effect.
+        window.backgroundColor = NSColor(name: nil) { look in
+            look.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(red: 0x0f / 255, green: 0x11 / 255, blue: 0x15 / 255, alpha: 1)
+                : NSColor(red: 0xf7 / 255, green: 0xf7 / 255, blue: 0xf8 / 255, alpha: 1)
+        }
+        applyTheme(UserDefaults.standard.string(forKey: "theme") ?? "dark")
         window.contentView = web
         window.minSize = NSSize(width: 760, height: 480)
         window.setFrameAutosaveName("AtalaiaMain")
@@ -669,6 +674,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
         case "askNotify":
             askNotifications()
+        case "theme":
+            if let theme = body["theme"] as? String { applyTheme(theme) }
+        case "keys":
+            guard let keys = body["keys"] as? [String: String], keys != menuKeys else { return }
+            menuKeys = keys
+            UserDefaults.standard.set(keys, forKey: "keys")
+            buildMainMenu()
         case "log":
             debug("page \(body["text"] as? String ?? "")")
         case "start":
@@ -824,7 +836,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         page("open('\(id.filter { $0.isLetter || $0.isNumber })')")
     }
 
+    /// The theme chosen in Configurações: the window's title bar and background follow it ("system": the Mac's).
+    func applyTheme(_ theme: String) {
+        UserDefaults.standard.set(theme, forKey: "theme")
+        window.appearance = theme == "light" ? NSAppearance(named: .aqua) : theme == "system" ? nil : NSAppearance(named: .darkAqua)
+    }
+
     // MARK: Main menu
+
+    /// The page's shortcuts, as set in Configurações: action id → combo ("meta+KeyT", "" for none).
+    lazy var menuKeys: [String: String] = UserDefaults.standard.dictionary(forKey: "keys") as? [String: String] ?? [:]
+
+    /// A combo as a menu key equivalent, or nil when the menu cannot show it.
+    func keyEquivalent(_ combo: String) -> (String, NSEvent.ModifierFlags)? {
+        if combo.isEmpty { return ("", []) }
+        var parts = combo.split(separator: "+").map(String.init)
+        guard let code = parts.popLast() else { return nil }
+        var mods: NSEvent.ModifierFlags = []
+        for m in parts {
+            switch m {
+            case "ctrl": mods.insert(.control)
+            case "alt": mods.insert(.option)
+            case "shift": mods.insert(.shift)
+            case "meta": mods.insert(.command)
+            default: return nil
+            }
+        }
+        func fn(_ c: Int) -> String { String(Character(UnicodeScalar(c)!)) }
+        let named: [String: String] = [
+            "BracketLeft": "[", "BracketRight": "]", "Slash": "/", "Backslash": "\\", "Comma": ",", "Period": ".",
+            "Semicolon": ";", "Quote": "'", "Backquote": "`", "Minus": "-", "Equal": "=", "Enter": "\r", "NumpadEnter": "\r",
+            "Space": " ", "Tab": "\t", "Backspace": "\u{8}", "Escape": "\u{1b}",
+            "ArrowLeft": fn(NSLeftArrowFunctionKey), "ArrowRight": fn(NSRightArrowFunctionKey),
+            "ArrowUp": fn(NSUpArrowFunctionKey), "ArrowDown": fn(NSDownArrowFunctionKey),
+        ]
+        if let k = named[code] { return (k, mods) }
+        if code.hasPrefix("Key"), code.count == 4 { return (code.dropFirst(3).lowercased(), mods) }
+        if code.hasPrefix("Digit"), code.count == 6 { return (String(code.last!), mods) }
+        if code.hasPrefix("F"), let n = Int(code.dropFirst()), (1...12).contains(n) { return (fn(NSF1FunctionKey + n - 1), mods) }
+        return nil
+    }
 
     func buildMainMenu() {
         let main = NSMenu()
@@ -835,9 +886,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             top.submenu = m
             main.addItem(top)
         }
-        func act(_ title: String, _ key: String, _ action: String, mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
-            let it = NSMenuItem(title: title, action: #selector(pageAction(_:)), keyEquivalent: key)
-            it.keyEquivalentModifierMask = mods
+        func act(_ title: String, _ key: String, _ action: String, mods: NSEvent.ModifierFlags = .command, id: String? = nil) -> NSMenuItem {
+            // Yours from Configurações, when you changed it.
+            let (k, m) = id.flatMap { menuKeys[$0] }.flatMap { keyEquivalent($0) } ?? (key, mods)
+            let it = NSMenuItem(title: title, action: #selector(pageAction(_:)), keyEquivalent: k)
+            it.keyEquivalentModifierMask = m
             it.target = self
             it.representedObject = action
             return it
@@ -857,6 +910,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             std("Sobre o Atalaia", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
             check,
             .separator(),
+            act("Configurações…", ",", "{kind:'settings'}", id: "settings"),
+            .separator(),
             login,
             .separator(),
             std("Ocultar o Atalaia", #selector(NSApplication.hide(_:)), "h"),
@@ -865,12 +920,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             std("Sair do Atalaia", #selector(NSApplication.terminate(_:)), "q"),
         ])
         sub("Sessão", [
-            act("Shell novo", "t", "{kind:'shell'}"),
-            act("Dividir lado a lado", "d", "{kind:'split',dir:'v'}"),
-            act("Dividir em cima e embaixo", "d", "{kind:'split',dir:'h'}", mods: [.command, .shift]),
-            act("Nova sessão…", "n", "{kind:'new'}"),
+            act("Shell novo", "t", "{kind:'shell'}", id: "shell"),
+            act("Dividir lado a lado", "d", "{kind:'split',dir:'v'}", id: "split-v"),
+            act("Dividir em cima e embaixo", "d", "{kind:'split',dir:'h'}", mods: [.command, .shift], id: "split-h"),
+            act("Nova sessão…", "n", "{kind:'new'}", id: "new"),
             .separator(),
-            act("Fechar terminal…", "w", "{kind:'closePane'}"),
+            act("Fechar terminal…", "w", "{kind:'closePane'}", id: "close"),
             std("Fechar janela", #selector(NSWindow.performClose(_:)), "w", mods: [.command, .shift]),
         ])
         sub("Editar", [
@@ -882,10 +937,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             std("Colar", #selector(NSText.paste(_:)), "v"),
             std("Selecionar tudo", #selector(NSText.selectAll(_:)), "a"),
             .separator(),
-            act("Buscar no terminal", "f", "{kind:'find'}"),
-            act("Limpar terminal", "k", "{kind:'clear'}"),
+            act("Buscar no terminal", "f", "{kind:'find'}", id: "find"),
+            act("Limpar terminal", "k", "{kind:'clear'}", id: "clear"),
         ])
-        var goItems = [act("Visão geral", "0", "{kind:'goto',index:0}"), .separator()]
+        var goItems = [act("Visão geral", "0", "{kind:'goto',index:0}", id: "overview"), .separator()]
         for i in 1...9 { goItems.append(act("Sessão \(i)", "\(i)", "{kind:'goto',index:\(i)}")) }
         func arrow(_ c: Int) -> String { String(Character(UnicodeScalar(c)!)) }
         goItems += [
@@ -894,17 +949,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             act("Painel à direita", arrow(NSRightArrowFunctionKey), "{kind:'paneDir',dir:'right'}", mods: [.command, .control]),
             act("Painel acima", arrow(NSUpArrowFunctionKey), "{kind:'paneDir',dir:'up'}", mods: [.command, .control]),
             act("Painel abaixo", arrow(NSDownArrowFunctionKey), "{kind:'paneDir',dir:'down'}", mods: [.command, .control]),
-            act("Painel anterior", "[", "{kind:'pane',step:-1}"),
-            act("Próximo painel", "]", "{kind:'pane',step:1}"),
+            act("Painel anterior", "[", "{kind:'pane',step:-1}", id: "pane-prev"),
+            act("Próximo painel", "]", "{kind:'pane',step:1}", id: "pane-next"),
             .separator(),
-            act("Maximizar painel", "\r", "{kind:'zoom'}"),
+            act("Maximizar painel", "\r", "{kind:'zoom'}", id: "zoom"),
         ]
         sub("Ir", goItems)
         let reload = NSMenuItem(title: "Recarregar", action: #selector(reloadPage), keyEquivalent: "r")
         reload.target = self
         sub("Ver", [
-            act("Mostrar/esconder barra lateral", "b", "{kind:'sidebar'}"),
-            act("Atalhos", "/", "{kind:'help'}"),
+            act("Mostrar/esconder barra lateral", "b", "{kind:'sidebar'}", id: "sidebar"),
+            act("Atalhos", "/", "{kind:'help'}", id: "help"),
             reload,
             .separator(),
             std("Tela cheia", #selector(NSWindow.toggleFullScreen(_:)), "f", mods: [.command, .control]),

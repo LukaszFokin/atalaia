@@ -1,3 +1,5 @@
+import type { SettingsStore } from './settings.ts';
+import { DEFAULT_SETTINGS, type Settings } from '../../shared/src/protocol.ts';
 import type { Updates } from './updates.ts';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
@@ -42,7 +44,7 @@ const TYPES: Record<string, string> = {
  *   token from ~/.torre/token in an Authorization header (never in a URL);
  * - state-changing requests and WebSockets need an Origin that is ours (blocks other sites).
  */
-export function createGateway(cfg: Config, sessions: SessionManager, notifier: Notifier, auth: Auth, pickFolder: FolderPicker = macFolderPicker, updates: Updates | null = null): Server {
+export function createGateway(cfg: Config, sessions: SessionManager, notifier: Notifier, auth: Auth, pickFolder: FolderPicker = macFolderPicker, updates: Updates | null = null, settings: SettingsStore | null = null): Server {
   let picking = false;
   const hosts = new Set([`127.0.0.1:${cfg.port}`, `localhost:${cfg.port}`]);
   const origins = new Set([`http://127.0.0.1:${cfg.port}`, `http://localhost:${cfg.port}`]);
@@ -162,6 +164,13 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     if (url.pathname === '/api/pulls/refresh' && req.method === 'POST') {
       return sendJson(res, 200, await sessions.refreshPulls());
     }
+    if (url.pathname === '/api/settings' && req.method === 'GET') {
+      return sendJson(res, 200, settings?.get() ?? DEFAULT_SETTINGS);
+    }
+    if (url.pathname === '/api/settings' && req.method === 'PATCH') {
+      if (!settings) return sendJson(res, 404, { error: 'Não encontrado' });
+      return sendJson(res, 200, settings.update(await readJson(req)));
+    }
     if (url.pathname === '/api/update' && req.method === 'GET') {
       return sendJson(res, 200, updates?.get() ?? { current: '', latest: null, notes: [], checkedAt: null, error: null });
     }
@@ -253,6 +262,9 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       pushUpdate(updates.get());
       updates.on('changed', pushUpdate);
     }
+    const pushSettings = (s: Settings) => send({ t: 'settings', settings: s });
+    pushSettings(settings?.get() ?? DEFAULT_SETTINGS);
+    settings?.on('changed', pushSettings);
     ws.on('message', (raw, isBinary) => {
       if (isBinary) return;
       let msg: EventsClientMessage;
@@ -270,6 +282,7 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       sessions.off('changed', push);
       sessions.off('workspaces', pushWorkspaces);
       updates?.off('changed', pushUpdate);
+      settings?.off('changed', pushSettings);
       notifier.removePage(show);
     });
   }

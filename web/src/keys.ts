@@ -15,49 +15,110 @@ export type Action =
   | { kind: 'find' }
   | { kind: 'help' }
   | { kind: 'sidebar' } // hide or show the sidebar (⌘B)
-  | { kind: 'update' }; // show the new version's notes (the app's menu)
+  | { kind: 'update' } // show the new version's notes (the app's menu)
+  | { kind: 'settings' };
 
-/** What a key press means to Torre, or null when it belongs to the terminal or the page. */
-export function actionFor(e: KeyboardEvent): Action | null {
-  if (e.type !== 'keydown') return null;
-  const opt = e.altKey && !e.metaKey && !e.ctrlKey;
-  const cmd = e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey;
+/** True inside the Atalaia app (its window sets this before the page loads). */
+export const IN_APP = typeof window !== 'undefined' && (window as { atalaiaApp?: boolean }).atalaiaApp === true;
+
+/** A shortcut you can change in Configurações: its default in the app (⌘) and in a browser (⌥). */
+export interface KeyDef {
+  id: string;
+  label: string;
+  action: Action;
+  app: string;
+  web: string;
+  /** Also works, unless you change it. */
+  also?: string[];
+}
+
+export const KEY_DEFS: KeyDef[] = [
+  { id: 'shell', label: 'Shell novo na pasta da sessão aberta', action: { kind: 'shell' }, app: 'meta+KeyT', web: 'alt+KeyT' },
+  { id: 'split-v', label: 'Dividir lado a lado', action: { kind: 'split', dir: 'v' }, app: 'meta+KeyD', web: 'alt+KeyD' },
+  { id: 'split-h', label: 'Dividir em cima e embaixo', action: { kind: 'split', dir: 'h' }, app: 'shift+meta+KeyD', web: 'alt+shift+KeyD' },
+  { id: 'close', label: 'Fechar o terminal (pergunta antes)', action: { kind: 'closePane' }, app: 'meta+KeyW', web: 'alt+KeyW' },
+  { id: 'pane-prev', label: 'Painel anterior', action: { kind: 'pane', step: -1 }, app: 'meta+BracketLeft', web: 'alt+BracketLeft' },
+  { id: 'pane-next', label: 'Próximo painel', action: { kind: 'pane', step: 1 }, app: 'meta+BracketRight', web: 'alt+BracketRight' },
+  { id: 'zoom', label: 'Maximizar o painel / voltar à divisão', action: { kind: 'zoom' }, app: 'meta+Enter', web: 'meta+Enter', also: ['meta+NumpadEnter'] },
+  { id: 'overview', label: 'Visão geral', action: { kind: 'goto', index: 0 }, app: 'meta+Digit0', web: 'alt+Digit0' },
+  { id: 'new', label: 'Nova sessão (lançador)', action: { kind: 'new' }, app: 'meta+KeyN', web: 'alt+KeyN' },
+  { id: 'sidebar', label: 'Esconder / mostrar a barra lateral', action: { kind: 'sidebar' }, app: 'meta+KeyB', web: 'meta+KeyB', also: ['alt+KeyB'] },
+  { id: 'clear', label: 'Limpar a tela e o histórico do terminal', action: { kind: 'clear' }, app: 'meta+KeyK', web: 'meta+KeyK', also: ['alt+KeyK'] },
+  { id: 'find', label: 'Buscar no terminal', action: { kind: 'find' }, app: 'meta+KeyF', web: 'meta+KeyF', also: ['alt+KeyF'] },
+  { id: 'settings', label: 'Configurações', action: { kind: 'settings' }, app: 'meta+Comma', web: 'alt+Comma' },
+  { id: 'help', label: 'Lista de atalhos', action: { kind: 'help' }, app: 'meta+Slash', web: 'alt+Slash' },
+];
+
+/** The key combo of a key press: "ctrl+alt+shift+meta+KeyT", modifiers always in that order. */
+export function comboOf(e: KeyboardEvent): string {
   const code = e.code || codeOf(e.key);
-  if (cmd && code === 'KeyK') return { kind: 'clear' };
-  if (cmd && code === 'KeyF') return { kind: 'find' };
-  if (cmd && (code === 'Enter' || code === 'NumpadEnter')) return { kind: 'zoom' };
-  if (cmd && code === 'KeyB') return { kind: 'sidebar' };
+  return `${e.ctrlKey ? 'ctrl+' : ''}${e.altKey ? 'alt+' : ''}${e.shiftKey ? 'shift+' : ''}${e.metaKey ? 'meta+' : ''}${code}`;
+}
+
+/** The combos each shortcut answers to now: what you set, else its defaults here. "" is none. */
+export function bindings(keys: Record<string, string>): Map<string, KeyDef> {
+  const map = new Map<string, KeyDef>();
+  for (const d of KEY_DEFS) {
+    const mine = keys[d.id];
+    const combos = mine !== undefined ? [mine] : IN_APP ? [d.app, d.web, ...(d.also ?? [])] : [d.web, ...(d.also ?? [])];
+    for (const c of combos) if (c && !map.has(c)) map.set(c, d);
+  }
+  return map;
+}
+
+/** The shortcut a combo shows as, in the app or in a browser: what you set, else the default. */
+export function comboFor(d: KeyDef, keys: Record<string, string>): string {
+  return keys[d.id] ?? (IN_APP ? d.app : d.web);
+}
+
+const KEY_LABEL: Record<string, string> = {
+  BracketLeft: '[', BracketRight: ']', Slash: '/', Backslash: '\\', Comma: ',', Period: '.', Semicolon: ';', Quote: "'",
+  Backquote: '`', Minus: '-', Equal: '=', Enter: 'Enter', NumpadEnter: 'Enter', Space: 'Espaço', Tab: 'Tab', Backspace: '⌫',
+  ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc',
+};
+
+/** "⌥⇧D" for "alt+shift+KeyD". */
+export function comboLabel(combo: string): string {
+  if (!combo) return '';
+  const parts = combo.split('+');
+  const code = parts.pop()!;
+  const mods = parts.map((m) => ({ ctrl: '⌃', alt: '⌥', shift: '⇧', meta: '⌘' })[m] ?? '').join('');
+  const key = KEY_LABEL[code] ?? code.replace(/^Key|^Digit|^Numpad/, '');
+  return mods + key;
+}
+
+/** Combos a browser keeps for itself: a page never sees them. */
+export function browserTakes(combo: string): boolean {
+  return /^(shift\+)?meta\+(KeyT|KeyW|KeyN|KeyQ|KeyR|KeyL|KeyH|KeyM|Digit[1-9]|Tab|Comma)$/.test(combo);
+}
+
+let current = bindings({});
+let recording = false;
+
+/** While a shortcut is being recorded in Configurações, no key does anything else. */
+export function setRecording(on: boolean): void {
+  recording = on;
+}
+
+/** Use these shortcuts from now on (the settings arrived or changed). */
+export function setKeys(keys: Record<string, string>): void {
+  current = bindings(keys);
+}
+
+/** What a key press means to Atalaia, or null when it belongs to the terminal or the page. */
+export function actionFor(e: KeyboardEvent): Action | null {
+  if (e.type !== 'keydown' || recording) return null;
+  const combo = comboOf(e);
+  const mine = current.get(combo);
+  if (mine) return mine.action;
   // ⌃⌘ arrows: neither the browser nor macOS use them.
   if (e.metaKey && e.ctrlKey && !e.altKey && !e.shiftKey) {
-    const arrow = /^Arrow(Left|Right|Up|Down)$/.exec(code);
+    const arrow = /^Arrow(Left|Right|Up|Down)$/.exec(e.code || codeOf(e.key));
     if (arrow) return { kind: 'paneDir', dir: arrow[1]!.toLowerCase() as 'left' | 'right' | 'up' | 'down' };
   }
-  if (!opt) return null;
-  if (e.shiftKey) return code === 'KeyD' ? { kind: 'split', dir: 'h' } : null;
-  switch (code) {
-    case 'KeyT':
-      return { kind: 'shell' };
-    case 'KeyD':
-      return { kind: 'split', dir: 'v' };
-    case 'KeyW':
-      return { kind: 'closePane' };
-    case 'BracketRight':
-      return { kind: 'pane', step: 1 };
-    case 'BracketLeft':
-      return { kind: 'pane', step: -1 };
-    case 'KeyN':
-      return { kind: 'new' };
-    case 'KeyK':
-      return { kind: 'clear' };
-    case 'KeyF':
-      return { kind: 'find' };
-    case 'Slash':
-      return { kind: 'help' };
-    case 'KeyB':
-      return { kind: 'sidebar' };
-  }
-  const digit = /^Digit([0-9])$/.exec(code);
-  if (digit) return { kind: 'goto', index: Number(digit[1]) };
+  // ⌥1–9 (⌘1–9 in the app): that session in the sidebar.
+  const digit = /^(?:alt|meta)\+Digit([1-9])$/.exec(combo);
+  if (digit && (combo.startsWith('alt') || IN_APP)) return { kind: 'goto', index: Number(digit[1]) };
   return null;
 }
 
@@ -65,33 +126,21 @@ export function actionFor(e: KeyboardEvent): Action | null {
 function codeOf(key: string): string {
   if (/^[a-z]$/i.test(key)) return 'Key' + key.toUpperCase();
   if (/^[0-9]$/.test(key)) return 'Digit' + key;
-  return ({ '[': 'BracketLeft', ']': 'BracketRight', '/': 'Slash', Enter: 'Enter', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown' } as Record<string, string>)[key] ?? '';
+  return ({ '[': 'BracketLeft', ']': 'BracketRight', '/': 'Slash', ',': 'Comma', Enter: 'Enter', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown' } as Record<string, string>)[key] ?? '';
 }
 
 export function isAppShortcut(e: KeyboardEvent): boolean {
   return actionFor(e) !== null;
 }
 
-/** True inside the Atalaia app (its window sets this before the page loads). */
-export const IN_APP = (window as { atalaiaApp?: boolean }).atalaiaApp === true;
-
 /** The list shown by ⌥/ (and the Atalhos button). In the app, ⌘ does what ⌥ does in a browser. */
-export function shortcuts(): [string, string][] {
+export function shortcuts(keys: Record<string, string>): [string, string][] {
   const k = (opt: string, cmd: string) => (IN_APP ? cmd : opt);
+  const mine = KEY_DEFS.map((d) => [comboLabel(comboFor(d, keys)) || '—', d.label] as [string, string]);
   return [
-    [k('⌥T', '⌘T'), 'Shell novo na pasta da sessão aberta'],
-    [k('⌥D', '⌘D'), 'Dividir lado a lado: shell novo à direita'],
-    [k('⌥⇧D', '⌘⇧D'), 'Dividir em cima e embaixo: shell novo embaixo'],
-    [k('⌥W', '⌘W'), 'Fechar o terminal (pergunta antes)'],
+    ...mine,
     ['⌃⌘ ←↑↓→', 'Ir pro painel daquele lado'],
-    ['⌘Enter', 'Maximizar o painel / voltar à divisão'],
-    [k('⌥[  ⌥]', '⌘[  ⌘]'), 'Painel anterior / próximo'],
     [k('⌥1 … ⌥9', '⌘1 … ⌘9'), 'Ir para a sessão nº 1 a 9 da barra lateral'],
-    [k('⌥0', '⌘0'), 'Visão geral'],
-    [k('⌥N', '⌘N'), 'Nova sessão (lançador)'],
-    [k('⌘B  ⌥B', '⌘B'), 'Esconder / mostrar a barra lateral'],
-    ['⌘K', 'Limpar a tela e o histórico do terminal'],
-    ['⌘F', 'Buscar no terminal'],
     ['⇧ + clique', 'Na barra lateral: abrir a sessão ao lado'],
     ['Duplo clique', 'Na barra lateral: renomear a sessão'],
     ['Arrastar', 'Na barra lateral: mudar a sessão de lugar ou de workspace'],
@@ -100,6 +149,5 @@ export function shortcuts(): [string, string][] {
     ['⇧Enter', 'Nova linha no prompt do agente'],
     ['Clique no link', 'Abrir no navegador'],
     ['⌘C  ⌘V', 'Copiar a seleção / colar'],
-    [k('⌥/', '⌘/'), 'Mostrar esta lista'],
   ];
 }

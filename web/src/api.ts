@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { getSettings, setSettings } from './prefs.ts';
 import type {
+  Settings,
   CreateSessionRequest,
   EventsClientMessage,
   EventsServerMessage,
@@ -38,6 +40,12 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
+  /** Change some settings; every open page gets the new ones on its events socket. */
+  saveSettings: (patch: Partial<Settings>) => {
+    // Shown at once; the daemon's answer (what it kept) follows.
+    setSettings({ ...getSettings(), ...patch });
+    return call<Settings>('PATCH', '/api/settings', patch).then((s) => (setSettings(s), s));
+  },
   create: (req: CreateSessionRequest) => call<{ session: SessionInfo }>('POST', '/api/sessions', req).then((r) => r.session),
   kill: (id: string, removeWorktree = false) =>
     call<{ worktreeKept: string | null }>('DELETE', `/api/sessions/${id}${removeWorktree ? '?worktree=remove' : ''}`),
@@ -164,6 +172,7 @@ export function useSessions(onOpen: (id: string) => void): {
         }
         else if (msg.t === 'notify') show(msg);
         else if (msg.t === 'update') setUpdate(msg.update);
+        else if (msg.t === 'settings') setSettings(msg.settings);
       };
       ws.onclose = () => {
         if (stopped) return;

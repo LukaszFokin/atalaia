@@ -5,6 +5,7 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 
 ## Próxima versão
 
+- Configurações: tema claro, escuro ou igual ao Mac; fonte, tamanho e cursor do terminal; quais avisos aparecem e o som; e atalhos que você muda como quiser. Valem no app e no navegador ao mesmo tempo.
 - Retomar: uma sessão em que o Claude terminou ganha o botão Retomar, que abre o Claude de novo ali mesmo, na mesma conversa (claude --resume), com o mesmo comando.
 
 ## 0.8.4 — 2026-12-15

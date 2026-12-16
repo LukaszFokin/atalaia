@@ -7,6 +7,52 @@ import { useEffect, useRef, useState } from 'react';
 import type { TermClientMessage, TermServerMessage } from '../../shared/src/protocol.ts';
 import { wsUrl } from './api.ts';
 import { isAppShortcut } from './keys.ts';
+import { effectiveTheme, getSettings, subscribeSettings } from './prefs.ts';
+import type { ITheme } from '@xterm/xterm';
+import type { Settings } from '../../shared/src/protocol.ts';
+
+const DARK: ITheme = {
+  background: '#0a0c0f',
+  foreground: '#c9ced6',
+  cursor: '#e8eaed',
+  selectionBackground: '#26324a',
+};
+
+// Light: the 16 colors too, since the usual ones (yellow, white) vanish on white.
+const LIGHT: ITheme = {
+  background: '#ffffff',
+  foreground: '#1f2329',
+  cursor: '#1f2329',
+  cursorAccent: '#ffffff',
+  selectionBackground: '#cfdcf6',
+  black: '#1f2329',
+  red: '#c42b2b',
+  green: '#1f7a3a',
+  yellow: '#8a6400',
+  blue: '#2457c5',
+  magenta: '#8a3fa8',
+  cyan: '#0f7480',
+  white: '#6b717b',
+  brightBlack: '#5b616b',
+  brightRed: '#d9473f',
+  brightGreen: '#2a8f49',
+  brightYellow: '#9c7300',
+  brightBlue: '#3a6fe0',
+  brightMagenta: '#9d52bd',
+  brightCyan: '#178894',
+  brightWhite: '#8a9099',
+};
+
+function termOptions(s: Settings) {
+  return {
+    fontFamily: s.fontFamily,
+    fontSize: s.fontSize,
+    lineHeight: s.lineHeight,
+    cursorBlink: s.cursorBlink,
+    scrollback: s.scrollback,
+    theme: effectiveTheme(s) === 'light' ? LIGHT : DARK,
+  };
+}
 
 interface Props {
   sessionId: string;
@@ -29,12 +75,19 @@ function openLink(uri: string): void {
   window.open(uri, '_blank', 'noopener,noreferrer');
 }
 
-const SEARCH_COLORS = {
+const SEARCH_DARK = {
   matchBackground: '#3a3216',
   matchOverviewRuler: '#d29922',
   activeMatchBackground: '#7a5a12',
   activeMatchColorOverviewRuler: '#f0b429',
 };
+const SEARCH_LIGHT = {
+  matchBackground: '#fbe7a6',
+  matchOverviewRuler: '#d29922',
+  activeMatchBackground: '#f5c542',
+  activeMatchColorOverviewRuler: '#c98a00',
+};
+const searchColors = () => (effectiveTheme() === 'light' ? SEARCH_LIGHT : SEARCH_DARK);
 
 /** A live terminal bound to one session. Remount (key) to switch sessions. */
 export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
@@ -54,20 +107,10 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
     const el = host.current;
     if (!el) return;
     const term = new XTerm({
-      fontFamily: '"SF Mono", Menlo, Monaco, monospace',
-      fontSize: 13,
-      lineHeight: 1.2,
-      cursorBlink: true,
-      scrollback: 5000,
+      ...termOptions(getSettings()),
       allowProposedApi: true, // search highlights use decorations
       // Links a program marks itself (OSC 8, as Claude Code does) open with a click, like plain URLs.
       linkHandler: { activate: (_e, uri) => openLink(uri), allowNonHttpProtocols: false },
-      theme: {
-        background: '#0a0c0f',
-        foreground: '#c9ced6',
-        cursor: '#e8eaed',
-        selectionBackground: '#26324a',
-      },
     });
     const fit = new FitAddon();
     const search = new SearchAddon();
@@ -143,8 +186,16 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
       }, 60);
     });
     observer.observe(el);
+    // Settings changed (here or on another page): the terminal follows at once, and fits again.
+    const unsubscribe = subscribeSettings(() => {
+      Object.assign(term.options, termOptions(getSettings()));
+      const before = `${term.cols}x${term.rows}`;
+      fit.fit();
+      if (`${term.cols}x${term.rows}` !== before) send({ t: 'resize', cols: term.cols, rows: term.rows });
+    });
 
     return () => {
+      unsubscribe();
       document.removeEventListener('visibilitychange', reportVisible);
       window.removeEventListener('focus', reportVisible);
       window.removeEventListener('blur', reportVisible);
@@ -225,7 +276,7 @@ function FindBar({ search, onClose }: { search: SearchAddon; onClose: () => void
     window.addEventListener('torre:term', again);
     return () => window.removeEventListener('torre:term', again);
   }, []);
-  const opts = { decorations: SEARCH_COLORS };
+  const opts = { decorations: searchColors() };
   // Newest output is at the bottom, so searching starts there and Enter walks up to older lines.
   const find = (q: string, dir: 'up' | 'down') => {
     if (!q) {

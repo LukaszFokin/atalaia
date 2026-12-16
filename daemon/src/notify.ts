@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import type { Notice } from '../../shared/src/protocol.ts';
+import type { Notice, Settings } from '../../shared/src/protocol.ts';
 
 export type NotifyMode = 'auto' | 'off';
 type Show = (n: Notice) => void;
@@ -14,11 +14,13 @@ export class Notifier {
   private readonly mode: NotifyMode;
   private readonly system: Show;
   private readonly sound: Show | undefined;
+  private readonly prefs: (() => Settings) | undefined;
 
-  constructor(mode: NotifyMode, opts: { system?: Show; sound?: Show } = {}) {
+  constructor(mode: NotifyMode, opts: { system?: Show; sound?: Show; prefs?: () => Settings } = {}) {
     this.mode = mode;
     this.system = opts.system ?? showWithOsascript;
     this.sound = opts.sound;
+    this.prefs = opts.prefs;
   }
 
   addPage(show: Show): void {
@@ -30,7 +32,11 @@ export class Notifier {
   }
 
   notify(n: Notice): void {
-    this.sound?.(n);
+    const p = this.prefs?.();
+    // Notices you turned off in the settings: neither shown nor heard. A new version always is.
+    const wanted = n.kind === 'update' || !p || p.notices[n.kind === 'stopped' ? 'done' : n.kind];
+    if (!wanted) return;
+    if (!p || p.sound) this.sound?.(n);
     if (this.pages.size) {
       for (const show of this.pages) show(n);
       return;

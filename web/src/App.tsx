@@ -3,6 +3,8 @@ import type { FileChange, FileDiff, FilesResponse, FolderInfo, PullInfo, PullsSt
 import { api, OPEN_UPDATE, useNow, useSessions, type NotifyPermission } from './api.ts';
 import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
+import { SettingsDialog, type Section } from './Settings.tsx';
+import { useSettings } from './prefs.ts';
 import { leaves, loadLayout, MAX_PANES, movePane, neighbour, place, rects, saveLayout, spotAt, unplace, type Dir, type Layout, type Spot } from './layout.ts';
 
 type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' } | { kind: 'pulls' };
@@ -20,6 +22,7 @@ export function App() {
   const [view, setView] = useState<View>({ kind: 'overview' });
   const [layout, setLayout] = useState<Layout>(loadLayout);
   const [help, setHelp] = useState(false);
+  const [settingsAt, setSettingsAt] = useState<Section | null>(null);
   const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('torre.sidebar') !== 'closed');
   useEffect(() => {
     localStorage.setItem('torre.sidebar', sideOpen ? 'open' : 'closed');
@@ -195,6 +198,10 @@ export function App() {
       case 'update':
         window.dispatchEvent(new Event(OPEN_UPDATE));
         return true;
+      case 'settings':
+        setHelp(false);
+        setSettingsAt((at) => (at ? null : 'look'));
+        return true;
     }
   };
   const runRef = useRef(run);
@@ -353,6 +360,9 @@ export function App() {
         })}
         {connection !== 'open' && <div className="conn-note">{connection === 'closed' ? 'Sem conexão com o daemon. Tentando de novo…' : 'Conectando…'}</div>}
         <div className="sidebar-foot">
+          <button className="btn quiet" onClick={() => setSettingsAt('look')} title="Tema, fonte, avisos e atalhos">
+            Configurações
+          </button>
           <button className="btn quiet" onClick={() => setHelp(true)} title={`${MOD}/`}>
             Atalhos
           </button>
@@ -409,7 +419,16 @@ export function App() {
           />
         )}
       </main>
-      {help && <Shortcuts onClose={() => setHelp(false)} />}
+      {help && (
+        <Shortcuts
+          onClose={() => setHelp(false)}
+          onChange={() => {
+            setHelp(false);
+            setSettingsAt('keys');
+          }}
+        />
+      )}
+      {settingsAt && <SettingsDialog start={settingsAt} onClose={() => setSettingsAt(null)} permission={permission} askPermission={askPermission} />}
       {closing && (
         <CloseTerminal
           session={closing}
@@ -1817,7 +1836,8 @@ function CloseTerminal({ session, onScreen, onHide, onClose }: {
 }
 
 /** The list of shortcuts (⌥/). */
-function Shortcuts({ onClose }: { onClose: () => void }) {
+function Shortcuts({ onClose, onChange }: { onClose: () => void; onChange: () => void }) {
+  const prefs = useSettings();
   const box = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -1845,7 +1865,7 @@ function Shortcuts({ onClose }: { onClose: () => void }) {
           <button className="btn quiet small" onClick={onClose} aria-label="Fechar">✕</button>
         </div>
         <dl>
-          {shortcuts().map(([k, what]) => (
+          {shortcuts(prefs.keys).map(([k, what]) => (
             <div key={k} className="shortcut">
               <dt><kbd>{k}</kbd></dt>
               <dd>{what}</dd>
@@ -1855,7 +1875,8 @@ function Shortcuts({ onClose }: { onClose: () => void }) {
         <p className="muted small-note">
           {IN_APP
             ? 'Os atalhos com ⌥ (Option) também funcionam, como no navegador.'
-            : 'No navegador ⌘T, ⌘W e ⌘1–9 são do navegador, por isso aqui os atalhos usam ⌥ (Option). No app Atalaia eles usam ⌘.'}
+            : 'No navegador ⌘T, ⌘W e ⌘1–9 são do navegador, por isso aqui os atalhos usam ⌥ (Option). No app Atalaia eles usam ⌘.'}{' '}
+          <button className="link-button" onClick={onChange}>Mudar atalhos</button>
         </p>
       </div>
     </div>

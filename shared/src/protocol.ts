@@ -256,13 +256,45 @@ export interface Notice {
   kind: 'waiting' | 'turn' | 'stopped' | 'done' | 'failed' | 'update';
 }
 
+/** Your preferences, kept by the daemon so the app and every browser share them. */
+export interface Settings {
+  theme: 'dark' | 'light' | 'system';
+  /** The terminal's text. */
+  fontSize: number;
+  fontFamily: string;
+  lineHeight: number;
+  cursorBlink: boolean;
+  /** Lines a terminal keeps to scroll back through. */
+  scrollback: number;
+  /** Atalaia's own sounds on this Mac. */
+  sound: boolean;
+  /** Which notices to show: someone waits for you, a turn ended, a session stopped or ended, one failed. */
+  notices: Record<'waiting' | 'turn' | 'done' | 'failed', boolean>;
+  /** Shortcuts you changed: action id → key combo ("alt+KeyT", "meta+shift+KeyD"). The rest keep their default. */
+  keys: Record<string, string>;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  theme: 'dark',
+  fontSize: 13,
+  fontFamily: '"SF Mono", Menlo, Monaco, monospace',
+  lineHeight: 1.2,
+  cursorBlink: true,
+  scrollback: 5000,
+  sound: true,
+  notices: { waiting: true, turn: true, done: true, failed: true },
+  keys: {},
+};
+
 /** Messages the daemon sends on /ws/events. */
 export type EventsServerMessage =
   | { t: 'sessions'; sessions: SessionInfo[] }
   | { t: 'workspaces'; workspaces: Workspace[]; recentFolders: string[] }
   | ({ t: 'notify' } & Notice)
   /** Whether a newer release exists; sent on connect and whenever that changes. */
-  | { t: 'update'; update: UpdateInfo };
+  | { t: 'update'; update: UpdateInfo }
+  /** Sent on connect and whenever they change (on this page or another). */
+  | { t: 'settings'; settings: Settings };
 
 /** Messages the browser sends on /ws/events. */
 export type EventsClientMessage =
