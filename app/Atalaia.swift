@@ -786,6 +786,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
             // Nothing answers yet: say so instead of an empty window.
             if list == nil && self.web?.url == nil { self.daemonDown() }
+            // An update keeps its own page until it ends: the daemon answers through most of it, and
+            // going home here would hide its steps (and a failed update's "Tentar de novo").
+            if self.updating { return }
             // It answers again (say, after you fixed what the startup page showed): back to normal.
             if list != nil { self.startFailed = false }
             // The daemon proved itself: load the page if the window is not showing it yet.
