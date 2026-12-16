@@ -181,6 +181,11 @@ export function App() {
         return true;
       }
       case 'zoom':
+        // Em Nova sessão, ⌘Enter inicia: no app o menu Maximizar pega a tecla antes do formulário.
+        if (effective.kind === 'new') {
+          document.querySelector<HTMLFormElement>('form.launcher')?.requestSubmit();
+          return true;
+        }
         if (!inSession) return false;
         if (paneIds.length > 1) setZoomed((z) => (z ? null : layout.focus));
         return true;
@@ -2062,7 +2067,7 @@ function Shortcuts({ onClose, onChange }: { onClose: () => void; onChange: () =>
         </div>
         <dl>
           {shortcuts(prefs.keys).map(([k, what]) => (
-            <div key={k} className="shortcut">
+            <div key={k + what} className="shortcut">
               <dt><kbd>{k}</kbd></dt>
               <dd>{what}</dd>
             </div>
@@ -2546,6 +2551,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setError('');
     setBusy(true);
     try {
@@ -2577,7 +2583,17 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
       <header className="toolbar">
         <h1>Nova sessão</h1>
       </header>
-      <form className="launcher" onSubmit={submit}>
+      <form
+        className="launcher"
+        onSubmit={submit}
+        onKeyDown={(e) => {
+          // ⌘Enter inicia de qualquer campo, inclusive da mensagem (onde Enter quebra a linha).
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            e.currentTarget.requestSubmit();
+          }
+        }}
+      >
         <div className="form">
           <div className="field">
             <span className="label">O que rodar</span>
@@ -2707,7 +2723,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
           {error && <p className="error" role="alert">{error}</p>}
           <div className="actions">
             <button type="button" className="btn" onClick={onCancel}>Cancelar</button>
-            <button type="submit" className="btn primary" disabled={busy}>{busy ? 'Iniciando…' : 'Iniciar sessão'}</button>
+            <button type="submit" className="btn primary" disabled={busy} title="⌘Enter">{busy ? 'Iniciando…' : 'Iniciar sessão'}</button>
           </div>
         </div>
 

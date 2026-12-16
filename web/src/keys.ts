@@ -143,6 +143,7 @@ export function shortcuts(keys: Record<string, string>): [string, string][] {
     ...mine,
     ['⌃⌘ ←↑↓→', 'Ir pro painel daquele lado'],
     ['↑↓  Enter', 'Na busca de sessão: escolher e abrir; ⇧Enter abre ao lado'],
+    ['⌘Enter', 'Em Nova sessão: iniciar a sessão com a mensagem escrita'],
     [k('⌥1 … ⌥9', '⌘1 … ⌘9'), 'Ir para a sessão nº 1 a 9 da barra lateral'],
     ['⇧ + clique', 'Na barra lateral: abrir a sessão ao lado'],
     ['Duplo clique', 'Na barra lateral: renomear a sessão'],
