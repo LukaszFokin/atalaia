@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.9.5 — 2026-12-16
 
 - Botão **Dispensar** nos cards de "Precisa de você": tira a sessão dali quando o aviso não precisa de você, até ela avisar algo novo.
 - Quando o Claude terminava de responder, a sessão às vezes aparecia como "Esperando você" (como se tivesse perguntado algo) em vez de "Sua vez".
