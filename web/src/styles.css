@@ -585,6 +585,17 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 .link-button { border: 0; background: none; padding: 0; color: var(--run); font: inherit; cursor: pointer; }
 .link-button:hover { text-decoration: underline; }
 
+/* Fila */
+.btn .count { margin-left: 6px; min-width: 16px; padding: 0 5px; border-radius: 8px; background: var(--run); color: #fff; font-size: 11px; line-height: 16px; display: inline-block; text-align: center; }
+.queue-note { margin: 0 0 6px; font-size: 12px; line-height: 1.45; }
+.queue-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.queue-item { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 8px 8px 8px 10px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg-panel); font-size: 13px; }
+.queue-pos { color: var(--muted); font-size: 11px; padding-top: 2px; }
+.queue-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); max-height: 8.5em; overflow: hidden; }
+.queue-form { display: flex; flex-direction: column; gap: 6px; }
+.queue-form textarea { resize: vertical; min-height: 64px; font: inherit; font-size: 13px; }
+.queue-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; }
+
 /* Uso */
 .usage-chip { flex: none; font-size: 12px; color: var(--text-2); background: var(--raised); border-radius: 999px; padding: 2px 9px; font-variant-numeric: tabular-nums; cursor: default; }
 .usage-note { font-size: 13px; }

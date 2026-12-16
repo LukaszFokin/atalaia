@@ -5,6 +5,7 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 
 ## Próxima versão
 
+- Fila de mensagens: "quando terminar, manda isso". Cada mensagem vai ao agente quando ele termina de responder, uma por vez.
 - Sessão nova a partir de um PR ou branch: o lançador mostra seus PRs abertos e os branches do repositório; "Sessão nova" na página de PRs abre o Claude numa worktree do branch.
 - Avisos dos pull requests: aprovado, pediram mudanças ou o CI falhou, com "Abrir sessão" e "Ver no GitHub" no aviso do app.
 - Uso: página com os tokens e o custo estimado (preço da API) das conversas do Claude nos últimos 30 dias, por dia, sessão, workspace, modelo e pasta; cada sessão mostra o seu no topo.

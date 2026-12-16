@@ -1,6 +1,6 @@
 import { chmodSync, existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import type { TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
+import type { TimelineEvent, Workspace, QueuedMessage } from '../../shared/src/protocol.ts';
 
 /**
  * What Torre remembers between runs, in SQLite (~/.torre/torre.db, readable only by you).
@@ -46,6 +46,9 @@ export class Store {
       CREATE INDEX IF NOT EXISTS events_by_session ON events (session_id, id);
       CREATE TABLE IF NOT EXISTS baselines (session_id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS logins (hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS queued (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL
+      );
     `);
     // Added in 0.8.4: the order you dragged the sessions into.
     const cols = this.db.prepare('PRAGMA table_info(sessions)').all() as { name: string }[];
@@ -154,6 +157,20 @@ export class Store {
 
   setRemoved(id: string, at: number): void {
     this.db.prepare('UPDATE sessions SET removed_at = ? WHERE id = ?').run(at, id);
+    this.db.prepare('DELETE FROM queued WHERE session_id = ?').run(id);
+  }
+
+  /** Messages waiting to go to a session's agent, oldest first. */
+  queued(sessionId: string): QueuedMessage[] {
+    return this.db.prepare('SELECT id, text, at FROM queued WHERE session_id = ? ORDER BY id').all(sessionId) as unknown as QueuedMessage[];
+  }
+
+  addQueued(sessionId: string, text: string, at: number): void {
+    this.db.prepare('INSERT INTO queued (session_id, text, at) VALUES (?, ?, ?)').run(sessionId, text, at);
+  }
+
+  removeQueued(sessionId: string, id: number): boolean {
+    return Number(this.db.prepare('DELETE FROM queued WHERE session_id = ? AND id = ?').run(sessionId, id).changes) > 0;
   }
 
   /** Folders sessions were started in, most recent first. */

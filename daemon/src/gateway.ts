@@ -209,6 +209,15 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
         picking = false;
       }
     }
+    const q = /^\/api\/sessions\/([a-z0-9]+)\/queue(?:\/(\d+))?$/.exec(url.pathname);
+    if (q && !q[2] && req.method === 'POST') {
+      await sessions.enqueue(q[1]!, String(((await readJson(req)) as { text?: unknown }).text ?? ''));
+      return sendJson(res, 200, { queue: sessions.queueOf(q[1]!) });
+    }
+    if (q && q[2] && req.method === 'DELETE') {
+      sessions.dequeue(q[1]!, Number(q[2]));
+      return sendJson(res, 200, { queue: sessions.queueOf(q[1]!) });
+    }
     if (url.pathname === '/api/branches' && req.method === 'GET') {
       const path = expandHome(String(url.searchParams.get('path') ?? '').trim() || '~');
       return sendJson(res, 200, await sessions.branchesOf(path));

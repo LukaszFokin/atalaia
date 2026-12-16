@@ -845,6 +845,46 @@ test('an ended Claude session can be resumed in its conversation, in the same se
   }
 });
 
+test('queued messages go to the agent one at a time, each when its turn ends', async () => {
+  const cid = '7e57c0de-0000-4000-8000-00000000eeee';
+  const dir = join(home, 'bin-queue');
+  mkdirSync(dir, { recursive: true });
+  const got = join(home, 'queue-got');
+  // Says its turn ended; each line it reads starts a turn of 2 s, then ends it.
+  const hook = (e: string) => `echo '{"hook_event_name":"${e}","session_id":"${cid}"}' | node '${hookScript}'`;
+  writeFileSync(
+    join(dir, 'claude'),
+    `#!/bin/bash\n${hook('Stop')}\nwhile IFS= read -r line; do\n${hook('UserPromptSubmit')}\necho "$line" >> '${got}'\nsleep 2\n${hook('Stop')}\ndone\n`,
+    { mode: 0o755 },
+  );
+  const id = await createSession(join(dir, 'claude'));
+  try {
+    await waitForSession(id, (s) => s.waitReason === 'turn', 'first turn ended');
+    // A plain shell has no agent to queue for.
+    const shell = await createSession('');
+    assert.equal((await api('POST', `/api/sessions/${shell}/queue`, { text: 'x' })).status, 400);
+    await api('DELETE', `/api/sessions/${shell}`);
+    assert.equal((await api('POST', `/api/sessions/${id}/queue`, { text: '  ' })).status, 400);
+
+    // The agent is free: the first goes now; the others wait, even sent at once.
+    for (const text of ['um', 'dois', 'tres']) assert.equal((await api('POST', `/api/sessions/${id}/queue`, { text })).status, 200);
+    await waitFor(() => existsSync(got) && readFileSync(got, 'utf8') === 'um\n', 'first sent');
+    const waiting = (await getSession(id))!.queue;
+    assert.deepEqual(waiting.map((m) => m.text), ['dois', 'tres']);
+    // Taken out of the queue: never sent.
+    const out = await api<{ queue: { text: string }[] }>('DELETE', `/api/sessions/${id}/queue/${waiting[1]!.id}`);
+    assert.deepEqual(out.data.queue.map((m) => m.text), ['dois']);
+    await waitFor(() => readFileSync(got, 'utf8') === 'um\ndois\n', 'second sent after the turn', 10000);
+    await waitForSession(id, (s) => s.queue.length === 0 && s.waitReason === 'turn', 'queue empty');
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.equal(readFileSync(got, 'utf8'), 'um\ndois\n');
+    const events = (await api<{ events: TimelineEvent[] }>('GET', `/api/sessions/${id}/timeline`)).data.events;
+    assert.deepEqual(events.filter((e) => e.text?.startsWith('Enviada da fila')).map((e) => e.text), ['Enviada da fila: um', 'Enviada da fila: dois']);
+  } finally {
+    await api('DELETE', `/api/sessions/${id}`);
+  }
+});
+
 test('settings: read, changed in parts, and pushed to every open page', async () => {
   const events = new WebSocket(`ws://127.0.0.1:${cfg.port}/ws/events`, { headers: { Cookie: cookie(), Origin: base } });
   const seen: { theme: string; fontSize: number }[] = [];

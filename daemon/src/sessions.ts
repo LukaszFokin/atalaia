@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { realpath, rm, stat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import type { AgentTask, Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, UsageReport, Workspace, BranchesResponse } from '../../shared/src/protocol.ts';
+import type { AgentTask, Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, UsageReport, Workspace, BranchesResponse, QueuedMessage } from '../../shared/src/protocol.ts';
 import { Changes, fallbackBaseline, takeBaseline, type Baseline, type Media } from './changes.ts';
 import { addWorktree, branches, CheckedOutError, GitError, removeWorktree, repoInfo, slug } from './git.ts';
 import type { Store } from './store.ts';
@@ -54,6 +54,10 @@ interface Live {
   resumeId: string | null;
   runs: number;
   usage: { tokens: number; cost: number } | null;
+  /** Messages for the agent, sent one per finished turn. */
+  queue: QueuedMessage[];
+  /** When the last queued message went: the agent has it, and the next waits for its turn to end. */
+  queueSentAt: number;
   /** Subagents and background commands running now, in its Claude conversations. */
   tasks: AgentTask[];
   /** Your open pull requests from those branches. */
@@ -258,6 +262,7 @@ export class SessionManager extends EventEmitter {
       if (rec) {
         live.unseen = rec.unseen;
         live.meta = { workspaceId: rec.workspaceId, worktree: rec.worktree, worktreeRoot: rec.worktreeRoot, branch: rec.branch };
+        live.queue = this.store?.queued(id) ?? [];
         if (typeof rec.position === 'number') live.position = rec.position;
       }
     }
@@ -577,6 +582,7 @@ export class SessionManager extends EventEmitter {
       tasks: exited ? [] : l.tasks,
       resumable: exited && !!l.resumeId,
       usage: l.usage,
+      queue: l.queue,
       runs: l.runs,
       pulls: l.pulls,
       state: exited ? (l.info.exitCode ? 'failed' : 'done') : l.activity.state,
@@ -685,6 +691,68 @@ export class SessionManager extends EventEmitter {
   }
 
   /** A quick answer from the overview: free text plus Enter, or one of the prompt's choices. */
+  // ---- the queue: "when it finishes, send this"
+
+  /** Ready for a message now: running, and not busy nor asking something. */
+  private readyForMessage(live: Live): boolean {
+    if (live.info.status !== 'running') return false;
+    // A message just went: the agent may not show it is working yet. A minute without a turn, it never took it.
+    if (Date.now() - live.queueSentAt < 60_000) return false;
+    const state = live.activity.state;
+    return state !== 'working' && !(state === 'waiting' && live.activity.waitReason === 'ask');
+  }
+
+  /** Add a message for the agent; it goes now if the agent is not busy, else when it finishes. */
+  async enqueue(id: string, raw: string): Promise<void> {
+    const live = this.sessions.get(id);
+    if (!live) throw new UserError('Sessão não existe');
+    if (!live.agent && !live.hookClaude) throw new UserError('A fila é para sessões com um agente (Claude, Codex).');
+    const text = String(raw ?? '').replace(/\r\n?/g, '\n').trim();
+    if (!text) throw new UserError('Mensagem vazia');
+    if (text.length > 8000) throw new UserError('Mensagem longa demais');
+    if (live.queue.length >= 50) throw new UserError('A fila já tem 50 mensagens');
+    const at = Date.now();
+    if (this.store) {
+      this.store.addQueued(id, text, at);
+      live.queue = this.store.queued(id);
+    } else live.queue = [...live.queue, { id: (live.queue.at(-1)?.id ?? 0) + 1, text, at }];
+    this.emit('changed');
+    if (this.readyForMessage(live)) await this.sendQueued(live);
+  }
+
+  queueOf(id: string): QueuedMessage[] {
+    return this.sessions.get(id)?.queue ?? [];
+  }
+
+  dequeue(id: string, messageId: number): void {
+    const live = this.sessions.get(id);
+    if (!live) throw new UserError('Sessão não existe');
+    this.store?.removeQueued(id, messageId);
+    live.queue = live.queue.filter((m) => m.id !== messageId);
+    this.emit('changed');
+  }
+
+  /** Send the oldest queued message. */
+  private async sendQueued(live: Live): Promise<void> {
+    const next = live.queue[0];
+    if (!next || live.info.status !== 'running') return;
+    this.store?.removeQueued(live.info.id, next.id);
+    live.queue = live.queue.slice(1);
+    live.queueSentAt = Date.now();
+    this.store?.addEvent(live.info.id, Date.now(), 'message', `Enviada da fila: ${next.text}`);
+    this.emit('changed');
+    await this.typeMessage(live, next.text);
+  }
+
+  /** Type a message into the agent and press Enter. Several lines go as a paste. */
+  private async typeMessage(live: Live, text: string): Promise<void> {
+    this.record(live);
+    await this.input(live.info.id, text.includes('\n') ? `\x1b[200~${text}\x1b[201~` : text);
+    // Enter goes separately: some programs (Claude Code) read a burst ending in Enter as a paste.
+    await new Promise((r) => setTimeout(r, 150));
+    await this.input(live.info.id, '\r');
+  }
+
   async reply(id: string, req: ReplyRequest): Promise<void> {
     const live = this.sessions.get(id);
     if (!live) throw new UserError('Sessão não existe');
@@ -716,6 +784,12 @@ export class SessionManager extends EventEmitter {
 
   private onActivity(live: Live, ev: ActivityEvent | null): void {
     if (!ev) return;
+    // Its turn ended with messages waiting: the next one goes, and there is nothing to tell you.
+    if (ev.kind === 'turn') live.queueSentAt = 0;
+    if (ev.kind === 'turn' && live.queue.length) {
+      void this.sendQueued(live).catch((err) => this.emit('error', err));
+      return;
+    }
     void this.attention(live, ev.kind, ev.kind === 'waiting' ? ev.text : null).catch((err) => this.emit('error', err));
   }
 
@@ -738,6 +812,8 @@ export class SessionManager extends EventEmitter {
       resumeId: null,
       runs: 1,
       usage: null,
+      queue: this.store?.queued(info.id) ?? [],
+      queueSentAt: 0,
       tasks: [],
       pulls: [],
       panePid: null,

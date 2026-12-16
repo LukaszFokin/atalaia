@@ -1418,7 +1418,7 @@ function QuickReply({ session, onOpen }: { session: SessionInfo; onOpen: () => v
             placeholder={session.waitReason === 'turn' ? 'Próxima instrução…' : 'Responder…'}
             disabled={busy}
           />
-          <button type="submit" className="btn primary" disabled={busy || !text.trim()}>Enviar</button>
+          <button type="submit" className="btn primary" disabled={!text.trim()}>Enviar</button>
           <button type="button" className="btn" onClick={onOpen}>Abrir</button>
         </form>
       )}
@@ -1510,10 +1510,10 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
   onClosePane: (id: string) => void;
   onSplit: (dir: Dir) => void;
 }) {
-  const [panel, setPanel] = useState<'files' | 'timeline' | null>(null);
+  const [panel, setPanel] = useState<'files' | 'timeline' | 'queue' | null>(null);
   const [openFile, setOpenFile] = useState<FileChange | null>(null);
   const exited = session.status === 'exited';
-  const toggle = (p: 'files' | 'timeline') => setPanel((v) => (v === p ? null : p));
+  const toggle = (p: 'files' | 'timeline' | 'queue') => setPanel((v) => (v === p ? null : p));
   useEffect(() => {
     setOpenFile(null);
   }, [session.id]);
@@ -1553,6 +1553,11 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
         <button className={'btn' + (panel === 'timeline' ? ' on' : '')} aria-pressed={panel === 'timeline'} onClick={() => toggle('timeline')}>
           Linha do tempo
         </button>
+        {session.kind === 'agent' && !exited && (
+          <button className={'btn' + (panel === 'queue' ? ' on' : '')} aria-pressed={panel === 'queue'} onClick={() => toggle('queue')} title="Mensagens para mandar quando o agente terminar de responder">
+            Fila{session.queue.length > 0 && <span className="count">{session.queue.length}</span>}
+          </button>
+        )}
         {session.resumable && <ResumeButton session={session} className="btn primary" />}
         <RemoveButton session={session} label={exited ? 'Remover' : 'Encerrar'} className={'btn ' + (exited ? 'quiet' : 'danger')} onRemoved={() => {}} />
       </header>
@@ -1650,6 +1655,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
         </div>
         {panel === 'files' && <FilesPanel session={session} selected={openFile} onSelect={setOpenFile} />}
         {panel === 'timeline' && <Timeline session={session} />}
+        {panel === 'queue' && <QueuePanel session={session} />}
       </div>
     </div>
   );
@@ -2160,6 +2166,71 @@ function DiffView({ sessionId, file, onClose }: { sessionId: string; file: FileC
 }
 
 /** What happened in a session, newest first. Refreshes when its state changes. */
+/** Messages for the agent: each goes when it finishes answering, one per turn. */
+function QueuePanel({ session }: { session: SessionInfo }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const busyAgent = session.state === 'working' || (session.state === 'waiting' && session.waitReason === 'ask');
+  const add = (e?: FormEvent) => {
+    e?.preventDefault();
+    const sent = text;
+    if (!sent.trim()) return;
+    // Cleared at once, so the next message can be typed; put back if it fails.
+    setText('');
+    setBusy(true);
+    api
+      .enqueue(session.id, sent)
+      .catch((err: Error) => {
+        setText((t) => t || sent);
+        toast(err.message, 'error');
+      })
+      .finally(() => setBusy(false));
+  };
+  return (
+    <aside className="side-panel queue" aria-label="Fila de mensagens">
+      <h2 className="section-title">Fila</h2>
+      <p className="muted queue-note">
+        {busyAgent
+          ? 'Cada mensagem vai quando o agente terminar de responder, uma por vez.'
+          : 'O agente está livre: uma mensagem nova vai na hora. As outras esperam ele terminar.'}
+      </p>
+      {session.queue.length > 0 && (
+        <ol className="queue-list">
+          {session.queue.map((m, i) => (
+            <li key={m.id} className="queue-item">
+              <span className="queue-pos mono">{i + 1}</span>
+              <span className="queue-text">{m.text}</span>
+              <button className="btn quiet small" onClick={() => api.dequeue(session.id, m.id).catch((err: Error) => toast(err.message, 'error'))} title="Tirar da fila" aria-label="Tirar da fila">
+                ✕
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+      <form className="queue-form" onSubmit={add}>
+        <label className="sr-only" htmlFor="queue-text">Mensagem para a fila</label>
+        <textarea
+          id="queue-text"
+          className="input"
+          rows={3}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) add(e as unknown as FormEvent);
+          }}
+          placeholder="Ex.: agora roda os testes e corrige o que quebrar"
+        />
+        <div className="queue-actions">
+          <span className="muted">Enter põe na fila · ⇧Enter quebra linha</span>
+          <button type="submit" className="btn primary" disabled={busy || !text.trim()}>
+            {busyAgent || session.queue.length ? 'Pôr na fila' : 'Enviar'}
+          </button>
+        </div>
+      </form>
+    </aside>
+  );
+}
+
 function Timeline({ session }: { session: SessionInfo }) {
   const [events, setEvents] = useState<TimelineEvent[] | null>(null);
   const [error, setError] = useState('');

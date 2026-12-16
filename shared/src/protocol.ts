@@ -27,6 +27,8 @@ export interface SessionInfo {
   conversations: Conversation[];
   /** Subagents and background commands its Claude has running now. */
   tasks: AgentTask[];
+  /** Messages for its agent, sent one at a time each time it finishes answering. */
+  queue: QueuedMessage[];
   /** What its Claude conversations used: tokens and estimated cost at API prices. Null without any. */
   usage: { tokens: number; cost: number } | null;
   /** Ended, with a Claude conversation it can reopen where it stopped (claude --resume). */
@@ -223,6 +225,13 @@ export interface CreateSessionRequest {
   message?: string;
   /** Open beside this session: in the folder it is in now, and in its workspace. Overrides cwd. */
   beside?: string;
+}
+
+/** A message waiting to go to an agent when it finishes its turn. */
+export interface QueuedMessage {
+  id: number;
+  text: string;
+  at: number;
 }
 
 /** GET /api/branches?path=: a repository's branches, newest first, and your open pull requests there. */
