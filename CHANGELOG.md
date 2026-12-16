@@ -6,6 +6,8 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 ## Próxima versão
 
 - Edição de texto como no resto do Mac: ⌘⌫ apaga a linha digitada, ⌥⌫ a palavra anterior, ⌘← ⌘→ vão ao começo e ao fim da linha e ⌥← ⌥→ pulam palavras (fn⌘⌫ e fn⌥⌫ apagam para a frente).
+- Atualizar pelo app: a tela com os passos fica aberta até o fim, e o app fecha e abre uma vez só. Antes ela sumia logo no começo, e o app parecia fechar, abrir e fechar de novo.
+- Os botões da janela de atualização voltaram ao normal: "Atualizar agora" estava com o texto cinza sobre o azul e os dois botões estavam pequenos.
 
 ## 0.9.3 — 2026-12-16
 
