@@ -44,9 +44,15 @@ const LIGHT: ITheme = {
   brightWhite: '#8a9099',
 };
 
+/**
+ * Fonts with the icons prompts and tools draw (Nerd Fonts: folder, branch, language icons), tried
+ * for any character the chosen font lacks. Whichever is installed on this Mac is used.
+ */
+const ICON_FONTS = '"Symbols Nerd Font Mono", "Symbols Nerd Font", "MesloLGS NF", "MesloLGS Nerd Font Mono", "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font", "FiraCode Nerd Font Mono", "Hack Nerd Font Mono", "SauceCodePro Nerd Font Mono"';
+
 function termOptions(s: Settings) {
   return {
-    fontFamily: s.fontFamily,
+    fontFamily: `${s.fontFamily.replace(/,?\s*monospace\s*$/, '')}, ${ICON_FONTS}, monospace`,
     fontSize: s.fontSize,
     lineHeight: s.lineHeight,
     cursorBlink: s.cursorBlink,
