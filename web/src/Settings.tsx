@@ -4,11 +4,12 @@ import { api, type NotifyPermission } from './api.ts';
 import { browserTakes, comboFor, comboLabel, comboOf, IN_APP, KEY_DEFS, setRecording } from './keys.ts';
 import { useSettings } from './prefs.ts';
 
-export type Section = 'look' | 'terminal' | 'notices' | 'plan' | 'keys';
+export type Section = 'look' | 'terminal' | 'notices' | 'mac' | 'plan' | 'keys';
 const SECTIONS: [Section, string][] = [
   ['look', 'Aparência'],
   ['terminal', 'Terminal'],
   ['notices', 'Avisos'],
+  ['mac', 'Mac'],
   ['plan', 'Plano'],
   ['keys', 'Atalhos'],
 ];
@@ -72,6 +73,7 @@ export function SettingsDialog({ start = 'look', onClose, permission, askPermiss
             {section === 'look' && <Look s={s} save={save} />}
             {section === 'terminal' && <TerminalPrefs s={s} save={save} />}
             {section === 'notices' && <Notices s={s} save={save} permission={permission} askPermission={askPermission} />}
+            {section === 'mac' && <Mac s={s} save={save} />}
             {section === 'plan' && <Plan s={s} save={save} />}
             {section === 'keys' && <Keys s={s} save={save} />}
             {error && <p className="settings-error">{error}</p>}
@@ -264,6 +266,17 @@ function Notices({ s, save, permission, askPermission }: Props & { permission: N
         </Row>
       )}
     </>
+  );
+}
+
+function Mac({ s, save }: Props) {
+  return (
+    <Row label="Manter acordado" hint="Enquanto o Atalaia roda, o Mac não dorme por inatividade (caffeinate). A tela ainda apaga.">
+      <label className="check plain">
+        <input type="checkbox" checked={s.keepAwake} onChange={(e) => save({ keepAwake: e.target.checked })} />
+        Não deixar o Mac dormir
+      </label>
+    </Row>
   );
 }
 

@@ -24,6 +24,9 @@ test('settings keep what is valid and the default for the rest', () => {
   assert.equal(s.cursorBlink, true);
   assert.deepEqual(s.notices, { ...DEFAULT_SETTINGS.notices, turn: false });
   assert.deepEqual(s.keys, { shell: 'alt+KeyS', 'split-v': '' });
+  assert.equal(s.keepAwake, false);
+  assert.equal(cleanSettings({ keepAwake: 1 }).keepAwake, false);
+  assert.equal(cleanSettings({ keepAwake: true }).keepAwake, true);
 });
 
 test('settings are saved to a file, changed in parts, and read back', () => {

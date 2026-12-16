@@ -357,6 +357,8 @@ export interface Settings {
   keys: Record<string, string>;
   /** Modelo favorito de cada agente, já escolhido em Nova sessão. "": o padrão do agente no seu shell. */
   models: Record<ModelAgent, string>;
+  /** Mantém o Mac acordado (caffeinate) enquanto o Atalaia roda. */
+  keepAwake: boolean;
 }
 
 export type ModelAgent = 'claude' | 'codex';
@@ -376,6 +378,7 @@ export const DEFAULT_SETTINGS: Settings = {
   quota: { usd: null, day: 1 },
   keys: {},
   models: { claude: '', codex: '' },
+  keepAwake: false,
 };
 
 /** Messages the daemon sends on /ws/events. */

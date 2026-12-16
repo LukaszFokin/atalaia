@@ -45,6 +45,7 @@ export function cleanSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS): 
       claude: modelName(models.claude, base.models.claude),
       codex: modelName(models.codex, base.models.codex),
     },
+    keepAwake: bool(r.keepAwake, base.keepAwake),
   };
 }
 

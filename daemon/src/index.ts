@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { installClaudeAdapter } from './adapters.ts';
 import { Auth } from './auth.ts';
+import { KeepAwake } from './awake.ts';
 import { Notifier } from './notify.ts';
 import { playFile, writeSounds } from './sounds.ts';
 import { SessionManager } from './sessions.ts';
@@ -33,6 +34,9 @@ const sessions = new SessionManager(cfg.tmux, { claudeSettings, limitsFile: join
 const settings = new SettingsStore(join(cfg.home, 'settings.json'));
 sessions.setQuota(settings.get().quota);
 settings.on('changed', (s: Settings) => sessions.setQuota(s.quota));
+const awake = new KeepAwake();
+awake.set(settings.get().keepAwake);
+settings.on('changed', (s: Settings) => awake.set(s.keepAwake));
 const sounds = cfg.sound ? writeSounds(join(cfg.home, 'sounds')) : null;
 const notifier = new Notifier(cfg.notify, { sound: sounds ? (n) => playFile(sounds[n.kind]) : undefined, prefs: () => settings.get() });
 sessions.on('error', (err) => console.error('[atalaia] erro:', err));
@@ -63,6 +67,7 @@ const shutdown = () => {
   stopping = true;
   // Sessions keep running in tmux; only the daemon stops.
   sessions.stop();
+  awake.stop();
   store.close();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1000).unref();

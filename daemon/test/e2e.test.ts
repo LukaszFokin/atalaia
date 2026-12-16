@@ -960,8 +960,11 @@ test('settings: read, changed in parts, and pushed to every open page', async ()
     await waitFor(() => seen.length === 2, 'settings pushed');
     assert.equal(seen[1]!.theme, 'light');
     assert.deepEqual((await api<{ keys: Record<string, string> }>('GET', '/api/settings')).data.keys, { shell: 'ctrl+alt+KeyS' });
+    // Manter acordado vem desligado e só liga quando pedem.
+    assert.equal((await api<{ keepAwake: boolean }>('GET', '/api/settings')).data.keepAwake, false);
+    assert.equal((await api<{ keepAwake: boolean }>('PATCH', '/api/settings', { keepAwake: true })).data.keepAwake, true);
   } finally {
     events.close();
-    settings.update({ theme: 'dark', keys: {} });
+    settings.update({ theme: 'dark', keys: {}, keepAwake: false });
   }
 });
