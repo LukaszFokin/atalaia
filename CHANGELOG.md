@@ -3,6 +3,11 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- Botão **Dispensar** nos cards de "Precisa de você": tira a sessão dali quando o aviso não precisa de você, até ela avisar algo novo.
+- Quando o Claude terminava de responder, a sessão às vezes aparecia como "Esperando você" (como se tivesse perguntado algo) em vez de "Sua vez".
+
 ## 0.9.4 — 2026-12-16
 
 - Edição de texto como no resto do Mac: ⌘⌫ apaga a linha digitada, ⌥⌫ a palavra anterior, ⌘← ⌘→ vão ao começo e ao fim da linha e ⌥← ⌥→ pulam palavras (fn⌘⌫ e fn⌥⌫ apagam para a frente).

@@ -646,6 +646,8 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
                         </button>
                         {s.resumable && <ResumeButton session={s} onResumed={() => onOpen(s.id)} />}
                         {s.status === 'exited' && <RemoveButton session={s} />}
+                        <span className="spacer" />
+                        <DismissButton session={s} />
                       </div>
                     )}
                   </li>
@@ -1404,6 +1406,7 @@ function QuickReply({ session, onOpen }: { session: SessionInfo; onOpen: () => v
             </button>
           ))}
           <span className="spacer" />
+          <DismissButton session={session} />
           <button className="btn quiet" onClick={onOpen}>Abrir</button>
         </div>
       ) : (
@@ -1425,10 +1428,28 @@ function QuickReply({ session, onOpen }: { session: SessionInfo; onOpen: () => v
           />
           <button type="submit" className="btn primary" disabled={!text.trim()}>Enviar</button>
           <button type="button" className="btn" onClick={onOpen}>Abrir</button>
+          <DismissButton session={session} />
         </form>
       )}
       {error && <p className="error" role="alert">{error}</p>}
     </div>
+  );
+}
+
+/** Takes a session out of "Precisa de você" when what it reported does not really need you. */
+function DismissButton({ session }: { session: SessionInfo }) {
+  const [busy, setBusy] = useState(false);
+  const dismiss = () => {
+    setBusy(true);
+    api
+      .dismiss(session.id)
+      .catch((err: Error) => toast(err.message, 'error'))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <button type="button" className="btn quiet" disabled={busy} onClick={dismiss} title="Não precisa de você: sai daqui até a sessão avisar algo novo">
+      Dispensar
+    </button>
   );
 }
 

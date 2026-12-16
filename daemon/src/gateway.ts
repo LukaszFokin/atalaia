@@ -138,6 +138,8 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       res.writeHead(204).end();
       return;
     }
+    const dm = /^\/api\/sessions\/([a-z0-9]+)\/dismiss$/.exec(url.pathname);
+    if (dm && req.method === 'POST') return sendJson(res, 200, { session: sessions.dismiss(dm[1]!) });
     const rs = /^\/api\/sessions\/([a-z0-9]+)\/resume$/.exec(url.pathname);
     if (rs && req.method === 'POST') return sendJson(res, 200, { session: await sessions.resume(rs[1]!) });
     const tl = /^\/api\/sessions\/([a-z0-9]+)\/timeline$/.exec(url.pathname);

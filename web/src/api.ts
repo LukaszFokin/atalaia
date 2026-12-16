@@ -60,6 +60,7 @@ export const api = {
   pickFolder: (start: string) => call<{ path: string | null }>('POST', '/api/pick-folder', { start }).then((r) => r.path),
   usage: () => call<UsageReport>('GET', '/api/usage'),
   /** Start Claude again in an ended session, in its conversation. */
+  dismiss: (id: string) => call<{ session: SessionInfo }>('POST', `/api/sessions/${id}/dismiss`).then((r) => r.session),
   resume: (id: string) => call<{ session: SessionInfo }>('POST', `/api/sessions/${id}/resume`).then((r) => r.session),
   reply: (id: string, req: ReplyRequest) => call<void>('POST', `/api/sessions/${id}/reply`, req),
   logout: () => call<void>('POST', '/api/logout'),

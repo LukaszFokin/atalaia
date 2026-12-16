@@ -487,6 +487,20 @@ test('a worktree with changes not committed is kept when removing', async () => 
   assert.ok(existsSync(wt.path));
 });
 
+test('dismiss takes a waiting session out of "needs you" and keeps the same question out', async () => {
+  const id = await createSession("sleep 1; printf 'Continuar? [y/N] '; read r");
+  await waitForSession(id, (s) => s.state === 'waiting', 'waiting');
+  const { status, data } = await api<{ session: SessionInfo }>('POST', `/api/sessions/${id}/dismiss`);
+  assert.equal(status, 200);
+  assert.equal(data.session.state, 'idle');
+  assert.equal(data.session.unseen, false);
+  await new Promise((r) => setTimeout(r, 1500));
+  const after = await waitForSession(id, () => true, 'session');
+  assert.notEqual(after.state, 'waiting', 'the question still on screen does not come back');
+  assert.equal((await api('POST', '/api/sessions/nope/dismiss')).status, 400);
+  await api('DELETE', `/api/sessions/${id}`);
+});
+
 test('the timeline records start, waiting with the question, your answer and the end', async () => {
   const id = await createSession("sleep 1; printf 'Continuar? [y/N] '; read r; echo r=$r; sleep 1.5; exit 3");
   const s = await waitForSession(id, (s) => s.state === 'waiting' && (s.prompt?.options.length ?? 0) > 0, 'waiting with options');

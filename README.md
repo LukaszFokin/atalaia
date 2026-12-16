@@ -8,7 +8,7 @@ Por dentro alguns nomes antigos ficaram, de propósito, para não derrubar sess�
 
 - Cria, lista e encerra sessões; terminal ao vivo no navegador; sessões sobrevivem quando o daemon reinicia (moram num tmux próprio).
 - Visão geral com o estado de cada sessão: **Trabalhando** (saída chegando), **Parada** (quieta), **Esperando você** (o programa tocou o sino ou mandou notificação de terminal: OSC 9, 777 ou 99), **Pronta** e **Falhou**.
-- "Precisa de você": sessões esperando você, e as que pararam depois de trabalhar, terminaram ou falharam sem você estar olhando.
+- "Precisa de você": sessões esperando você, e as que pararam depois de trabalhar, terminaram ou falharam sem você estar olhando. Se o aviso não precisa de você, **Dispensar** tira a sessão dali até ela avisar algo novo; uma pergunta lida da tela não volta enquanto continuar a mesma.
 - Sons próprios do Atalaia (gerados por ele, em `~/.torre/sounds`): dois tons subindo pra "esperando você", dois descendo pra "falhou", um curto pra "terminou" ou "parou". Tocam no Mac com `afplay`.
 - Sessões `claude` abertas pelo Atalaia rodam com `--settings ~/.torre/claude-settings.json`, que liga hooks do Claude Code (`UserPromptSubmit`, `Notification`, `Stop`) e o sino como reserva. O hook (`~/.torre/claude-hook.mjs`) grava o evento numa opção do painel no tmux e o daemon lê. Assim o Atalaia sabe quando o Claude começou, quando pediu permissão (**Esperando você**) e quando terminou de responder (**Sua vez**). Seu `~/.claude/settings.json` não muda.
 - Perguntas na tela: menus (`Enter to select`, `Esc to cancel` na última linha) e confirmações (`[y/N]`, `(s/n)` na linha do cursor) contam como **Esperando você**, para qualquer programa.

@@ -1140,6 +1140,21 @@ export class SessionManager extends EventEmitter {
   }
 
   /**
+   * "Dispensar": it does not need you after all. Clears what it reported (a question, your turn) and
+   * the unseen mark, until it reports something new.
+   */
+  dismiss(id: string): SessionInfo {
+    const live = this.sessions.get(id);
+    if (!live) throw new UserError('Sessão não existe');
+    live.activity.dismiss(Date.now());
+    live.unseen = false;
+    this.store?.setUnseen(id, false);
+    this.record(live);
+    this.emit('changed');
+    return this.view(live);
+  }
+
+  /**
    * Start Claude again in an ended session, in the conversation it had (claude --resume), in the same
    * pane: the session keeps its name, workspace, place in the list and history.
    */
