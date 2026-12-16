@@ -464,8 +464,12 @@ test('a session in its own worktree runs on a new branch in the same subfolder, 
   // Your checkout is untouched.
   assert.equal(execFileSync('git', ['-C', repo, 'branch', '--show-current'], { encoding: 'utf8' }).trim(), 'main');
 
-  const taken = await api<{ error: string }>('POST', '/api/sessions', { cwd: repo, command: 'true', worktree: { branch: 'main' } });
-  assert.equal(taken.status, 400, 'a branch checked out elsewhere is refused');
+  // A branch already open in another folder (here, your checkout): the session starts there, on it.
+  const taken = await api<{ session: SessionInfo }>('POST', '/api/sessions', { cwd: repo, command: '', worktree: { branch: 'main' } });
+  assert.equal(taken.status, 201);
+  assert.equal(realpathSync(taken.data.session.cwd), realpathSync(repo));
+  assert.equal(taken.data.session.worktree, null);
+  await api('DELETE', `/api/sessions/${taken.data.session.id}`);
 
   const removed = await api<{ worktreeKept: string | null }>('DELETE', `/api/sessions/${s.id}?worktree=remove`);
   assert.equal(removed.data.worktreeKept, null);
