@@ -859,6 +859,26 @@ test('an ended Claude session can be resumed in its conversation, in the same se
   }
 });
 
+test('o modelo escolhido vai para o agente como --model e fica no comando da sessão', async () => {
+  const dir = join(home, 'bin-model');
+  mkdirSync(dir, { recursive: true });
+  const args = join(home, 'model-args');
+  writeFileSync(join(dir, 'claude'), `#!/bin/sh\necho "$@" > '${args}'\nsleep 30\n`, { mode: 0o755 });
+  const post = (body: object) => api<{ session: SessionInfo; error?: string }>('POST', '/api/sessions', { cwd: '/tmp', ...body });
+  const { status, data } = await post({ command: join(dir, 'claude'), model: 'opus' });
+  assert.equal(status, 201);
+  const id = data.session.id;
+  try {
+    assert.equal(data.session.command, `${join(dir, 'claude')} --model 'opus'`);
+    await waitFor(() => existsSync(args) && readFileSync(args, 'utf8').trim() === '--model opus', 'claude started with the model');
+    const bad = await post({ command: join(dir, 'claude'), model: 'opus;ls' });
+    assert.equal(bad.status, 400);
+    assert.match(bad.data.error ?? '', /modelo inválido/);
+  } finally {
+    await api('DELETE', `/api/sessions/${id}`);
+  }
+});
+
 test('queued messages go to the agent one at a time, each when its turn ends', async () => {
   const cid = '7e57c0de-0000-4000-8000-00000000eeee';
   const dir = join(home, 'bin-queue');

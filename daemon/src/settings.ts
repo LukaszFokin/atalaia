@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { DEFAULT_SETTINGS, type Settings } from '../../shared/src/protocol.ts';
+import { DEFAULT_SETTINGS, MODEL_NAME, type Settings } from '../../shared/src/protocol.ts';
 
 const THEMES = ['dark', 'light', 'system'] as const;
 const COMBO = /^(ctrl\+)?(alt\+)?(shift\+)?(meta\+)?[A-Za-z0-9]{1,20}$/;
@@ -12,6 +12,7 @@ const clamp = (v: unknown, min: number, max: number, fallback: number): number =
 export function cleanSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS): Settings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Settings, unknown>>;
   const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
+  const models = (r.models && typeof r.models === 'object' ? r.models : {}) as Record<string, unknown>;
   const notices = (r.notices && typeof r.notices === 'object' ? r.notices : {}) as Record<string, unknown>;
   const keys: Record<string, string> = {};
   const rawKeys = r.keys && typeof r.keys === 'object' ? (r.keys as Record<string, unknown>) : base.keys;
@@ -40,7 +41,18 @@ export function cleanSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS): 
       day: Math.round(clamp((r.quota as { day?: unknown } | undefined)?.day, 1, 28, base.quota.day)),
     },
     keys,
+    models: {
+      claude: modelName(models.claude, base.models.claude),
+      codex: modelName(models.codex, base.models.codex),
+    },
   };
+}
+
+/** Um nome de modelo válido, "" para o padrão do agente, ou o que já estava. */
+function modelName(v: unknown, d: string): string {
+  if (typeof v !== 'string') return d;
+  const m = v.trim();
+  return m === '' || MODEL_NAME.test(m) ? m : d;
 }
 
 /** A quota in dollars; null or 0 means none. */
@@ -73,7 +85,7 @@ export class SettingsStore extends EventEmitter {
   /** Change some of them; what is not given stays. */
   update(patch: unknown): Settings {
     const p = (patch && typeof patch === 'object' ? patch : {}) as Record<string, unknown>;
-    const merged = { ...this.current, ...p, notices: { ...this.current.notices, ...((p.notices as object) ?? {}) }, quota: { ...this.current.quota, ...((p.quota as object) ?? {}) } };
+    const merged = { ...this.current, ...p, notices: { ...this.current.notices, ...((p.notices as object) ?? {}) }, quota: { ...this.current.quota, ...((p.quota as object) ?? {}) }, models: { ...this.current.models, ...((p.models as object) ?? {}) } };
     this.current = cleanSettings(merged, this.current);
     const tmp = this.file + '.tmp';
     writeFileSync(tmp, JSON.stringify(this.current, null, 2) + '\n', { mode: 0o600 });

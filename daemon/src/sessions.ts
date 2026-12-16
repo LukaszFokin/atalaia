@@ -5,6 +5,7 @@ import { realpath, rm, stat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
 import type { AgentTask, Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, UsageReport, Workspace, BranchesResponse, QueuedMessage, PlanStatus, Settings } from '../../shared/src/protocol.ts';
+import { MODEL_NAME } from '../../shared/src/protocol.ts';
 import { Changes, fallbackBaseline, takeBaseline, type Baseline, type Media } from './changes.ts';
 import { addWorktree, branches, CheckedOutError, GitError, removeWorktree, repoInfo, slug } from './git.ts';
 import type { Store } from './store.ts';
@@ -421,7 +422,7 @@ export class SessionManager extends EventEmitter {
     const st = await stat(cwd).catch(() => null);
     if (!st?.isDirectory()) throw new UserError(`Pasta não encontrada: ${cwd}`);
     cwd = await realpath(cwd); // git reports real paths (/private/var, not /var)
-    const command = (req.command ?? '').trim();
+    const command = withModel((req.command ?? '').trim(), req.model);
     const id = 's' + randomBytes(4).toString('hex');
     const autoName = !(req.name ?? '').trim();
     const name = (req.name ?? '').trim() || (command ? command.split(/\s+/)[0]! : folderName(cwd));
@@ -1308,6 +1309,20 @@ function folderName(path: string): string {
 
 /** An error whose message is safe and useful to show the person. */
 export class UserError extends Error {}
+
+/**
+ * O comando com --model, para claude e codex. Fica no comando guardado, então retomar a conversa usa o mesmo modelo.
+ * Um --model (ou -m) já escrito no comando vale mais.
+ */
+export function withModel(command: string, model: string | undefined): string {
+  const m = (model ?? '').trim();
+  if (!m || !command) return command;
+  const agent = agentOf(command);
+  if (agent !== 'claude' && agent !== 'codex') return command;
+  if (!MODEL_NAME.test(m)) throw new UserError(`Nome de modelo inválido: ${m}`);
+  if (/(^|\s)(--model|-m)(\s|=|$)/.test(command)) return command;
+  return `${command} --model ${shellQuote(m)}`;
+}
 
 function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;

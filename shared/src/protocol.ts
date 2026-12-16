@@ -225,6 +225,8 @@ export interface CreateSessionRequest {
   worktree?: { branch?: string; pull?: number } | null;
   /** First message for an agent (claude, codex), passed on its command line. */
   message?: string;
+  /** Modelo do agente (claude, codex), passado como --model. Vazio: o padrão do próprio agente. Ignorado se o comando já tem --model. */
+  model?: string;
   /** Open beside this session: in the folder it is in now, and in its workspace. Overrides cwd. */
   beside?: string;
 }
@@ -353,7 +355,14 @@ export interface Settings {
   quota: { usd: number | null; day: number };
   /** Shortcuts you changed: action id → key combo ("alt+KeyT", "meta+shift+KeyD"). The rest keep their default. */
   keys: Record<string, string>;
+  /** Modelo favorito de cada agente, já escolhido em Nova sessão. "": o padrão do agente no seu shell. */
+  models: Record<ModelAgent, string>;
 }
+
+export type ModelAgent = 'claude' | 'codex';
+
+/** Nome de modelo aceito no --model: um alias (opus) ou um nome completo (claude-opus-5-5, sonnet[1m]). */
+export const MODEL_NAME = /^[\w.:\/\[\]-]{1,80}$/;
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
@@ -366,6 +375,7 @@ export const DEFAULT_SETTINGS: Settings = {
   notices: { waiting: true, turn: true, done: true, failed: true, pull: true },
   quota: { usd: null, day: 1 },
   keys: {},
+  models: { claude: '', codex: '' },
 };
 
 /** Messages the daemon sends on /ws/events. */
