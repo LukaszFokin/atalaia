@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.8.4 — 2026-12-15
 
 - Em execução: embaixo de cada sessão do Claude, na barra lateral, aparecem os subagentes e os comandos em segundo plano que ele tem rodando agora, com o tipo do agente ou o comando e há quanto tempo; somem quando terminam.
 - Arrastar para organizar: na barra lateral, arraste uma sessão para mudar a ordem ou o workspace dela (⌥↑ e ⌥↓ fazem o mesmo pelo teclado); a ordem fica salva e a visão geral segue igual. Na tela dividida, arraste um terminal pela barra de título: no meio de outro, trocam de lugar; perto de uma borda, vai para aquele lado.
