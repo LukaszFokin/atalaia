@@ -15,7 +15,10 @@ cp Info.plist "$OUT/Contents/Info.plist"
 VERSION="$(node -p 'require("../package.json").version')"
 /usr/libexec/PlistBuddy -c "Add :AtalaiaRepo string $REPO" -c "Add :AtalaiaNode string $NODE" \
   -c "Set :CFBundleShortVersionString $VERSION" "$OUT/Contents/Info.plist"
-swiftc -O -swift-version 5 -o "$OUT/Contents/MacOS/Atalaia" Atalaia.swift
+# Fixa o alvo no mínimo do plist: sem isso o swiftc usa o macOS mais novo do toolchain, que pode
+# ser mais novo que o sistema em uso, e o Launch Services se recusa a abrir o app.
+MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' Info.plist)"
+swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos$MIN_OS" -o "$OUT/Contents/MacOS/Atalaia" Atalaia.swift
 if [ -f icon.png ]; then
   SET="$WORK/Atalaia.iconset"
   mkdir -p "$SET"
