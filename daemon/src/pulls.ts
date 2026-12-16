@@ -139,3 +139,18 @@ export function matchPulls(
   for (const list of found.values()) list.sort((a, b) => b.updatedAt - a.updatedAt);
   return found;
 }
+
+/**
+ * What happened to pull requests since the last look, worth a notice: approved, changes asked, its
+ * checks failed. Only for one already known (the first look after a start says nothing).
+ */
+export function pullNews(before: PullInfo[], after: PullInfo[]): { pull: PullInfo; what: 'approved' | 'changes' | 'failed' }[] {
+  const out: { pull: PullInfo; what: 'approved' | 'changes' | 'failed' }[] = [];
+  for (const p of after) {
+    const old = before.find((b) => b.url === p.url);
+    if (!old) continue;
+    if (p.review !== old.review && (p.review === 'approved' || p.review === 'changes')) out.push({ pull: p, what: p.review });
+    if (p.checks === 'fail' && old.checks !== 'fail') out.push({ pull: p, what: 'failed' });
+  }
+  return out;
+}

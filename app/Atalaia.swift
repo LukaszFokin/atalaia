@@ -667,8 +667,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let tag = (body["tag"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
             shown[id] = tag
             if let answer = body["answer"] as? [String: Any], let session = answer["session"] as? String {
-                content.categoryIdentifier = answerCategory(session: session, options: answer["options"] as? [String] ?? [], reply: answer["reply"] as? Bool ?? false)
-                content.userInfo = ["id": id, "session": session, "options": answer["options"] as? [String] ?? []]
+                let link = answer["link"] as? String
+                content.categoryIdentifier = answerCategory(session: session, options: answer["options"] as? [String] ?? [], reply: answer["reply"] as? Bool ?? false, link: link != nil)
+                content.userInfo = ["id": id, "session": session, "options": answer["options"] as? [String] ?? [], "link": link ?? ""]
             }
             // Same tag (session) replaces the previous notice, like the browser does.
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: tag, content: content, trigger: nil))
@@ -708,9 +709,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     /// for an agent that waits for you, a reply field. The newest few are kept registered.
     var answerCategories: [(String, UNNotificationCategory)] = []
 
-    func answerCategory(session: String, options: [String], reply: Bool) -> String {
+    func answerCategory(session: String, options: [String], reply: Bool, link: Bool = false) -> String {
         var actions: [UNNotificationAction] = options.prefix(6).enumerated().map { i, label in
             UNNotificationAction(identifier: "opt:\(i)", title: label.count > 60 ? String(label.prefix(59)) + "…" : label, options: [])
+        }
+        if link {
+            // A pull request: open the session it belongs to, or the pull request itself.
+            actions.append(UNNotificationAction(identifier: "open", title: "Abrir sessão", options: [.foreground]))
+            actions.append(UNNotificationAction(identifier: "link", title: "Ver no GitHub", options: []))
         }
         if reply {
             actions.append(UNTextInputNotificationAction(identifier: "reply", title: "Responder", options: [], textInputButtonTitle: "Enviar", textInputPlaceholder: "Sua resposta"))
@@ -726,6 +732,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
         let action = response.actionIdentifier
+        if action == "link" {
+            if let link = info["link"] as? String, let url = URL(string: link), url.scheme == "https" { NSWorkspace.shared.open(url) }
+            done()
+            return
+        }
         if let session = info["session"] as? String, action == "reply" || action.hasPrefix("opt:") {
             var answer: [String: Any] = ["session": session]
             if let text = (response as? UNTextInputNotificationResponse)?.userText {

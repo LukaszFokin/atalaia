@@ -37,6 +37,11 @@ const SOUNDS: Record<Notice['kind'], Note[]> = {
   // One soft, short note: finished.
   done: [{ hz: 783.99, at: 0, len: 0.5, gain: 0.35 }],
   stopped: [{ hz: 783.99, at: 0, len: 0.5, gain: 0.35 }],
+  // Two quick, even notes: news from GitHub about a pull request.
+  pull: [
+    { hz: 880, at: 0, len: 0.3, gain: 0.3 },
+    { hz: 880, at: 0.16, len: 0.45, gain: 0.3 },
+  ],
 };
 
 /** 16-bit mono PCM WAV for a list of notes. */

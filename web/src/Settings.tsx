@@ -189,6 +189,7 @@ function Notices({ s, save, permission, askPermission }: Props & { permission: N
     ['turn', 'Quando um agente termina de responder'],
     ['done', 'Quando uma sessão termina ou para'],
     ['failed', 'Quando uma sessão falha'],
+    ['pull', 'Quando um pull request é aprovado, pedem mudanças ou o CI falha'],
   ];
   return (
     <>

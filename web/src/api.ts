@@ -144,8 +144,12 @@ export function useSessions(onOpen: (id: string) => void): {
     if (document.visibilityState === 'visible' && document.hasFocus()) return;
     if (notifyPermission() !== 'granted') return;
     // In the app the notice can carry the question's options and a reply field (data, read by its bridge).
-    const answer = n.options?.length || n.canReply ? { session: n.sessionId, options: n.options ?? [], reply: !!n.canReply } : undefined;
-    const note = new Notification(n.title, { body: n.body, tag: n.sessionId, silent: true, data: answer }); // the daemon plays Torre's own sound
+    // A pull request notice: buttons to open its session or its page on GitHub.
+    const answer =
+      n.options?.length || n.canReply || n.link ? { session: n.sessionId, options: n.options ?? [], reply: !!n.canReply, ...(n.link ? { link: n.link } : {}) } : undefined;
+    // One notice per session (the newest replaces the last); a pull request's has its own.
+    const tag = n.link ? `${n.sessionId}:${n.link}` : n.sessionId;
+    const note = new Notification(n.title, { body: n.body, tag, silent: true, data: answer }); // the daemon plays Torre's own sound
     note.onclick = () => {
       window.focus();
       // A notice about Atalaia itself (a new version) opens what changed; the others, their session.

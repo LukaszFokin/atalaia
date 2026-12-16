@@ -33,6 +33,7 @@ export function cleanSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS): 
       turn: bool(notices.turn, base.notices.turn),
       done: bool(notices.done, base.notices.done),
       failed: bool(notices.failed, base.notices.failed),
+      pull: bool(notices.pull, base.notices.pull),
     },
     keys,
   };

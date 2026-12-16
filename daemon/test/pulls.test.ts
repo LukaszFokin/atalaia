@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checksOf, matchPulls, parsePulls, repoOf, reviewOf } from '../src/pulls.ts';
+import type { PullInfo } from '../../shared/src/protocol.ts';
+import { checksOf, matchPulls, parsePulls, pullNews, repoOf, reviewOf } from '../src/pulls.ts';
 
 test('checks: any failure fails, else anything running is pending, else they pass', () => {
   assert.equal(checksOf([]), null);
@@ -58,4 +59,14 @@ test('match: the session whose Claude linked it, else the newest that was on its
   assert.deepEqual(found.get('old')?.map((x) => x.number), [2]);
   assert.deepEqual(found.get('claude')?.map((x) => x.number), [4]);
   assert.equal(found.has('other'), false);
+});
+
+test('news: approved, changes asked or checks failed, only for a pull request already known', () => {
+  const base = { number: 3, title: 't', url: 'https://github.com/a/b/pull/3', repo: 'a/b', branch: 'x', reviewers: [], updatedAt: 0 };
+  const p = (review: PullInfo['review'], checks: PullInfo['checks']): PullInfo => ({ ...base, review, checks });
+  assert.deepEqual(pullNews([], [p('approved', 'fail')]), []);
+  assert.deepEqual(pullNews([p('waiting', 'pending')], [p('approved', 'pending')]).map((n) => n.what), ['approved']);
+  assert.deepEqual(pullNews([p('waiting', 'pending')], [p('changes', 'fail')]).map((n) => n.what), ['changes', 'failed']);
+  assert.deepEqual(pullNews([p('approved', 'fail')], [p('approved', 'fail')]), []);
+  assert.deepEqual(pullNews([p('waiting', 'pass')], [p('draft', 'pending')]), []);
 });

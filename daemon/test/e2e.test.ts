@@ -650,6 +650,9 @@ test('pull requests: a session gets yours from the branches it was on, nothing f
       s!.pulls.map((p) => [p.number, p.repo, p.branch, p.review, p.checks, p.reviewers]),
       [[7, 'acme/app', 'feat/login', 'waiting', 'pass', ['ana']]],
     );
+    const news: Notice[] = [];
+    const listen = (n: Notice) => n.kind === 'pull' && news.push(n);
+    sessions.on('notice', listen);
     // Moving on to another branch keeps the pull request of the branch it was on.
     git('checkout', '-q', 'main');
     writeFileSync(join(home, 'pulls.json'), JSON.stringify([pull(7, 'feat/login', { reviewDecision: 'APPROVED', statusCheckRollup: [{ status: 'IN_PROGRESS', conclusion: '' }] })]));
@@ -658,6 +661,12 @@ test('pull requests: a session gets yours from the branches it was on, nothing f
       s = await getSession(id);
     });
     assert.equal(s!.pulls[0]!.checks, 'pending');
+    // Approved: a notice, with the pull request's page. Then its checks fail: another.
+    assert.deepEqual(news.map((n) => [n.sessionId, n.title, n.link]), [[id, 'PR #7 aprovado', 'https://github.com/acme/app/pull/7']]);
+    writeFileSync(join(home, 'pulls.json'), JSON.stringify([pull(7, 'feat/login', { reviewDecision: 'APPROVED', statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'FAILURE' }] })]));
+    await waitFor(() => news.length === 2, 'CI failure notice', 8000, async () => void (await refresh()));
+    assert.equal(news[1]!.title, 'PR #7: o CI falhou');
+    sessions.off('notice', listen);
     // A merged or closed one leaves the list.
     writeFileSync(join(home, 'pulls.json'), '[]');
     const status = await refresh();

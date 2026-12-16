@@ -255,7 +255,9 @@ export interface Notice {
   sessionId: string;
   title: string;
   body: string;
-  kind: 'waiting' | 'turn' | 'stopped' | 'done' | 'failed' | 'update';
+  kind: 'waiting' | 'turn' | 'stopped' | 'done' | 'failed' | 'update' | 'pull';
+  /** For a pull request notice: its page on GitHub. */
+  link?: string;
   /** The question's options, to answer from the notice itself (the app's notices). */
   options?: string[];
   /** It takes a typed reply: an agent finished its turn, or asks something without options. */
@@ -300,7 +302,7 @@ export interface Settings {
   /** Atalaia's own sounds on this Mac. */
   sound: boolean;
   /** Which notices to show: someone waits for you, a turn ended, a session stopped or ended, one failed. */
-  notices: Record<'waiting' | 'turn' | 'done' | 'failed', boolean>;
+  notices: Record<'waiting' | 'turn' | 'done' | 'failed' | 'pull', boolean>;
   /** Shortcuts you changed: action id → key combo ("alt+KeyT", "meta+shift+KeyD"). The rest keep their default. */
   keys: Record<string, string>;
 }
@@ -313,7 +315,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cursorBlink: true,
   scrollback: 5000,
   sound: true,
-  notices: { waiting: true, turn: true, done: true, failed: true },
+  notices: { waiting: true, turn: true, done: true, failed: true, pull: true },
   keys: {},
 };
 

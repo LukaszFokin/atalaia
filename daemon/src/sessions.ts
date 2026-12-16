@@ -9,7 +9,7 @@ import { addWorktree, GitError, removeWorktree, repoInfo, slug } from './git.ts'
 import type { Store } from './store.ts';
 import { commandToRun } from './adapters.ts';
 import { assign, readClaudeAgents } from './claude-agents.ts';
-import { gitPlace, listPulls, matchPulls, remoteRepo, repoOfPull } from './pulls.ts';
+import { gitPlace, listPulls, matchPulls, pullNews, remoteRepo, repoOfPull } from './pulls.ts';
 import { buildReport, UsageIndex } from './usage.ts';
 import { Transcripts } from './claude-transcripts.ts';
 import { Activity, findPrompt, lastMeaningfulLine, type ActivityEvent, type ActivityTiming, type ScreenPrompt } from './activity.ts';
@@ -870,6 +870,7 @@ export class SessionManager extends EventEmitter {
       // A repository that could not be asked keeps what it had.
       const kept = l.pulls.filter((p) => !asked.has(p.repo.toLowerCase()));
       const next = [...(matched.get(l.info.id) ?? []), ...kept];
+      for (const n of pullNews(l.pulls, next)) this.pullNotice(l, n.pull, n.what);
       if (JSON.stringify(next) !== JSON.stringify(l.pulls)) {
         l.pulls = next;
         changed = true;
@@ -889,6 +890,16 @@ export class SessionManager extends EventEmitter {
   }
 
   private lastPullError: string | null = null;
+
+  /** A pull request of this session was approved, got changes asked, or its checks failed. */
+  private pullNotice(live: Live, pull: PullInfo, what: 'approved' | 'changes' | 'failed'): void {
+    const title =
+      what === 'approved' ? `PR #${pull.number} aprovado`
+      : what === 'changes' ? `PR #${pull.number}: pediram mudanças`
+      : `PR #${pull.number}: o CI falhou`;
+    this.store?.addEvent(live.info.id, Date.now(), 'message', title);
+    this.emit('notice', { sessionId: live.info.id, title, body: `${pull.title} · ${live.info.name}`, kind: 'pull', link: pull.url } satisfies Notice);
+  }
 
   private claudeAt = 0;
 

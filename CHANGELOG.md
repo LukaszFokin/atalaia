@@ -5,6 +5,7 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 
 ## Próxima versão
 
+- Avisos dos pull requests: aprovado, pediram mudanças ou o CI falhou, com "Abrir sessão" e "Ver no GitHub" no aviso do app.
 - Uso: página com os tokens e o custo estimado (preço da API) das conversas do Claude nos últimos 30 dias, por dia, sessão, workspace, modelo e pasta; cada sessão mostra o seu no topo.
 - Responder pelo aviso do Mac (no app): as opções da pergunta viram botões no aviso, e quando o agente espera você dá para digitar a resposta ali mesmo, sem abrir a janela.
 - Configurações: tema claro, escuro ou igual ao Mac; fonte, tamanho e cursor do terminal; quais avisos aparecem e o som; e atalhos que você muda como quiser. Valem no app e no navegador ao mesmo tempo.
