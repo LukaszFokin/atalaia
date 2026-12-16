@@ -5,6 +5,7 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 
 ## Próxima versão
 
+- Escolha o modelo em **Nova sessão**: com Claude Code ou Codex aparece o campo Modelo (Fable, Opus, Sonnet, Haiku ou qualquer nome). "Padrão do shell" usa o que o agente já usa. **Tornar favorito** guarda o modelo de cada agente, e ele já vem escolhido nas próximas sessões. Retomar a conversa mantém o mesmo modelo.
 - Tirar uma sessão de um workspace arrastando: agora dá para soltar em qualquer lugar do espaço vazio da barra lateral, abaixo das listas. Antes só valia soltar em cima da lista "Sem workspace".
 
 ## 0.9.5 — 2026-12-16
