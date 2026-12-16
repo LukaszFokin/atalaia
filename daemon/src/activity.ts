@@ -119,6 +119,8 @@ export class Activity {
   private hooked = false;
   /** The last on-screen question we raised, so redraws of the same menu do not raise it again. */
   private lastPrompt: string | null = null;
+  /** An on-screen question you dismissed: it does not count again while it stays on screen. */
+  private dismissedPrompt: string | null = null;
   private workStart = 0;
   private mutedUntil = 0;
   private waitingAt = 0;
@@ -135,6 +137,12 @@ export class Activity {
     this.lastByteAt = now;
     if (now < this.mutedUntil) return null; // echo of your typing; a bell here is the shell complaining at you
     const signal = signals.at(-1);
+    // A hook already said it waits (its turn ended, or it asked): the bell Claude rings with it is the
+    // same news, and must not turn "your turn" into "it asks you something".
+    if (signal && this.state === 'waiting' && (this.waitSource === 'hook' || this.waitSource === 'turn')) {
+      if (signal.kind === 'notify' && signal.text && !this.notice && this.waitSource === 'hook') this.notice = signal.text;
+      return null;
+    }
     if (signal) {
       const text = signal.kind === 'notify' ? signal.text || null : null;
       const fresh = this.state !== 'waiting';
@@ -154,6 +162,7 @@ export class Activity {
       this.state = 'working';
       this.notice = null;
       this.lastPrompt = null;
+      this.dismissedPrompt = null;
       this.since = now;
       this.workStart = now;
     }
@@ -205,6 +214,20 @@ export class Activity {
     this.waitingAt = now;
   }
 
+  /**
+   * You said it does not need you (the "Dispensar" button): whatever it reported is set aside until
+   * it reports something new. A question read from the screen stays set aside while it is on screen.
+   */
+  dismiss(now: number): boolean {
+    if (this.state !== 'waiting') return false;
+    if (this.waitSource === 'screen') this.dismissedPrompt = this.notice;
+    this.state = 'idle';
+    this.waitSource = null;
+    this.notice = null;
+    this.since = now;
+    return true;
+  }
+
   /** You typed something: you have answered whatever it asked. */
   input(now: number): void {
     this.mutedUntil = now + this.timing.echoMs;
@@ -223,6 +246,7 @@ export class Activity {
     if (!prompt) {
       // Mid-redraw (after a resize, say) the menu can be briefly missing; only a still screen without it counts.
       if (now - this.lastByteAt < this.timing.settleMs) return null;
+      this.dismissedPrompt = null;
       if (this.state === 'waiting' && this.waitSource === 'screen') {
         this.state = 'idle';
         this.notice = null;
@@ -230,7 +254,7 @@ export class Activity {
       }
       return null;
     }
-    if (this.state === 'waiting' || now < this.mutedUntil) return null;
+    if (this.state === 'waiting' || now < this.mutedUntil || prompt === this.dismissedPrompt) return null;
     if (this.state === 'working' && now - this.lastOutputAt < this.timing.settleMs) return null;
     this.state = 'waiting';
     this.waitSource = 'screen';

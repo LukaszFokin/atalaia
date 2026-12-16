@@ -154,6 +154,41 @@ test('hooks: prompt submitted means working, Stop means your turn, Notification 
   assert.equal(a.hook('Stop', '', '', 62100), null, 'the question stays open');
 });
 
+test("the bell Claude rings at the end of its turn keeps it your turn, not a question", () => {
+  const a = new Activity(0, T);
+  a.hook('UserPromptSubmit', '', '', 100);
+  a.output(b('pensando'), 200);
+  a.hook('Stop', '', '', 5000);
+  assert.equal(a.output(b('\x07'), 5001), null);
+  assert.equal(a.waitReason, 'turn');
+  a.output(b('redraw'), 9000);
+  assert.equal(a.state, 'waiting', 'still your turn after the bell');
+  a.hook('UserPromptSubmit', '', '', 10000);
+  a.hook('Notification', 'Claude needs your permission to use Bash', 'permission_prompt', 11000);
+  a.output(b('\x07'), 11001);
+  assert.equal(a.notice, 'Claude needs your permission to use Bash', 'the bell keeps the question asked');
+});
+
+test('dismiss: not waiting any more, until something new; a dismissed screen question stays dismissed', () => {
+  const a = new Activity(0, T);
+  a.hook('Stop', '', '', 100);
+  assert.equal(a.dismiss(200), true);
+  assert.equal(a.state, 'idle');
+  assert.equal(a.waitReason, null);
+  assert.equal(a.dismiss(300), false, 'nothing to dismiss');
+  assert.deepEqual(a.hook('Stop', '', '', 400), { kind: 'turn' }, 'its next turn end counts again');
+
+  const s = new Activity(0, T);
+  s.output(b('menu'), 100);
+  s.screen('Posso?', 700);
+  s.dismiss(800);
+  assert.equal(s.screen('Posso?', 2000), null);
+  assert.equal(s.state, 'idle', 'the same question on screen does not come back');
+  s.screen(null, 3000);
+  s.screen('Posso?', 4000);
+  assert.equal(s.state, 'waiting', 'once it left the screen, it counts again');
+});
+
 test('last line prefers the agent message over its input box and status bar', () => {
   const screen = ['⏺ Rodei os testes: 12 passaram.', '', '✻ Brewed for 3s · done 11:55 PM', '────', '❯ ', '────', '  Opus 5.5 | 58k/1.0M', '  ⏵⏵ auto mode on'];
   assert.equal(lastMeaningfulLine(screen), 'Rodei os testes: 12 passaram.');
