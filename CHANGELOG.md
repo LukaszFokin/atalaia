@@ -3,6 +3,14 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- **Interface nova, com abas**: sessões, arquivos, projetos, a visão geral, Pull requests, Uso e o lançador abrem em abas no topo. Dividir a tela (⌘D) mantém o shell novo na mesma aba. Arraste as abas para mudar de lugar, feche com o ✕ ou o clique do meio, e renomeie uma sessão com duplo clique na aba. ⌘⇧[ e ⌘⇧] trocam de aba; ⌘W fecha a aba quando ela não é de terminal. As sessões que estavam na tela viram uma aba.
+- **Mais espaço para o terminal**: o topo virou uma linha só, com as abas e ícones pequenos (dividir, abrir no editor e **⋯**). Estado, programa, contexto, pasta, renomear, mudar de projeto e encerrar ficam no **⋯**. Os terminais vão até a borda.
+- **Workspaces agora se chamam projetos**: clicar no nome de um projeto, na barra lateral, abre ele numa aba com as sessões dele, e o **+** ao lado abre o lançador já nesse projeto. Nada muda nos seus projetos.
+- **Arquivos do projeto**: o painel à direita mostra a árvore de pastas do projeto, com o que a sessão mudou marcado (A, M, D). Clique num arquivo para ler numa aba e troque entre **Arquivo** e **Alterações**. O mesmo painel tem as alterações, a linha do tempo e a Fila. ⌘E esconde e mostra o painel.
+- Com a barra lateral escondida (⌘B), a faixa estreita ganhou ícones e um botão para Uso.
+
 ## 0.10.1 — 2026-12-17
 
 - Na visão geral, clicar em qualquer parte da linha de uma sessão, ou do cartão em "Precisa de você", abre a sessão. Antes só o botão Abrir fazia isso. Os botões e a caixa de resposta continuam fazendo o que já faziam.
