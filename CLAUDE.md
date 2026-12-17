@@ -56,5 +56,5 @@ Mudou algo que se vê? Teste na página (navegador embutido) antes de dizer que 
 - O design não pode parecer feito por IA: nada de gradiente, emoji decorativo ou visual genérico de template. Siga o que já existe em `web/src/styles.css` (variáveis de cor, temas claro e escuro).
 - Commits pequenos, um por funcionalidade, com mensagem que explica o porquê. Faça push no `main` só quando os testes passarem.
 - Funcionalidade nova ganha teste: unitário em `daemon/test/` e, quando passa pela API, um caso em `daemon/test/e2e.test.ts`.
-- Atualize o `README.md` quando a funcionalidade aparecer para quem usa.
+- Funcionalidade que aparece para quem usa vai em `docs/recursos.md` (e nos Destaques do `README.md`, se for grande).
 - Não leia nem mostre `~/.torre/token`. Não altere `~/.claude/settings.json` do usuário: o que o Atalaia dá ao Claude vai por `--settings` (veja `adapters.ts`).

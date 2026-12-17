@@ -12,10 +12,13 @@ export type Action =
   | { kind: 'goto'; index: number } // 0: overview; 1–9: that session in the sidebar
   | { kind: 'new' } // the launcher
   | { kind: 'search' } // busca de sessão por nome, pasta, branch…
+  | { kind: 'prompts' } // prompts salvos, para inserir no terminal ou pôr na Fila
   | { kind: 'clear' }
   | { kind: 'find' }
   | { kind: 'help' }
   | { kind: 'sidebar' } // hide or show the sidebar (⌘B)
+  | { kind: 'panel' } // hide or show the project panel on the right (⌘E)
+  | { kind: 'tab'; step: 1 | -1 } // the next or previous tab
   | { kind: 'update' } // show the new version's notes (the app's menu)
   | { kind: 'settings' };
 
@@ -37,14 +40,18 @@ export const KEY_DEFS: KeyDef[] = [
   { id: 'shell', label: 'Shell novo na pasta da sessão aberta', action: { kind: 'shell' }, app: 'meta+KeyT', web: 'alt+KeyT' },
   { id: 'split-v', label: 'Dividir lado a lado', action: { kind: 'split', dir: 'v' }, app: 'meta+KeyD', web: 'alt+KeyD' },
   { id: 'split-h', label: 'Dividir em cima e embaixo', action: { kind: 'split', dir: 'h' }, app: 'shift+meta+KeyD', web: 'alt+shift+KeyD' },
-  { id: 'close', label: 'Fechar o terminal (pergunta antes)', action: { kind: 'closePane' }, app: 'meta+KeyW', web: 'alt+KeyW' },
+  { id: 'close', label: 'Fechar o terminal (pergunta antes) ou a aba', action: { kind: 'closePane' }, app: 'meta+KeyW', web: 'alt+KeyW' },
   { id: 'pane-prev', label: 'Painel anterior', action: { kind: 'pane', step: -1 }, app: 'meta+BracketLeft', web: 'alt+BracketLeft' },
   { id: 'pane-next', label: 'Próximo painel', action: { kind: 'pane', step: 1 }, app: 'meta+BracketRight', web: 'alt+BracketRight' },
   { id: 'zoom', label: 'Maximizar o painel / voltar à divisão', action: { kind: 'zoom' }, app: 'meta+Enter', web: 'meta+Enter', also: ['meta+NumpadEnter'] },
+  { id: 'tab-prev', label: 'Aba anterior', action: { kind: 'tab', step: -1 }, app: 'shift+meta+BracketLeft', web: 'alt+shift+BracketLeft' },
+  { id: 'tab-next', label: 'Próxima aba', action: { kind: 'tab', step: 1 }, app: 'shift+meta+BracketRight', web: 'alt+shift+BracketRight' },
   { id: 'overview', label: 'Visão geral', action: { kind: 'goto', index: 0 }, app: 'meta+Digit0', web: 'alt+Digit0' },
   { id: 'new', label: 'Nova sessão (lançador)', action: { kind: 'new' }, app: 'meta+KeyN', web: 'alt+KeyN' },
   { id: 'sidebar', label: 'Esconder / mostrar a barra lateral', action: { kind: 'sidebar' }, app: 'meta+KeyB', web: 'meta+KeyB', also: ['alt+KeyB'] },
+  { id: 'panel', label: 'Esconder / mostrar o painel do projeto', action: { kind: 'panel' }, app: 'meta+KeyE', web: 'alt+KeyE' },
   { id: 'search', label: 'Buscar sessão', action: { kind: 'search' }, app: 'meta+KeyK', web: 'meta+KeyK', also: ['alt+KeyK'] },
+  { id: 'prompts', label: 'Prompts salvos', action: { kind: 'prompts' }, app: 'meta+KeyP', web: 'alt+KeyP' },
   { id: 'clear', label: 'Limpar a tela e o histórico do terminal', action: { kind: 'clear' }, app: 'shift+meta+KeyK', web: 'shift+meta+KeyK', also: ['alt+shift+KeyK'] },
   { id: 'find', label: 'Buscar no terminal', action: { kind: 'find' }, app: 'meta+KeyF', web: 'meta+KeyF', also: ['alt+KeyF'] },
   { id: 'settings', label: 'Configurações', action: { kind: 'settings' }, app: 'meta+Comma', web: 'alt+Comma' },
@@ -147,7 +154,7 @@ export function shortcuts(keys: Record<string, string>): [string, string][] {
     [k('⌥1 … ⌥9', '⌘1 … ⌘9'), 'Ir para a sessão nº 1 a 9 da barra lateral'],
     ['⇧ + clique', 'Na barra lateral: abrir a sessão ao lado'],
     ['Duplo clique', 'Na barra lateral: renomear a sessão'],
-    ['Arrastar', 'Na barra lateral: mudar a sessão de lugar ou de workspace'],
+    ['Arrastar', 'Na barra lateral: mudar a sessão de lugar ou de projeto'],
     ['⌥↑  ⌥↓', 'Na barra lateral: subir / descer a sessão'],
     ['Arrastar o título', 'Terminal dividido: no meio de outro, trocam de lugar; perto da borda, vai para aquele lado'],
     ['⇧Enter', 'Nova linha no prompt do agente'],

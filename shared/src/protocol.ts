@@ -27,6 +27,13 @@ export interface SessionInfo {
   conversations: Conversation[];
   /** Subagents and background commands its Claude has running now. */
   tasks: AgentTask[];
+  /** Its Claude conversation's last message from you and the last text Claude wrote after it. Null without one. */
+  said: { ask: Said | null; reply: Said | null } | null;
+  /**
+   * Its Claude hit a usage limit and stopped there: Claude Code's message, when the limit renews (null:
+   * unknown), and when Atalaia sends "continue" on its own (null: it will not).
+   */
+  limit: { text: string; resetsAt: number | null; continueAt: number | null } | null;
   /** Messages for its agent, sent one at a time each time it finishes answering. */
   queue: QueuedMessage[];
   /** What its Claude conversations used: tokens and estimated cost at API prices. Null without any. */
@@ -217,6 +224,30 @@ export interface FileDiff {
   truncated: boolean;
 }
 
+/** One entry of a project folder, for the file tree. */
+export interface DirEntry {
+  name: string;
+  dir: boolean;
+}
+
+/** A folder of a project (a session's or a workspace's), one level. */
+export interface DirListing {
+  /** Relative to the project's root; '' is the root. */
+  path: string;
+  entries: DirEntry[];
+  /** More entries than are listed. */
+  truncated: boolean;
+}
+
+/** A project file to read in the page. */
+export interface FileText {
+  path: string;
+  kind: 'text' | 'binary' | 'empty';
+  text: string;
+  /** Cut to the first part because it is big. */
+  truncated: boolean;
+}
+
 /** Answer to "is this folder in a git repository?", for the launcher's worktree option. */
 export interface FolderInfo {
   exists: boolean;
@@ -377,6 +408,42 @@ export interface Settings {
   models: Record<ModelAgent, string>;
   /** Mantém o Mac acordado (caffeinate) enquanto o Atalaia roda. */
   keepAwake: boolean;
+  /** O app do editor de código (caminho do .app). "": o primeiro instalado. */
+  editor: string;
+  /** Quando o Claude chega no limite de uso, manda "continue" sozinho depois que o limite renova. */
+  autoContinue: boolean;
+  /** Mensagens que você guardou para mandar aos agentes (⌘P). */
+  prompts: SavedPrompt[];
+}
+
+export interface SavedPrompt {
+  id: string;
+  name: string;
+  text: string;
+}
+
+/** How many prompts are kept, and how long each may be. */
+export const PROMPTS_MAX = 100;
+export const PROMPT_TEXT_MAX = 8000;
+
+/** Something written in a conversation, and when (ms). */
+export interface Said {
+  text: string;
+  at: number;
+}
+
+/** A code editor installed on this Mac. */
+export interface EditorInfo {
+  /** As the app is called: "Visual Studio Code", "Cursor", "Zed". */
+  name: string;
+  /** Where the app is (/Applications/Cursor.app). */
+  app: string;
+}
+
+export interface EditorsResponse {
+  editors: EditorInfo[];
+  /** The one "Abrir no editor" uses now; null when none is installed. */
+  current: EditorInfo | null;
 }
 
 export type ModelAgent = 'claude' | 'codex';
@@ -397,6 +464,9 @@ export const DEFAULT_SETTINGS: Settings = {
   keys: {},
   models: { claude: '', codex: '' },
   keepAwake: false,
+  editor: '',
+  autoContinue: true,
+  prompts: [],
 };
 
 /** Messages the daemon sends on /ws/events. */

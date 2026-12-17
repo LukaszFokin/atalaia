@@ -3,7 +3,21 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.10.1 — 2026-12-17
+
+- Na visão geral, clicar em qualquer parte da linha de uma sessão, ou do cartão em "Precisa de você", abre a sessão. Antes só o botão Abrir fazia isso. Os botões e a caixa de resposta continuam fazendo o que já faziam.
+
+## 0.10.0 — 2026-12-16
+
+- **⌘K mostra quem precisa de você**: as sessões esperando você, que terminaram ou falharam aparecem com o aviso colorido e há quanto tempo. Com a busca vazia, elas vêm primeiro, então ⌘K e Enter levam direto à mais urgente.
+- **Abrir no editor**: o botão Editor, na sessão, abre a pasta dela no seu editor de código. No diff, Abrir no editor vai direto à primeira mudança, e clicar no número de uma linha abre nela. Escolha o editor em Configurações › Mac (VS Code, Cursor, Zed, Sublime Text e outros que estiverem instalados).
+- **Enquanto você estava fora**: o card de uma sessão do Claude em "Precisa de você" mostra o que você pediu e o que ele respondeu, quantos arquivos alterou e os PRs dela, para decidir sem abrir o terminal.
+- **Review das mudanças**: no diff de uma sessão de agente, clique no + de uma linha para comentar (⇧ clique estende o trecho). Os comentários ficam pendentes, como num review do GitHub, e **Enviar review** manda todos ao agente numa mensagem só, com o arquivo, a linha e um comentário geral. Se ele estiver ocupado, a mensagem espera na Fila.
+- **Prompts salvos**: guarde as mensagens que você manda sempre em Configurações › Prompts. ⌘P (⌥P no navegador) mostra a lista na sessão: Enter insere no terminal para você ajustar, ⇧Enter põe na Fila. Na Fila eles viram botões.
+- **Continuar depois do limite**: quando o Claude para no limite de uso, a sessão mostra quando ele renova, e um minuto depois o Atalaia manda "continue" sozinho. "Não continuar" cancela naquela sessão; em Configurações › Plano dá para desligar.
+- A linha do tempo mostrava duas vezes o texto de alguns acontecimentos (PR aprovado, conversa retomada, limite de uso).
+
+## 0.9.7 — 2026-12-16
 
 - **⌘K busca uma sessão**: digite partes do nome, da pasta, do comando, do branch, do workspace ou do número do PR, sem ligar para maiúscula ou acento. ↑↓ escolhem, Enter abre, ⇧Enter abre ao lado.
 - Limpar a tela e o histórico do terminal passa de ⌘K para **⇧⌘K**. Se você tinha trocado esse atalho, o seu continua valendo.

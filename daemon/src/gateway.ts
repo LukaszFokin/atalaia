@@ -1,5 +1,7 @@
 import type { SettingsStore } from './settings.ts';
+import { chooseEditor, editorArgs, findEditors, openInEditor } from './editor.ts';
 import { findPaths, openPath } from './links.ts';
+import { BrowseError, listDir, readText } from './browse.ts';
 import { DEFAULT_SETTINGS, type PlanStatus, type Settings } from '../../shared/src/protocol.ts';
 import type { Updates } from './updates.ts';
 import { createReadStream } from 'node:fs';
@@ -74,7 +76,7 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
 
   const server = createServer((req, res) => {
     void handle(req, res).catch((err) => {
-      if (err instanceof UserError) return sendJson(res, 400, { error: err.message });
+      if (err instanceof UserError || err instanceof BrowseError) return sendJson(res, 400, { error: err.message });
       console.error('[atalaia] request failed:', err);
       sendJson(res, 500, { error: 'Erro interno' });
     });
@@ -156,6 +158,31 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     }
     const df = /^\/api\/sessions\/([a-z0-9]+)\/diff$/.exec(url.pathname);
     if (df && req.method === 'GET') return sendJson(res, 200, await sessions.fileDiff(df[1]!, url.searchParams.get('path') ?? ''));
+    // The project's files, for the tree beside the terminal: a folder's entries, or a file's text.
+    const br = /^\/api\/(sessions|workspaces)\/([a-z0-9]+)\/(tree|file)$/.exec(url.pathname);
+    if (br && req.method === 'GET') {
+      const root = await sessions.treeRoot(br[1] === 'sessions' ? { session: br[2]! } : { workspace: br[2]! });
+      const path = url.searchParams.get('path') ?? '';
+      return sendJson(res, 200, br[3] === 'tree' ? await listDir(root, path) : await readText(root, path));
+    }
+    const ct = /^\/api\/sessions\/([a-z0-9]+)\/continue$/.exec(url.pathname);
+    if (ct && req.method === 'POST') {
+      const on = ((await readJson(req)) as { on?: unknown }).on === true;
+      return sendJson(res, 200, { session: sessions.setContinue(ct[1]!, on) });
+    }
+    const ed = /^\/api\/sessions\/([a-z0-9]+)\/editor$/.exec(url.pathname);
+    if (ed && req.method === 'POST') {
+      const body = (await readJson(req)) as { path?: unknown; line?: unknown };
+      const path = typeof body.path === 'string' && body.path ? body.path : null;
+      const line = typeof body.line === 'number' && Number.isInteger(body.line) && body.line > 0 ? body.line : null;
+      const editor = chooseEditor(findEditors(), settings?.get().editor ?? '');
+      if (!editor) return sendJson(res, 404, { error: 'Nenhum editor de código encontrado em Aplicativos (VS Code, Cursor, Zed, Sublime Text…).' });
+      const target = await sessions.editorTarget(ed[1]!, path);
+      const opened = await openInEditor(editor, editorArgs(editor, target.folder, target.file, line)).catch((err: Error) => {
+        throw new UserError(`Não consegui abrir o ${editor.name}: ${err.message}`);
+      });
+      return sendJson(res, 200, { opened });
+    }
     const m = /^\/api\/sessions\/([a-z0-9]+)$/.exec(url.pathname);
     if (m && req.method === 'PATCH') {
       return sendJson(res, 200, { session: await sessions.update(m[1]!, (await readJson(req)) as UpdateSessionRequest) });
@@ -172,6 +199,12 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     }
     if (url.pathname === '/api/usage' && req.method === 'GET') {
       return sendJson(res, 200, await sessions.usageReport());
+    }
+    if (url.pathname === '/api/editors' && req.method === 'GET') {
+      const editors = findEditors();
+      const current = chooseEditor(editors, settings?.get().editor ?? '');
+      const info = (e: { name: string; app: string }) => ({ name: e.name, app: e.app });
+      return sendJson(res, 200, { editors: editors.map(info), current: current && info(current) });
     }
     if (url.pathname === '/api/settings' && req.method === 'GET') {
       return sendJson(res, 200, settings?.get() ?? DEFAULT_SETTINGS);
