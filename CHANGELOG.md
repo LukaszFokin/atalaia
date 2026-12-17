@@ -3,6 +3,10 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- Na visão geral, clicar em qualquer parte da linha de uma sessão, ou do cartão em "Precisa de você", abre a sessão. Antes só o botão Abrir fazia isso. Os botões e a caixa de resposta continuam fazendo o que já faziam.
+
 ## 0.10.0 — 2026-12-16
 
 - **⌘K mostra quem precisa de você**: as sessões esperando você, que terminaram ou falharam aparecem com o aviso colorido e há quanto tempo. Com a busca vazia, elas vêm primeiro, então ⌘K e Enter levam direto à mais urgente.
