@@ -49,6 +49,8 @@ Tudo o que o Atalaia faz, em detalhe. Para começar, veja o [README](../README.m
   - Só arquivos da lista podem ser abertos por aí. Ignora `.git`, `node_modules`, `__pycache__`, `.venv`, `.DS_Store`.
   - Imagem, áudio e vídeo (png, jpg, gif, webp, mp3, wav, m4a, mp4, mov, webm…) abrem como mídia em vez de diff. Imagem alterada num repositório git aparece lado a lado, Antes e Agora. Vídeo e áudio dá pra pular para qualquer ponto.
 
+- Abrir no editor: o botão **Editor**, na sessão, abre a pasta dela (a raiz do repositório, ou a pasta onde começou) no seu editor de código. No diff de um arquivo alterado, **Abrir no editor** abre o arquivo na primeira mudança, e clicar no número de uma linha abre nela. O Atalaia acha os editores pelos apps instalados em Aplicativos (VS Code e os derivados dele, como Cursor e Windsurf, Zed e Sublime Text), não pelo nome do comando no terminal. Sem escolha, usa o primeiro; em Configurações › Mac você escolhe outro.
+
 ## Terminal
 
 - Links de arquivo: no terminal, caminhos de arquivos que existem viram links, como os endereços da web. Um clique abre o arquivo no app padrão do Mac e a pasta no Finder; programas e scripts só aparecem selecionados no Finder. Funciona com espaços e acentos no nome, com caminhos que quebram de linha e com nomes relativos à pasta da sessão.

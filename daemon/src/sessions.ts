@@ -374,6 +374,20 @@ export class SessionManager extends EventEmitter {
     }
   }
 
+  /**
+   * What "Abrir no editor" opens: the session's project (the folder "Arquivos" compares, a repository's
+   * root) and, when asked, one of its changed files.
+   */
+  async editorTarget(id: string, path: string | null): Promise<{ folder: string; file: string | null }> {
+    const changes = await this.changesOf(id);
+    if (!path) return { folder: changes.baseline.root, file: null };
+    try {
+      return { folder: changes.baseline.root, file: await changes.located(path) };
+    } catch (err) {
+      throw new UserError((err as Error).message);
+    }
+  }
+
   /** The folder a session's terminal is in now (where its relative paths start). */
   folderOf(id: string): string {
     const live = this.sessions.get(id);

@@ -991,6 +991,50 @@ test('file paths in a line: found with spaces and relative to the folder, opened
   }
 });
 
+test('editor: opens the session\'s folder, or a changed file at a line, in the chosen editor', async () => {
+  process.env.TORRE_OPEN = 'off';
+  const apps = realpathSync(mkdtempSync(join(tmpdir(), 'atalaia-apps-')));
+  for (const [name, rel] of [['Code', 'Contents/Resources/app/bin/code'], ['Zed', 'Contents/MacOS/cli']] as const) {
+    mkdirSync(join(apps, name + '.app', rel, '..'), { recursive: true });
+    writeFileSync(join(apps, name + '.app', rel), '#!/bin/sh\n', { mode: 0o755 });
+  }
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'atalaia-ed-')));
+  writeFileSync(join(folder, 'velho.txt'), 'x\n');
+  process.env.TORRE_APPS = apps;
+  await new Promise((r) => setTimeout(r, 30));
+  const id = (await api<{ session: SessionInfo }>('POST', '/api/sessions', { cwd: folder, command: "printf 'a\\nb\\n' > novo.txt; sleep 30" })).data.session.id;
+  try {
+    const list = await api<{ editors: { name: string }[]; current: { name: string } | null }>('GET', '/api/editors');
+    assert.deepEqual(list.data.editors.map((e) => e.name), ['Code', 'Zed']);
+    assert.equal(list.data.current?.name, 'Code');
+
+    const code = join(apps, 'Code.app/Contents/Resources/app/bin/code');
+    assert.deepEqual((await api<{ opened: string[] }>('POST', `/api/sessions/${id}/editor`, {})).data.opened, [code, folder]);
+    let opened: { status: number; data: { opened: string[] } } | null = null;
+    for (let i = 0; i < 40 && opened?.status !== 200; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      opened = await api<{ opened: string[] }>('POST', `/api/sessions/${id}/editor`, { path: 'novo.txt', line: 2 });
+    }
+    assert.deepEqual(opened!.data.opened, [code, folder, '-g', join(folder, 'novo.txt') + ':2']);
+    // Only changed files: nothing else in the folder, nothing outside it.
+    assert.equal((await api('POST', `/api/sessions/${id}/editor`, { path: 'velho.txt' })).status, 400);
+    assert.equal((await api('POST', `/api/sessions/${id}/editor`, { path: '../../etc/passwd' })).status, 400);
+
+    // The editor chosen in Configurações.
+    await api('PATCH', '/api/settings', { editor: join(apps, 'Zed.app') });
+    assert.deepEqual((await api<{ opened: string[] }>('POST', `/api/sessions/${id}/editor`, { path: 'novo.txt', line: 1 })).data.opened, [join(apps, 'Zed.app/Contents/MacOS/cli'), folder, join(folder, 'novo.txt') + ':1']);
+    await api('PATCH', '/api/settings', { editor: '' });
+
+    process.env.TORRE_APPS = join(apps, 'vazio');
+    assert.equal((await api('POST', `/api/sessions/${id}/editor`, {})).status, 404);
+  } finally {
+    delete process.env.TORRE_APPS;
+    await api('DELETE', `/api/sessions/${id}`);
+    rmSync(apps, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test('settings: read, changed in parts, and pushed to every open page', async () => {
   const events = new WebSocket(`ws://127.0.0.1:${cfg.port}/ws/events`, { headers: { Cookie: cookie(), Origin: base } });
   const seen: { theme: string; fontSize: number }[] = [];

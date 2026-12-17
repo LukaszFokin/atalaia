@@ -6,6 +6,7 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 ## Próxima versão
 
 - **⌘K mostra quem precisa de você**: as sessões esperando você, que terminaram ou falharam aparecem com o aviso colorido e há quanto tempo. Com a busca vazia, elas vêm primeiro, então ⌘K e Enter levam direto à mais urgente.
+- **Abrir no editor**: o botão Editor, na sessão, abre a pasta dela no seu editor de código. No diff, Abrir no editor vai direto à primeira mudança, e clicar no número de uma linha abre nela. Escolha o editor em Configurações › Mac (VS Code, Cursor, Zed, Sublime Text e outros que estiverem instalados).
 
 ## 0.9.7 — 2026-12-16
 

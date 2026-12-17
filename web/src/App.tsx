@@ -1680,6 +1680,9 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
             <SplitIcon dir="h" />
           </button>
         </span>
+        <button className="btn" onClick={() => openInEditor(session.id)} title="Abre a pasta da sessão no seu editor de código (escolha qual em Configurações › Mac)">
+          Editor
+        </button>
         <button className={'btn' + (panel === 'files' ? ' on' : '')} aria-pressed={panel === 'files'} onClick={() => toggle('files')}>
           Arquivos
         </button>
@@ -2378,6 +2381,21 @@ function MediaPreview({ sessionId, file, kind }: { sessionId: string; file: File
 }
 
 /** One file's diff (or its content, when there is nothing to compare with), over the terminal. */
+/** Opens the session's folder in the code editor, or one of its changed files at a line. */
+function openInEditor(sessionId: string, path?: string, line?: number) {
+  api.openInEditor(sessionId, path, line).catch((err: Error) => toast(err.message, 'error'));
+}
+
+/** The line to open a file at: its first added line, or the first line of its first change. */
+function firstChange(rows: DiffRow[]): number | undefined {
+  const add = rows.find((r) => r.kind === 'add' && r.new !== null);
+  if (add) return add.new!;
+  const i = rows.findIndex((r) => r.kind === 'del');
+  if (i < 0) return undefined;
+  for (let j = i - 1; j >= 0; j--) if (rows[j]!.new !== null) return rows[j]!.new! + 1;
+  return 1;
+}
+
 function DiffView({ sessionId, file, onClose }: { sessionId: string; file: FileChange; onClose: () => void }) {
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState('');
@@ -2413,6 +2431,11 @@ function DiffView({ sessionId, file, onClose }: { sessionId: string; file: FileC
         </span>
         <span className="mono muted">{fileMeta(file)}</span>
         <span className="spacer" />
+        {file.op !== 'deleted' && (
+          <button className="btn" onClick={() => openInEditor(sessionId, file.path, firstChange(rows))} title="Abre o arquivo no seu editor de código, na primeira mudança. Clique no número de uma linha para abrir nela.">
+            Abrir no editor
+          </button>
+        )}
         <button className="btn" onClick={onClose}>Voltar ao terminal</button>
       </header>
       <div className="diff-body">
@@ -2434,7 +2457,13 @@ function DiffView({ sessionId, file, onClose }: { sessionId: string; file: FileC
                 ) : (
                   <tr key={i} className={r.kind}>
                     <td className="ln">{r.old ?? ''}</td>
-                    <td className="ln">{r.new ?? ''}</td>
+                    {r.new !== null && file.op !== 'deleted' ? (
+                      <td className="ln go" title="Abrir no editor nesta linha" onClick={() => openInEditor(sessionId, file.path, r.new!)}>
+                        {r.new}
+                      </td>
+                    ) : (
+                      <td className="ln">{r.new ?? ''}</td>
+                    )}
                     <td className="code">
                       <span className="sign" aria-hidden="true">{r.kind === 'add' ? '+' : r.kind === 'del' ? '−' : ' '}</span>
                       {r.text}

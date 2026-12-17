@@ -377,6 +377,22 @@ export interface Settings {
   models: Record<ModelAgent, string>;
   /** Mantém o Mac acordado (caffeinate) enquanto o Atalaia roda. */
   keepAwake: boolean;
+  /** O app do editor de código (caminho do .app). "": o primeiro instalado. */
+  editor: string;
+}
+
+/** A code editor installed on this Mac. */
+export interface EditorInfo {
+  /** As the app is called: "Visual Studio Code", "Cursor", "Zed". */
+  name: string;
+  /** Where the app is (/Applications/Cursor.app). */
+  app: string;
+}
+
+export interface EditorsResponse {
+  editors: EditorInfo[];
+  /** The one "Abrir no editor" uses now; null when none is installed. */
+  current: EditorInfo | null;
 }
 
 export type ModelAgent = 'claude' | 'codex';
@@ -397,6 +413,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keys: {},
   models: { claude: '', codex: '' },
   keepAwake: false,
+  editor: '',
 };
 
 /** Messages the daemon sends on /ws/events. */

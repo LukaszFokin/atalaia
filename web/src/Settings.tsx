@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Settings } from '../../shared/src/protocol.ts';
+import type { EditorsResponse, Settings } from '../../shared/src/protocol.ts';
 import { api, type NotifyPermission } from './api.ts';
 import { browserTakes, comboFor, comboLabel, comboOf, IN_APP, KEY_DEFS, setRecording } from './keys.ts';
 import { useSettings } from './prefs.ts';
@@ -271,11 +271,44 @@ function Notices({ s, save, permission, askPermission }: Props & { permission: N
 
 function Mac({ s, save }: Props) {
   return (
-    <Row label="Manter acordado" hint="Enquanto o Atalaia roda, o Mac não dorme por inatividade (caffeinate). A tela ainda apaga.">
-      <label className="check plain">
-        <input type="checkbox" checked={s.keepAwake} onChange={(e) => save({ keepAwake: e.target.checked })} />
-        Não deixar o Mac dormir
-      </label>
+    <>
+      <EditorRow s={s} save={save} />
+      <Row label="Manter acordado" hint="Enquanto o Atalaia roda, o Mac não dorme por inatividade (caffeinate). A tela ainda apaga.">
+        <label className="check plain">
+          <input type="checkbox" checked={s.keepAwake} onChange={(e) => save({ keepAwake: e.target.checked })} />
+          Não deixar o Mac dormir
+        </label>
+      </Row>
+    </>
+  );
+}
+
+/** Which code editor "Editor" opens: one of those installed in Aplicativos. */
+function EditorRow({ s, save }: Props) {
+  const [found, setFound] = useState<EditorsResponse | null>(null);
+  useEffect(() => {
+    api.editors().then(setFound, () => setFound({ editors: [], current: null }));
+  }, [s.editor]);
+  const hint = 'O botão Editor, na sessão, abre a pasta dela nele; no diff, o arquivo na linha.';
+  if (!found) return <Row label="Editor de código" hint={hint}><span className="muted">Procurando…</span></Row>;
+  if (!found.editors.length) {
+    return (
+      <Row label="Editor de código" hint={hint}>
+        <span className="muted">Nenhum encontrado em Aplicativos (VS Code, Cursor, Zed, Sublime Text…).</span>
+      </Row>
+    );
+  }
+  const chosen = found.editors.some((e) => e.app === s.editor) ? s.editor : '';
+  return (
+    <Row label="Editor de código" hint={hint}>
+      <select className="input" value={chosen} onChange={(e) => save({ editor: e.target.value })}>
+        <option value="">Automático ({found.editors[0]!.name})</option>
+        {found.editors.map((e) => (
+          <option key={e.app} value={e.app}>
+            {e.name}
+          </option>
+        ))}
+      </select>
     </Row>
   );
 }

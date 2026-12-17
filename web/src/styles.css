@@ -291,6 +291,8 @@ textarea.input { padding: 8px 12px; resize: vertical; min-height: 72px; line-hei
 .diff-table { border-collapse: collapse; min-width: 100%; font-size: 12px; line-height: 1.55; }
 .diff-table td { padding: 0 8px; vertical-align: top; }
 .diff-table .ln { width: 1%; min-width: 40px; text-align: right; color: var(--diff-ln); user-select: none; white-space: nowrap; }
+.diff-table .ln.go { cursor: pointer; }
+.diff-table .ln.go:hover { color: var(--blue); text-decoration: underline; }
 .diff-table .code { white-space: pre; color: var(--text-2); padding-right: 24px; }
 .diff-table .sign { display: inline-block; width: 14px; color: var(--diff-ln); user-select: none; }
 .diff-table tr.add { background: var(--diff-add-bg); }
