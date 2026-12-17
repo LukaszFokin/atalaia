@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.10.1 — 2026-12-17
 
 - Na visão geral, clicar em qualquer parte da linha de uma sessão, ou do cartão em "Precisa de você", abre a sessão. Antes só o botão Abrir fazia isso. Os botões e a caixa de resposta continuam fazendo o que já faziam.
 
