@@ -827,6 +827,51 @@ test("a Claude session shows its running subagents and background commands, unti
   }
 });
 
+test('a Claude stopped at a usage limit gets "continue" a minute after it renews, unless you say no', async () => {
+  const cid = '7e57c0de-0000-4000-8000-00000000eeee';
+  const fake = join(home, 'bin-limit', 'claude');
+  const got = join(home, 'limit-got');
+  mkdirSync(join(home, 'bin-limit'), { recursive: true });
+  // Says which conversation it is, ends its turn, then notes every line typed into it.
+  writeFileSync(
+    fake,
+    `#!/bin/sh\necho '{"hook_event_name":"UserPromptSubmit","session_id":"${cid}"}' | node '${hookScript}'\necho '{"hook_event_name":"Stop","session_id":"${cid}"}' | node '${hookScript}'\nwhile IFS= read -r l; do echo "$l" >> '${got}'; done\n`,
+    { mode: 0o755 },
+  );
+  const dir = join(home, 'claude-projects', '-limit');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, cid + '.jsonl');
+  const record = (text: string, at: number) =>
+    JSON.stringify({ type: 'assistant', isApiErrorMessage: true, timestamp: new Date(at).toISOString(), message: { model: '<synthetic>', content: [{ type: 'text', text }] } }) + '\n';
+  const later = Math.floor(Date.now() / 1000) + 3600;
+  writeFileSync(file, JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { content: 'refatora o login' } }) + '\n' + record(`Claude AI usage limit reached|${later}`, Date.now()));
+  const id = await createSession(fake);
+  try {
+    const s = await waitForSession(id, (s) => !!s.limit, 'the limit');
+    assert.equal(s.limit!.resetsAt, later * 1000);
+    assert.equal(s.limit!.continueAt, later * 1000 + 60_000, 'a minute after it renews');
+
+    // "Não continuar": nothing planned, and it stays so.
+    const off = await api<{ session: SessionInfo }>('POST', `/api/sessions/${id}/continue`, { on: false });
+    assert.equal(off.data.session.limit!.continueAt, null);
+    assert.ok((await api<{ events: TimelineEvent[] }>('GET', `/api/sessions/${id}/timeline`)).data.events.some((e) => e.text === 'Não vai continuar sozinho depois do limite'));
+
+    // A new limit that already renewed (a minute ago): "continue" goes now that Claude waits for you.
+    appendFileSync(file, record(`Claude AI usage limit reached|${Math.floor(Date.now() / 1000) - 120}`, Date.now() + 1000));
+    await waitFor(() => existsSync(got) && readFileSync(got, 'utf8').includes('continue'), '"continue" typed', 12_000);
+    const after = await waitForSession(id, (s) => s.limit?.continueAt === null, 'nothing planned after it went');
+    assert.ok(after.limit, 'still at the limit until Claude answers');
+    assert.ok((await api<{ events: TimelineEvent[] }>('GET', `/api/sessions/${id}/timeline`)).data.events.some((e) => e.text === 'Continuou depois do limite de uso'));
+
+    // Claude answered: the limit is past.
+    appendFileSync(file, JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text: 'Voltei.' }] } }) + '\n');
+    await waitForSession(id, (s) => s.limit === null, 'limit cleared');
+    assert.equal((await api('POST', `/api/sessions/${id}/continue`, { on: true })).status, 400, 'no limit, nothing to continue');
+  } finally {
+    await api('DELETE', `/api/sessions/${id}`);
+  }
+});
+
 test('an ended Claude session can be resumed in its conversation, in the same session', async () => {
   const cid = '7e57c0de-0000-4000-8000-00000000dddd';
   const dir = join(home, 'bin-resume');

@@ -1613,6 +1613,7 @@ function AwaySummary({ s }: { s: SessionInfo }) {
   const long = reply.length > 320 || reply.split('\n').length > 4;
   return (
     <>
+      <LimitNote s={s} />
       {reply ? (
         <div className="away">
           {s.said?.ask && (
@@ -1651,6 +1652,58 @@ function AwaySummary({ s }: { s: SessionInfo }) {
         </p>
       )}
     </>
+  );
+}
+
+/** When, said in a sentence: "às 15:01", "amanhã às 02:00", "seg. às 09:00". */
+function atLabel(at: number, now = Date.now()): string {
+  const d = new Date(at);
+  const time = `às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+  const day = (t: number) => new Date(t).toDateString();
+  if (day(at) === day(now)) return time;
+  if (day(at) === day(now + 86_400_000)) return `amanhã ${time}`;
+  return `${d.toLocaleDateString('pt-BR', { weekday: 'short' })} ${time}`;
+}
+
+/**
+ * A Claude stopped at a usage limit: when it renews, and whether Atalaia sends "continue" then, with
+ * the button to change that. `compact` is the session's toolbar.
+ */
+function LimitNote({ s, compact = false }: { s: SessionInfo; compact?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const limit = s.limit;
+  if (!limit) return null;
+  const set = (on: boolean) => {
+    setBusy(true);
+    api
+      .setContinue(s.id, on)
+      .catch((err: Error) => toast(err.message, 'error'))
+      .finally(() => setBusy(false));
+  };
+  const renews = limit.resetsAt ? atLabel(limit.resetsAt) : null;
+  const text = limit.continueAt
+    ? `Continua sozinho ${atLabel(limit.continueAt)}`
+    : renews
+      ? `Limite renova ${renews}`
+      : 'Limite de uso atingido';
+  const button = limit.continueAt ? (
+    <button className="link" disabled={busy} onClick={() => set(false)}>Não continuar</button>
+  ) : (
+    <button className="link" disabled={busy} onClick={() => set(true)}>{limit.resetsAt && limit.resetsAt > Date.now() ? 'Continuar quando renovar' : 'Continuar agora'}</button>
+  );
+  if (compact) {
+    return (
+      <span className="limit-chip" title={limit.text}>
+        {text} · {button}
+      </span>
+    );
+  }
+  return (
+    <p className="limit-note" title={limit.text}>
+      <span className="pill waiting">Limite de uso</span>
+      <span>{limit.continueAt ? `Renova ${renews ?? 'em breve'}. ${text}.` : renews ? `${text}.` : 'O Claude não disse quando renova.'}</span>
+      {button}
+    </p>
   );
 }
 
@@ -1771,6 +1824,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
         <span className="muted mono cmd" title={session.command}>{programLabel(session)}</span>
         <UsageChip session={session} />
         <ContextChip session={session} />
+        <LimitNote s={session} compact />
         <span className="spacer" />
         <WorkspacePicker session={session} workspace={workspace} workspaces={workspaces} />
         {session.worktree ? (

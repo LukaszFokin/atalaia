@@ -157,6 +157,11 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     }
     const df = /^\/api\/sessions\/([a-z0-9]+)\/diff$/.exec(url.pathname);
     if (df && req.method === 'GET') return sendJson(res, 200, await sessions.fileDiff(df[1]!, url.searchParams.get('path') ?? ''));
+    const ct = /^\/api\/sessions\/([a-z0-9]+)\/continue$/.exec(url.pathname);
+    if (ct && req.method === 'POST') {
+      const on = ((await readJson(req)) as { on?: unknown }).on === true;
+      return sendJson(res, 200, { session: sessions.setContinue(ct[1]!, on) });
+    }
     const ed = /^\/api\/sessions\/([a-z0-9]+)\/editor$/.exec(url.pathname);
     if (ed && req.method === 'POST') {
       const body = (await readJson(req)) as { path?: unknown; line?: unknown };

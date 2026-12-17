@@ -231,6 +231,12 @@ function Plan({ s, save }: Props) {
           ))}
         </select>
       </Row>
+      <Row label="Limite de uso" hint={'Quando o Claude para no limite de uso, um minuto depois que ele renova o Atalaia manda "continue" na sessão. Dá para cancelar em cada sessão.'}>
+        <label className="check plain">
+          <input type="checkbox" checked={s.autoContinue} onChange={(e) => save({ autoContinue: e.target.checked })} />
+          Continuar sozinho quando renovar
+        </label>
+      </Row>
     </>
   );
 }

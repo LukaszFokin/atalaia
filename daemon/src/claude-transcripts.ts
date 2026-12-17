@@ -24,10 +24,12 @@ export interface TranscriptFacts {
   /** The last thing you asked in the conversation, and the last text Claude wrote back. */
   ask: Said | null;
   reply: Said | null;
+  /** Claude Code's message that a usage limit was hit, while it is the last thing in the conversation. */
+  limit: Said | null;
 }
 
 export function emptyFacts(): TranscriptFacts {
-  return { prUrls: new Set(), places: new Set(), commands: new Map(), ended: new Set(), launched: new Map(), ask: null, reply: null };
+  return { prUrls: new Set(), places: new Set(), commands: new Map(), ended: new Set(), launched: new Map(), ask: null, reply: null, limit: null };
 }
 
 const SAID_ASSISTANT = /"type"\s*:\s*"assistant"/;
@@ -46,7 +48,7 @@ function scanSaid(line: string, facts: TranscriptFacts): void {
   const assistant = SAID_ASSISTANT.test(line) && SAID_TEXT.test(line);
   const user = SAID_USER.test(line) && !line.includes('"tool_result"');
   if (!assistant && !user) return;
-  let rec: { type?: string; isMeta?: boolean; isSidechain?: boolean; timestamp?: string; message?: { content?: unknown } };
+  let rec: { type?: string; isMeta?: boolean; isSidechain?: boolean; isApiErrorMessage?: boolean; timestamp?: string; message?: { content?: unknown } };
   try {
     rec = JSON.parse(line);
   } catch {
@@ -61,9 +63,16 @@ function scanSaid(line: string, facts: TranscriptFacts): void {
   const said = { text: text.length > SAID_MAX ? text.slice(0, SAID_MAX).trimEnd() + '…' : text, at: Number.isFinite(at) ? at : Date.now() };
   if (rec.type === 'user') {
     facts.ask = said;
-    // A new question: the answer to the last one is no longer the reply to it.
+    // A new question: the answer to the last one is no longer the reply to it, and a limit hit before is past.
     facts.reply = null;
-  } else facts.reply = said;
+    facts.limit = null;
+  } else if (rec.isApiErrorMessage) {
+    // Claude Code's own error, not an answer: a usage limit is noted, other errors are left out.
+    if (/limit/i.test(text)) facts.limit = said;
+  } else {
+    facts.reply = said;
+    facts.limit = null;
+  }
 }
 
 const TASK_ID = /<task-id>([\w-]+)<\/task-id>/g;

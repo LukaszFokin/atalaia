@@ -13,7 +13,7 @@ import { commandToRun } from './adapters.ts';
 import { assign, readClaudeAgents } from './claude-agents.ts';
 import { gitPlace, listPulls, matchPulls, pullNews, remoteRepo, repoOfPull } from './pulls.ts';
 import { buildReport, UsageIndex } from './usage.ts';
-import { planStatus, readLimits } from './plan.ts';
+import { limitResetsAt, planStatus, readLimits } from './plan.ts';
 import { Transcripts } from './claude-transcripts.ts';
 import { Activity, findPrompt, lastMeaningfulLine, type ActivityEvent, type ActivityTiming, type ScreenPrompt } from './activity.ts';
 import { ControlClient } from './tmux/control.ts';
@@ -25,6 +25,12 @@ export interface Subscriber {
   sendBytes(bytes: Buffer): void;
   sendMessage(msg: TermServerMessage): void;
 }
+
+/** Timeline notes for the "continue" after a usage limit; CONTINUE_OFF is also how a refusal is remembered. */
+const CONTINUE_OFF = 'Não vai continuar sozinho depois do limite';
+const CONTINUE_ON = 'Vai continuar quando o limite renovar';
+/** A limit that renewed longer ago than this when Atalaia first saw it gets no "continue" on its own. */
+const CONTINUE_LATE = 3600_000;
 
 /** The fixed facts about a session; state comes from Live. */
 type BaseInfo = Pick<SessionInfo, 'id' | 'name' | 'cwd' | 'folder' | 'command' | 'createdAt' | 'status' | 'exitCode'>;
@@ -69,6 +75,9 @@ interface Live {
   tasks: AgentTask[];
   /** What was last said in its Claude conversation (SessionInfo.said). */
   said: SessionInfo['said'];
+  /** A usage limit its Claude stopped at, and when "continue" goes on its own (SessionInfo.limit). */
+  limit: { text: string; at: number; resetsAt: number | null } | null;
+  continueAt: number | null;
   /** Your open pull requests from those branches. */
   pulls: PullInfo[];
   panePid: number | null;
@@ -183,6 +192,23 @@ export class SessionManager extends EventEmitter {
   private readonly limitsFile: string | null;
   private limitsMtime = 0;
   private quota: Settings['quota'] = { usd: null, day: 1 };
+  private autoContinue = true;
+
+  /** Settings: send "continue" on its own when a usage limit renews. Turning it off drops what was planned. */
+  setAutoContinue(on: boolean): void {
+    if (on === this.autoContinue) return;
+    this.autoContinue = on;
+    let changed = false;
+    for (const live of this.sessions.values()) {
+      if (!live.limit) continue;
+      const next = on ? this.plannedContinue(live, live.limit) : null;
+      if (next !== live.continueAt) {
+        live.continueAt = next;
+        changed = true;
+      }
+    }
+    if (changed) this.emit('changed');
+  }
   private planNow: PlanStatus | null = null;
   private planKey = '';
 
@@ -682,6 +708,7 @@ export class SessionManager extends EventEmitter {
       conversations: l.conversations,
       tasks: exited ? [] : l.tasks,
       said: l.said,
+      limit: l.limit && !exited ? { text: l.limit.text, resetsAt: l.limit.resetsAt, continueAt: l.continueAt } : null,
       resumable: exited && !!l.resumeId,
       usage: l.usage,
       context: l.agent === 'claude' && !exited ? l.context : null,
@@ -922,6 +949,8 @@ export class SessionManager extends EventEmitter {
       queueSentAt: 0,
       tasks: [],
       said: null,
+      limit: null,
+      continueAt: null,
       pulls: [],
       panePid: null,
       unseen: false,
@@ -1172,9 +1201,80 @@ export class SessionManager extends EventEmitter {
   private async readSaid(live: Live, conversation: string): Promise<boolean> {
     const facts = await this.transcripts.facts(conversation);
     const said = facts.ask || facts.reply ? { ask: facts.ask, reply: facts.reply } : null;
-    if (JSON.stringify(said) === JSON.stringify(live.said)) return false;
+    const limitChanged = this.noteLimit(live, facts.limit);
+    if (JSON.stringify(said) === JSON.stringify(live.said)) return limitChanged;
     live.said = said;
     return true;
+  }
+
+  /**
+   * A usage limit its Claude stopped at (or none any more). A new one gets "continue" planned for a
+   * minute after it renews, unless that is off in Settings or you said not to.
+   */
+  private noteLimit(live: Live, hit: { text: string; at: number } | null): boolean {
+    if (!hit) {
+      if (!live.limit) return false;
+      live.limit = null;
+      live.continueAt = null;
+      return true;
+    }
+    if (live.limit?.at === hit.at) return false;
+    const limit = { text: hit.text, at: hit.at, resetsAt: limitResetsAt(hit.text, hit.at, this.plan()) };
+    live.limit = limit;
+    live.continueAt = this.autoContinue && !this.continueRefused(live.info.id, hit.at) ? this.plannedContinue(live, limit) : null;
+    const when = limit.resetsAt ? new Date(limit.resetsAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : null;
+    this.store?.addEvent(live.info.id, Date.now(), 'message', `Limite de uso atingido${when ? `, renova às ${when}` : ''}`);
+    return true;
+  }
+
+  /**
+   * When "continue" goes: a minute after the limit renews. Not when that is unknown, nor when it renewed
+   * more than an hour before Atalaia saw it (the daemon was off): then it is yours to pick up.
+   */
+  private plannedContinue(live: Live, limit: { resetsAt: number | null }): number | null {
+    if (live.agent !== 'claude' || !limit.resetsAt) return null;
+    if (Date.now() - limit.resetsAt > CONTINUE_LATE) return null;
+    return limit.resetsAt + 60_000;
+  }
+
+  /** "Não continuar" was pressed for this limit (kept in the timeline, so a daemon restart keeps it). */
+  private continueRefused(id: string, limitAt: number): boolean {
+    return (this.store?.events(id) ?? []).some((e) => e.kind === 'message' && e.text === CONTINUE_OFF && e.at >= limitAt);
+  }
+
+  /** "Continuar quando renovar" on, or "Não continuar". */
+  setContinue(id: string, on: boolean): SessionInfo {
+    const live = this.sessions.get(id);
+    if (!live) throw new UserError('Sessão não existe');
+    if (!live.limit) throw new UserError('Essa sessão não está parada num limite de uso.');
+    if (on) {
+      if (live.agent !== 'claude') throw new UserError('Só o Claude Code continua sozinho.');
+      // Unknown renewal, or already past: try now; the queue waits for the agent to be free.
+      live.continueAt = live.limit.resetsAt && live.limit.resetsAt > Date.now() ? live.limit.resetsAt + 60_000 : Date.now();
+      this.store?.addEvent(id, Date.now(), 'message', CONTINUE_ON);
+    } else {
+      live.continueAt = null;
+      this.store?.addEvent(id, Date.now(), 'message', CONTINUE_OFF);
+    }
+    this.emit('changed');
+    return this.view(live);
+  }
+
+  /** The planned "continue" of sessions whose limit renewed, when their Claude waits for you. */
+  private async continueAfterLimits(): Promise<boolean> {
+    let changed = false;
+    for (const live of this.sessions.values()) {
+      if (!live.continueAt || Date.now() < live.continueAt || !this.readyForMessage(live)) continue;
+      live.continueAt = null;
+      changed = true;
+      try {
+        await this.enqueue(live.info.id, 'continue');
+        this.store?.addEvent(live.info.id, Date.now(), 'message', 'Continuou depois do limite de uso');
+      } catch (err) {
+        this.emit('error', err);
+      }
+    }
+    return changed;
   }
 
   /**
@@ -1379,6 +1479,7 @@ export class SessionManager extends EventEmitter {
         this.record(live);
       }
       if (await this.readClaude()) changed = true;
+      if (await this.continueAfterLimits()) changed = true;
       for (const live of ended) void this.attention(live, live.info.exitCode ? 'failed' : 'done').catch((err) => this.emit('error', err));
       for (const live of closed) void this.kill(live.info.id).catch((err) => this.emit('error', err));
       if (changed) this.emit('changed');

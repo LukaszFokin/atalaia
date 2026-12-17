@@ -46,6 +46,7 @@ export function cleanSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS): 
       codex: modelName(models.codex, base.models.codex),
     },
     keepAwake: bool(r.keepAwake, base.keepAwake),
+    autoContinue: bool(r.autoContinue, base.autoContinue),
     prompts: Array.isArray(r.prompts) ? cleanPrompts(r.prompts) : base.prompts,
     editor: typeof r.editor === 'string' && (r.editor === '' || /^\/[^\0]{1,500}\.app$/.test(r.editor)) ? r.editor : base.editor,
   };

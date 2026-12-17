@@ -74,6 +74,7 @@ export const api = {
   folder: (path: string) => call<FolderInfo>('GET', `/api/folder?path=${encodeURIComponent(path)}`),
   paths: (id: string, text: string) => call<{ paths: { start: number; end: number; path: string }[] }>('POST', `/api/sessions/${id}/paths`, { text }).then((r) => r.paths),
   editors: () => call<EditorsResponse>('GET', '/api/editors'),
+  setContinue: (id: string, on: boolean) => call<{ session: SessionInfo }>('POST', `/api/sessions/${id}/continue`, { on }),
   openInEditor: (id: string, path?: string, line?: number) => call<{ opened: string[] }>('POST', `/api/sessions/${id}/editor`, { path, line }),
   openPath: (path: string) => call<{ opened: string[] }>('POST', '/api/open', { path }),
   enqueue: (id: string, text: string) => call<{ queue: QueuedMessage[] }>('POST', `/api/sessions/${id}/queue`, { text }),

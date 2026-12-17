@@ -29,6 +29,11 @@ export interface SessionInfo {
   tasks: AgentTask[];
   /** Its Claude conversation's last message from you and the last text Claude wrote after it. Null without one. */
   said: { ask: Said | null; reply: Said | null } | null;
+  /**
+   * Its Claude hit a usage limit and stopped there: Claude Code's message, when the limit renews (null:
+   * unknown), and when Atalaia sends "continue" on its own (null: it will not).
+   */
+  limit: { text: string; resetsAt: number | null; continueAt: number | null } | null;
   /** Messages for its agent, sent one at a time each time it finishes answering. */
   queue: QueuedMessage[];
   /** What its Claude conversations used: tokens and estimated cost at API prices. Null without any. */
@@ -381,6 +386,8 @@ export interface Settings {
   keepAwake: boolean;
   /** O app do editor de código (caminho do .app). "": o primeiro instalado. */
   editor: string;
+  /** Quando o Claude chega no limite de uso, manda "continue" sozinho depois que o limite renova. */
+  autoContinue: boolean;
   /** Mensagens que você guardou para mandar aos agentes (⌘P). */
   prompts: SavedPrompt[];
 }
@@ -434,6 +441,7 @@ export const DEFAULT_SETTINGS: Settings = {
   models: { claude: '', codex: '' },
   keepAwake: false,
   editor: '',
+  autoContinue: true,
   prompts: [],
 };
 
