@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { DEFAULT_SETTINGS, MODEL_NAME, type Settings } from '../../shared/src/protocol.ts';
+import { DEFAULT_SETTINGS, MODEL_NAME, PROMPT_TEXT_MAX, PROMPTS_MAX, type SavedPrompt, type Settings } from '../../shared/src/protocol.ts';
 
 const THEMES = ['dark', 'light', 'system'] as const;
 const COMBO = /^(ctrl\+)?(alt\+)?(shift\+)?(meta\+)?[A-Za-z0-9]{1,20}$/;
@@ -46,8 +46,28 @@ export function cleanSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS): 
       codex: modelName(models.codex, base.models.codex),
     },
     keepAwake: bool(r.keepAwake, base.keepAwake),
+    prompts: Array.isArray(r.prompts) ? cleanPrompts(r.prompts) : base.prompts,
     editor: typeof r.editor === 'string' && (r.editor === '' || /^\/[^\0]{1,500}\.app$/.test(r.editor)) ? r.editor : base.editor,
   };
+}
+
+/** The prompts that are whole: an id, a name and a text, each within its size; one per id. */
+function cleanPrompts(raw: unknown[]): SavedPrompt[] {
+  const out: SavedPrompt[] = [];
+  const ids = new Set<string>();
+  for (const p of raw) {
+    if (!p || typeof p !== 'object') continue;
+    const { id, name, text } = p as Record<string, unknown>;
+    if (typeof id !== 'string' || !/^[a-z0-9]{1,24}$/.test(id) || ids.has(id)) continue;
+    if (typeof name !== 'string' || typeof text !== 'string') continue;
+    const n = name.replace(/\s+/g, ' ').trim().slice(0, 60);
+    const t = text.replace(/\r\n?/g, '\n').trim();
+    if (!n || !t || t.length > PROMPT_TEXT_MAX) continue;
+    ids.add(id);
+    out.push({ id, name: n, text: t });
+    if (out.length >= PROMPTS_MAX) break;
+  }
+  return out;
 }
 
 /** Um nome de modelo válido, "" para o padrão do agente, ou o que já estava. */

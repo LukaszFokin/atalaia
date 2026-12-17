@@ -68,3 +68,26 @@ test('notices you turned off are neither shown nor heard; sound can go alone', (
   assert.deepEqual(shown.at(-1), 'waiting');
   assert.equal(heard.length, 3);
 });
+
+test('saved prompts: whole ones only, one per id, trimmed; editor: an app path or none', () => {
+  const s = cleanSettings({
+    prompts: [
+      { id: 'p1', name: '  Testes  ', text: '  roda os testes\r\ne corrige  ' },
+      { id: 'p1', name: 'Repetido', text: 'x' },
+      { id: 'P 2', name: 'Id ruim', text: 'x' },
+      { id: 'p3', name: '', text: 'sem nome' },
+      { id: 'p4', name: 'Sem texto', text: '   ' },
+      { id: 'p5', name: 'Grande', text: 'x'.repeat(8001) },
+      'nada',
+      { id: 'p6', name: 'PR', text: 'abre o PR' },
+    ],
+  });
+  assert.deepEqual(s.prompts, [
+    { id: 'p1', name: 'Testes', text: 'roda os testes\ne corrige' },
+    { id: 'p6', name: 'PR', text: 'abre o PR' },
+  ]);
+  assert.deepEqual(cleanSettings({ prompts: 'x' }).prompts, []);
+  assert.equal(cleanSettings({ prompts: Array.from({ length: 150 }, (_, i) => ({ id: 'p' + i, name: 'n', text: 't' })) }).prompts.length, 100);
+  assert.equal(cleanSettings({ editor: '/Applications/Zed.app' }).editor, '/Applications/Zed.app');
+  assert.equal(cleanSettings({ editor: 'rm -rf /' }).editor, '');
+});

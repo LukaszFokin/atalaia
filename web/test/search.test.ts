@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PastSession, SessionInfo, Workspace } from '../../shared/src/protocol.ts';
-import { searchPast, searchSessions } from '../src/search.ts';
+import { searchPast, searchPrompts, searchSessions } from '../src/search.ts';
 
 const session = (id: string, over: Partial<SessionInfo> = {}) =>
   ({ id, name: id, agent: null, command: '', cwd: '/Users/eu/x', folder: '/Users/eu/x', worktree: null, workspaceId: null, pulls: [], ...over }) as SessionInfo;
@@ -62,4 +62,18 @@ test('sem termos, quem precisa de você vem primeiro, a mais urgente antes', () 
   assert.deepEqual(searchSessions(live, ws, '').map((s) => s.id), ['pergunta', 'falhou', 'terminou', 'calma', 'shell']);
   // Com termos, vale a relevância da busca, não a urgência.
   assert.deepEqual(searchSessions(live, ws, 'eu').map((s) => s.id), ['calma', 'falhou', 'shell', 'pergunta', 'terminou']);
+});
+
+test('prompts salvos: pelo nome ou pelo texto, os do nome primeiro', () => {
+  const prompts = [
+    { id: 'a', name: 'Abrir PR', text: 'abre o pull request com um resumo' },
+    { id: 'b', name: 'Testes', text: 'roda os testes e corrige o que quebrar' },
+    { id: 'c', name: 'Revisão', text: 'revisa o diff antes do PR' },
+  ];
+  const ids = (q: string) => searchPrompts(prompts, q).map((p) => p.id);
+  assert.deepEqual(ids(''), ['a', 'b', 'c']);
+  assert.deepEqual(ids('pr'), ['a', 'c']); // nome antes de texto
+  assert.deepEqual(ids('revisao'), ['c']); // sem acento
+  assert.deepEqual(ids('corrige testes'), ['b']);
+  assert.deepEqual(ids('nada'), []);
 });

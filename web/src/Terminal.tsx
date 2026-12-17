@@ -71,7 +71,8 @@ interface Props {
 }
 
 /** Ask the focused terminal to clear or to open its search (sent by the shortcuts in App). */
-export type TermCommand = 'clear' | 'find' | 'focus';
+/** `paste`: types text into the focused terminal as a paste (bracketed when the program asks for it), without Enter. */
+export type TermCommand = 'clear' | 'find' | 'focus' | { paste: string };
 export function termCommand(cmd: TermCommand): void {
   window.dispatchEvent(new CustomEvent<TermCommand>('torre:term', { detail: cmd }));
 }
@@ -304,7 +305,10 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
     if (!focused) return;
     const onCommand = (e: Event) => {
       const cmd = (e as CustomEvent<TermCommand>).detail;
-      if (cmd === 'clear') {
+      if (typeof cmd === 'object') {
+        termRef.current?.paste(cmd.paste);
+        termRef.current?.focus();
+      } else if (cmd === 'clear') {
         termRef.current?.clear();
         sendRef.current({ t: 'clear' });
       } else if (cmd === 'find') {

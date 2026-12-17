@@ -775,6 +775,24 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 .search-group { padding: 10px 10px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .kind-past { width: 14px; flex: none; text-align: center; color: var(--muted); font-size: 12px; }
 .search-error { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line-2); }
+/* Prompts salvos (⌘P): the ⌘K list, with what Enter and ⇧Enter do below it. */
+.prompt-hit .search-name { max-width: 35%; }
+.prompt-foot { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--line-2); font-size: 12px; }
+.prompt-foot kbd { font: inherit; font-size: 11px; padding: 0 5px; border: 1px solid var(--line-3); border-radius: 4px; color: var(--text-2); }
+.queue-prompts { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; font-size: 12px; }
+.queue-prompt-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.queue-prompt-list .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompts-settings { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.prompts-intro { margin: 0; }
+.prompt-list { list-style: none; margin: 0; padding: 0; width: 100%; border: 1px solid var(--line-2); border-radius: 8px; }
+.prompt-list > li + li { border-top: 1px solid var(--line-2); }
+.prompt-row { display: flex; align-items: center; gap: 6px; padding: 8px 10px; }
+.prompt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.prompt-name { font-weight: 600; }
+.prompt-text { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prompt-form { display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 10px; }
+.prompt-form textarea { resize: vertical; font: inherit; }
+.prompt-form-actions { display: flex; gap: 8px; }
 
 /* Anteriores: sessões removidas, para recuperar. */
 .past-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-2); border-radius: 8px; }

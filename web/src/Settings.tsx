@@ -3,14 +3,16 @@ import type { EditorsResponse, Settings } from '../../shared/src/protocol.ts';
 import { api, type NotifyPermission } from './api.ts';
 import { browserTakes, comboFor, comboLabel, comboOf, IN_APP, KEY_DEFS, setRecording } from './keys.ts';
 import { useSettings } from './prefs.ts';
+import { PromptsSettings } from './Prompts.tsx';
 
-export type Section = 'look' | 'terminal' | 'notices' | 'mac' | 'plan' | 'keys';
+export type Section = 'look' | 'terminal' | 'notices' | 'mac' | 'plan' | 'prompts' | 'keys';
 const SECTIONS: [Section, string][] = [
   ['look', 'Aparência'],
   ['terminal', 'Terminal'],
   ['notices', 'Avisos'],
   ['mac', 'Mac'],
   ['plan', 'Plano'],
+  ['prompts', 'Prompts'],
   ['keys', 'Atalhos'],
 ];
 
@@ -75,6 +77,7 @@ export function SettingsDialog({ start = 'look', onClose, permission, askPermiss
             {section === 'notices' && <Notices s={s} save={save} permission={permission} askPermission={askPermission} />}
             {section === 'mac' && <Mac s={s} save={save} />}
             {section === 'plan' && <Plan s={s} save={save} />}
+            {section === 'prompts' && <PromptsSettings prompts={s.prompts} save={(prompts) => save({ prompts })} />}
             {section === 'keys' && <Keys s={s} save={save} />}
             {error && <p className="settings-error">{error}</p>}
           </div>

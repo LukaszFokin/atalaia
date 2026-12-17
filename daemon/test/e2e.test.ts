@@ -1061,8 +1061,13 @@ test('settings: read, changed in parts, and pushed to every open page', async ()
     // Manter acordado vem desligado e só liga quando pedem.
     assert.equal((await api<{ keepAwake: boolean }>('GET', '/api/settings')).data.keepAwake, false);
     assert.equal((await api<{ keepAwake: boolean }>('PATCH', '/api/settings', { keepAwake: true })).data.keepAwake, true);
+    // Prompts salvos: the whole list goes each time; what is not whole is dropped.
+    const prompts = [{ id: 'p1', name: 'Testes', text: 'roda os testes' }, { id: 'p2', name: '', text: 'sem nome' }];
+    const saved = await api<{ prompts: unknown[] }>('PATCH', '/api/settings', { prompts });
+    assert.deepEqual(saved.data.prompts, [prompts[0]]);
+    assert.deepEqual((await api<{ prompts: unknown[] }>('PATCH', '/api/settings', { theme: 'light' })).data.prompts, [prompts[0]], 'kept when not given');
   } finally {
     events.close();
-    settings.update({ theme: 'dark', keys: {}, keepAwake: false });
+    settings.update({ theme: 'dark', keys: {}, keepAwake: false, prompts: [] });
   }
 });

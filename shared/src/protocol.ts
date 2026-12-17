@@ -381,7 +381,19 @@ export interface Settings {
   keepAwake: boolean;
   /** O app do editor de código (caminho do .app). "": o primeiro instalado. */
   editor: string;
+  /** Mensagens que você guardou para mandar aos agentes (⌘P). */
+  prompts: SavedPrompt[];
 }
+
+export interface SavedPrompt {
+  id: string;
+  name: string;
+  text: string;
+}
+
+/** How many prompts are kept, and how long each may be. */
+export const PROMPTS_MAX = 100;
+export const PROMPT_TEXT_MAX = 8000;
 
 /** Something written in a conversation, and when (ms). */
 export interface Said {
@@ -422,6 +434,7 @@ export const DEFAULT_SETTINGS: Settings = {
   models: { claude: '', codex: '' },
   keepAwake: false,
   editor: '',
+  prompts: [],
 };
 
 /** Messages the daemon sends on /ws/events. */

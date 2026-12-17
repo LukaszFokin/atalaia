@@ -1,4 +1,4 @@
-import type { PastSession, SessionInfo, Workspace } from '../../shared/src/protocol.ts';
+import type { PastSession, SavedPrompt, SessionInfo, Workspace } from '../../shared/src/protocol.ts';
 
 /** Minúsculas e sem acento: "Sessão" acha "sessao" e vice-versa. */
 export function fold(text: string): string {
@@ -57,4 +57,17 @@ export function searchSessions(sessions: SessionInfo[], workspaces: Workspace[],
 /** Sessões que você removeu, pelo nome, pasta, comando, branch ou workspace. */
 export function searchPast(past: PastSession[], workspaces: Workspace[], query: string): PastSession[] {
   return search(past, pastText, workspaces, query);
+}
+
+/** The saved prompts that have every word of the query in their name or text, name matches first. */
+export function searchPrompts(prompts: SavedPrompt[], query: string): SavedPrompt[] {
+  const terms = fold(query).split(/\s+/).filter(Boolean);
+  if (!terms.length) return prompts;
+  const hits: { p: SavedPrompt; rank: number; at: number }[] = [];
+  prompts.forEach((p, at) => {
+    const name = fold(p.name);
+    if (!terms.every((t) => name.includes(t) || fold(p.text).includes(t))) return;
+    hits.push({ p, rank: terms.every((t) => name.includes(t)) ? 0 : 1, at });
+  });
+  return hits.sort((a, b) => a.rank - b.rank || a.at - b.at).map((h) => h.p);
 }

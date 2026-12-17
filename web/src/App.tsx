@@ -7,6 +7,7 @@ import { Terminal, termCommand } from './Terminal.tsx';
 import { SettingsDialog, type Section } from './Settings.tsx';
 import { useSettings } from './prefs.ts';
 import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
+import { PromptPicker, QueuePrompts } from './Prompts.tsx';
 import { byUrgency, needsYou, searchPast, searchSessions } from './search.ts';
 import { addComment, discardReview, editComment, placeOf, removeComment, reviewMessage, useReview, type ReviewComment } from './review.ts';
 import { leaves, loadLayout, MAX_PANES, movePane, neighbour, place, rects, saveLayout, spotAt, unplace, type Dir, type Layout, type Spot } from './layout.ts';
@@ -38,6 +39,7 @@ export function App() {
   const [layout, setLayout] = useState<Layout>(loadLayout);
   const [help, setHelp] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [prompting, setPrompting] = useState(false);
   const [settingsAt, setSettingsAt] = useState<Section | null>(null);
   const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('torre.sidebar') !== 'closed');
   useEffect(() => {
@@ -219,6 +221,11 @@ export function App() {
       case 'search':
         setHelp(false);
         setSearching((on) => !on);
+        return true;
+      case 'prompts':
+        setHelp(false);
+        setSearching(false);
+        setPrompting((on) => !on);
         return true;
       case 'clear':
       case 'find':
@@ -477,6 +484,17 @@ export function App() {
           onOpen={(id, beside) => {
             setSearching(false);
             open(id, beside && effective.kind === 'session' ? 'v' : null);
+          }}
+        />
+      )}
+      {prompting && (
+        <PromptPicker
+          session={effective.kind === 'session' ? current ?? null : null}
+          toast={toast}
+          onClose={() => setPrompting(false)}
+          onManage={() => {
+            setPrompting(false);
+            setSettingsAt('prompts');
           }}
         />
       )}
@@ -2852,6 +2870,7 @@ function QueuePanel({ session }: { session: SessionInfo }) {
           </button>
         </div>
       </form>
+      <QueuePrompts session={session} toast={toast} />
     </aside>
   );
 }
