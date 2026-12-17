@@ -503,7 +503,6 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 /* Pull requests: the nav entry, the page, and the list under each session. */
 .badge.review { background: var(--review-bg); color: var(--review); }
 .rail-badge.review { background: var(--blue); color: #fff; }
-.rail-pr { font-size: 10px; font-weight: 700; letter-spacing: .04em; color: var(--muted); }
 .pulls-checked { margin-left: auto; font-size: 12px; }
 .pulls-error { margin: 0; padding: 10px 12px; border: 1px solid var(--error-line); background: var(--error-bg); color: var(--error); border-radius: 8px; font-size: 13px; }
 .pulls-view .empty-note { max-width: 560px; }
@@ -906,3 +905,5 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 .rail-btn.active { background: var(--raised); }
 .rail-badge { position: absolute; top: 0; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--wait); color: var(--on-wait); font-size: 9px; font-weight: 700; line-height: 14px; }
 .rail { padding-top: 4px; }
+.rail > .rail-btn { color: var(--muted); }
+.rail > .rail-btn:hover, .rail > .rail-btn.active { color: var(--text); }
