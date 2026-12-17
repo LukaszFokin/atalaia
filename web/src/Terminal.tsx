@@ -12,11 +12,28 @@ import { effectiveTheme, getSettings, subscribeSettings } from './prefs.ts';
 import type { ILink, ITheme } from '@xterm/xterm';
 import type { Settings } from '../../shared/src/protocol.ts';
 
+// Dark: a matte palette, softer than xterm's own (pure white, saturated red and green glare on black).
 const DARK: ITheme = {
-  background: '#0a0c0f',
-  foreground: '#c9ced6',
-  cursor: '#e8eaed',
-  selectionBackground: '#26324a',
+  background: '#131519',
+  foreground: '#bcc1c9',
+  cursor: '#c9ced6',
+  selectionBackground: '#253045',
+  black: '#2a2e35',
+  red: '#d07d7d',
+  green: '#8fbe94',
+  yellow: '#cfb06d',
+  blue: '#7f9ecf',
+  magenta: '#b294c9',
+  cyan: '#7fb4ba',
+  white: '#b4b9c1',
+  brightBlack: '#5f6570',
+  brightRed: '#de9393',
+  brightGreen: '#a4cda8',
+  brightYellow: '#dcc184',
+  brightBlue: '#96b0da',
+  brightMagenta: '#c3a8d7',
+  brightCyan: '#96c5ca',
+  brightWhite: '#d5d8dd',
 };
 
 // Light: the 16 colors too, since the usual ones (yellow, white) vanish on white.
