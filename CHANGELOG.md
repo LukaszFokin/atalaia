@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.9.7 — 2026-12-16
 
 - **⌘K busca uma sessão**: digite partes do nome, da pasta, do comando, do branch, do workspace ou do número do PR, sem ligar para maiúscula ou acento. ↑↓ escolhem, Enter abre, ⇧Enter abre ao lado.
 - Limpar a tela e o histórico do terminal passa de ⌘K para **⇧⌘K**. Se você tinha trocado esse atalho, o seu continua valendo.
