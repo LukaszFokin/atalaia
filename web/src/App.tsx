@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { BranchesResponse, ModelAgent, FileChange, FileDiff, FilesResponse, FolderInfo, PastSession, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
 import { api, OPEN_UPDATE, useNow, useSessions, type NotifyPermission, type TreeSource } from './api.ts';
@@ -192,6 +192,7 @@ export function App() {
     };
     save().catch((err: Error) => toast(err.message, 'error'));
   };
+  const [creatingProject, setCreatingProject] = useState(false);
   /** A session from the sidebar is over a page that is not a terminal: dropping opens it. */
   const [dropOpen, setDropOpen] = useState(false);
   const dragEnd = () => {
@@ -436,7 +437,8 @@ export function App() {
         </button>
         <div className="side-section">
           <span>Projetos</span>
-          <IconButton icon="plus" label="Novo projeto: escolha a pasta no lançador" onClick={() => newTab(null)} />
+          <IconButton icon="plus" label="Novo projeto" onClick={() => setCreatingProject((c) => !c)} />
+          {creatingProject && <NewProject start={tabProject?.root ?? current?.folder ?? recentFolders[0] ?? '~'} onClose={() => setCreatingProject(false)} />}
         </div>
         {groupSessions(all, workspaces, !!dragging).map((g, gi, groups) => {
           const key = g.ws?.id ?? '';
@@ -465,7 +467,9 @@ export function App() {
                   key={s.id}
                   session={s}
                   className={(effective.kind === 'session' && layout.focus === s.id ? ' active' : onScreen.has(s.id) ? ' shown' : '') + (s.unseen && s.kind !== 'shell' ? ' unseen' : '')}
-                  hint={(order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ` : '') + '⇧ clique abre ao lado · duplo clique renomeia · arraste ou ⌥↑↓ para mudar de lugar'}
+                  hint={(order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ` : '') + '⇧ clique abre ao lado · duplo clique renomeia · arraste ou ⌥↑↓ para mudar de lugar · clique direito move para um projeto'}
+                  workspaces={workspaces}
+                  onMoveTo={(ws) => moveSession(s.id, ws, null)}
                   onOpen={(beside) => open(s.id, beside ? 'v' : null)}
                   dragging={dragging === s.id}
                   dropBefore={!!dragging && dropAt?.group === key && dropAt.before === s.id}
@@ -1108,6 +1112,135 @@ function WorkspaceEditor({ ws, onClose, onRemoved }: { ws: Workspace; onClose: (
   );
 }
 
+/** A session's right-click menu in the sidebar: the projects it can go to. */
+function MoveMenu({ at, label, current, workspaces, onPick, onClose }: {
+  at: { x: number; y: number };
+  label: string;
+  current: string;
+  workspaces: Workspace[];
+  onPick: (ws: string) => void;
+  onClose: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    box.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
+    const down = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) closeRef.current();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeRef.current();
+    };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('keydown', key);
+    };
+  }, []);
+  const items = [...workspaces.map((w) => ({ id: w.id, name: w.name, color: w.color })), { id: '', name: 'Sem projeto', color: null }];
+  return (
+    <div className="menu context" ref={box} role="menu" aria-label={label} style={{ left: Math.min(at.x, window.innerWidth - 230), top: Math.min(at.y, window.innerHeight - 40 - items.length * 28) }}>
+      <div className="menu-info muted">Mover para</div>
+      {items.map((w) => (
+        <button
+          key={w.id || 'none'}
+          role="menuitem"
+          className="menu-item"
+          disabled={w.id === current}
+          onClick={() => {
+            onPick(w.id);
+            onClose();
+          }}
+        >
+          <span className="menu-ws">
+            <span className="ws-mark" style={{ background: w.color ?? 'transparent', borderColor: w.color ? 'transparent' : undefined }} aria-hidden="true" />
+            {w.name}
+          </span>
+          {w.id === current && <span className="menu-key">aqui</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A project made from the sidebar, without starting a session: a folder, and a name (the folder's, if left empty). */
+function NewProject({ start, onClose }: { start: string; onClose: () => void }) {
+  const [root, setRoot] = useState(shortPath(start));
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const box = useRef<HTMLFormElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) closeRef.current();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeRef.current();
+    };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('keydown', key);
+    };
+  }, []);
+  // Wider than the sidebar, whose edge would cut it: placed on the page, under the section's title.
+  const [place, setPlace] = useState<CSSProperties>({ visibility: 'hidden' });
+  useLayoutEffect(() => {
+    const r = box.current?.parentElement?.getBoundingClientRect();
+    if (r) setPlace({ left: r.left + 4, top: r.bottom + 4 });
+  }, []);
+  const folderName = root.replace(/\/+$/, '').split('/').pop() || '';
+  return (
+    <form
+      className="popover new-project"
+      ref={box}
+      style={place}
+      aria-label="Novo projeto"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (busy) return;
+        setBusy(true);
+        setError('');
+        const n = name.trim() || folderName;
+        api.createWorkspace(n, root).then(
+          (w) => {
+            toast(`Projeto ${w.name} criado. Arraste sessões para ele.`);
+            onClose();
+          },
+          (err: Error) => {
+            setError(err.message);
+            setBusy(false);
+          },
+        );
+      }}
+    >
+      <div className="field">
+        <label className="label" htmlFor="np-root">Pasta</label>
+        <FolderInput id="np-root" value={root} onChange={setRoot} autoFocus />
+      </div>
+      <div className="field">
+        <label className="label" htmlFor="np-name">Nome</label>
+        <input id="np-name" className="input" value={name} maxLength={60} placeholder={folderName || 'Ex.: Pagamentos'} onChange={(e) => setName(e.target.value)} />
+      </div>
+      {error && <span className="hint warn">{error}</span>}
+      <div className="popover-actions">
+        <span className="spacer" />
+        <button type="button" className="btn quiet" onClick={onClose}>
+          Cancelar
+        </button>
+        <button className="btn primary" disabled={busy || !root.trim()}>
+          {busy ? 'Criando…' : 'Criar projeto'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 /** A session in the sidebar; double-click renames it (empty name: back to the automatic one). */
 const SIDE_DEFAULT = 232;
 const clampSide = (w: number) => Math.round(Math.min(Math.max(w, 200), Math.min(560, window.innerWidth * 0.6)));
@@ -1157,8 +1290,11 @@ function SideResizer({ width, onWidth }: { width: number; onWidth: (w: number) =
   );
 }
 
-function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore, onDragStart, onDragEnd, onDragOver, onDrop, onMove }: {
+function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore, onDragStart, onDragEnd, onDragOver, onDrop, onMove, workspaces, onMoveTo }: {
   session: SessionInfo;
+  workspaces: Workspace[];
+  /** Into a project ("" for none), at the end of its list. */
+  onMoveTo: (ws: string) => void;
   className: string;
   hint: string;
   onOpen: (beside: boolean) => void;
@@ -1174,6 +1310,8 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
 }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
+  /** Right click: where the "move to a project" menu opens. */
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const cancelled = useRef(false);
   const save = () => {
     setEditing(false);
@@ -1247,6 +1385,11 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
             }
           }}
           onClick={(e) => onOpen(e.shiftKey)}
+          onContextMenu={(e) => {
+            if (!workspaces.length) return;
+            e.preventDefault();
+            setMenuAt({ x: e.clientX, y: e.clientY });
+          }}
           onDoubleClick={() => {
             setValue(s.autoName ? '' : s.name);
             cancelled.current = false;
@@ -1264,6 +1407,16 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
           </span>
           {s.kind !== 'shell' && <span className={'session-state ' + s.state}>{stateLabel(s)}</span>}
         </button>
+      )}
+      {menuAt && (
+        <MoveMenu
+          at={menuAt}
+          label={`Mover ${s.name} para`}
+          current={s.workspaceId ?? ''}
+          workspaces={workspaces}
+          onPick={onMoveTo}
+          onClose={() => setMenuAt(null)}
+        />
       )}
       {s.tasks.length > 0 && <TaskList session={s} onOpen={() => onOpen(false)} />}
       {s.pulls.length > 0 && (
@@ -2222,6 +2375,56 @@ function WorkspacePicker({ session, workspace, workspaces }: { session: SessionI
         ))}
       </select>
     </label>
+  );
+}
+
+/**
+ * A folder's path: suggests the subfolders that complete what is typed (Tab completes, like a
+ * shell), and "Escolher…" opens a folder dialog.
+ */
+function FolderInput({ id, value, onChange, autoFocus = false }: { id: string; value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+  const [suggested, setSuggested] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    const t = window.setTimeout(() => {
+      api.folders(value).then(
+        (f) => live && setSuggested(f),
+        () => live && setSuggested([]),
+      );
+    }, 120);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [value]);
+  return (
+    <div className="input-row">
+      <input
+        id={id}
+        className="input mono"
+        value={value}
+        list={id + '-list'}
+        autoComplete="off"
+        spellCheck={false}
+        autoFocus={autoFocus}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Tab' || e.shiftKey || !suggested.length) return;
+          // The one folder that fits, or as far as they all agree.
+          const next = suggested.length === 1 ? suggested[0]! + '/' : commonPrefix(suggested);
+          if (next.length <= value.length) return;
+          e.preventDefault();
+          onChange(next);
+        }}
+        required
+      />
+      <datalist id={id + '-list'}>
+        {suggested.map((f) => (
+          <option key={f} value={f} />
+        ))}
+      </datalist>
+      <PickFolderButton start={value} onPicked={(p) => onChange(shortPath(p))} />
+    </div>
   );
 }
 
@@ -3214,22 +3417,6 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
     };
   }, [cwd]);
 
-  // Subfolders that complete what is typed, for the list under the field and for Tab.
-  const [suggested, setSuggested] = useState<string[]>([]);
-  useEffect(() => {
-    let live = true;
-    const t = window.setTimeout(() => {
-      api.folders(cwd).then(
-        (f) => live && setSuggested(f),
-        () => live && setSuggested([]),
-      );
-    }, 120);
-    return () => {
-      live = false;
-      window.clearTimeout(t);
-    };
-  }, [cwd]);
-
   const canIsolate = !!folder?.repo;
   const repoRoot = folder?.repo?.root ?? null;
 
@@ -3324,32 +3511,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
 
           <div className="field">
             <label className="label" htmlFor="cwd">Pasta</label>
-            <div className="input-row">
-              <input
-                id="cwd"
-                className="input mono"
-                value={cwd}
-                list="cwd-list"
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(e) => setCwd(e.target.value)}
-                onKeyDown={(e) => {
-                  // Tab completes, like a shell: the one folder that fits, or as far as they all agree.
-                  if (e.key !== 'Tab' || e.shiftKey || !suggested.length) return;
-                  const next = suggested.length === 1 ? suggested[0]! + '/' : commonPrefix(suggested);
-                  if (next.length <= cwd.length) return;
-                  e.preventDefault();
-                  setCwd(next);
-                }}
-                required
-              />
-              <datalist id="cwd-list">
-                {suggested.map((f) => (
-                  <option key={f} value={f} />
-                ))}
-              </datalist>
-              <PickFolderButton start={cwd} onPicked={(p) => setCwd(shortPath(p))} />
-            </div>
+            <FolderInput id="cwd" value={cwd} onChange={setCwd} />
             {folder && !folder.exists && <span className="hint warn">Pasta não encontrada.</span>}
             {recentFolders.length > 0 && (
               <div className="recent">
