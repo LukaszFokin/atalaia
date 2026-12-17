@@ -5,7 +5,7 @@ import { api, OPEN_UPDATE, useNow, useSessions, type NotifyPermission, type Tree
 import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
 import { SettingsDialog, type Section } from './Settings.tsx';
-import { useSettings } from './prefs.ts';
+import { getSettings, useSettings } from './prefs.ts';
 import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
 import { PromptPicker, QueuePrompts } from './Prompts.tsx';
 import { byUrgency, needsYou, searchPast, searchSessions } from './search.ts';
@@ -22,6 +22,19 @@ const NO_LAYOUT: Layout = { root: null, focus: null };
 
 /** The modifier Atalaia's shortcuts use here: ⌘ in the app, ⌥ in a browser tab. */
 const MOD = IN_APP ? '⌘' : '⌥';
+
+const LAST_COMMAND = 'torre.lastCommand';
+/** What Nova sessão last started: ⌘⇧N starts it again. */
+function lastCommand(): string {
+  return localStorage.getItem(LAST_COMMAND) ?? 'claude';
+}
+function rememberCommand(command: string): void {
+  try {
+    localStorage.setItem(LAST_COMMAND, command.trim());
+  } catch {
+    // Private mode: ⌘⇧N keeps the default.
+  }
+}
 
 const PRESETS = [
   { label: 'Claude Code', command: 'claude' },
@@ -131,6 +144,27 @@ export function App() {
       .then((s) => {
         fresh.current.set(s.id, Date.now());
         open(s.id, from ? split : null);
+      })
+      .catch((err: Error) => toast(err.message, 'error'));
+  };
+
+  /**
+   * ⌘⇧N: a session at once, without the launcher, running what you last started there (Claude Code
+   * if nothing yet) with that agent's favorite model. Beside the session you are in: its folder and
+   * project; else in the project you are looking at, else in your last folder.
+   */
+  const quickSession = () => {
+    const command = lastCommand();
+    const agent = (/^\s*(claude|codex)(\s|$)/.exec(command)?.[1] ?? null) as ModelAgent | null;
+    const model = agent ? getSettings().models[agent] ?? '' : '';
+    const from = effective.kind === 'session' ? current : undefined;
+    const ws = tabProject ?? filterWs;
+    const where = from ? { cwd: '', beside: from.id } : { cwd: ws?.root ?? recentFolders[0] ?? '~', workspaceId: ws?.id ?? null };
+    api
+      .create({ ...where, command, model })
+      .then((s) => {
+        fresh.current.set(s.id, Date.now());
+        open(s.id);
       })
       .catch((err: Error) => toast(err.message, 'error'));
   };
@@ -269,6 +303,14 @@ export function App() {
         return true;
       case 'sidebar':
         setSideOpen((o) => !o);
+        return true;
+      case 'quick':
+        quickSession();
+        return true;
+      case 'appZoom':
+        // The app's window zooms everything, terminals included; a browser has its own ⌘+ ⌘-.
+        if (!IN_APP) return false;
+        (window as PickerWindow).webkit?.messageHandlers?.atalaia?.postMessage({ t: 'zoom', step: a.step });
         return true;
       case 'panel':
         setPanelOpen((o) => !o);
@@ -3231,6 +3273,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
         if (!newWsName.trim()) throw new Error('Dê um nome ao projeto novo');
         wsId = (await api.createWorkspace(newWsName, cwd)).id;
       }
+      rememberCommand(command);
       onCreated(
         await api.create({
           command,

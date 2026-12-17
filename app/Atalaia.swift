@@ -412,6 +412,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         web.navigationDelegate = self
         web.uiDelegate = self
         web.setValue(false, forKey: "drawsBackground")
+        let zoom = UserDefaults.standard.double(forKey: "zoom")
+        if zoom >= 0.5 && zoom <= 2 { web.pageZoom = CGFloat(zoom) }
 
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Atalaia"
@@ -697,6 +699,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             startFailed = false
             updating = false
             loadHome()
+        case "zoom":
+            guard let step = body["step"] as? Int else { return }
+            setZoom(step == 0 ? 1 : web.pageZoom + CGFloat(step) * 0.1)
         case "pickFolder":
             guard let id = body["id"] as? String else { return }
             pickFolder(id: id, start: body["start"] as? String ?? "")
@@ -707,6 +712,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         default:
             break
         }
+    }
+
+    /// ⌘⇧+ ⌘⇧- ⌘⇧0: the whole page, terminals included, from 50% to 200%. Kept between launches.
+    func setZoom(_ value: CGFloat) {
+        let z = min(2, max(0.5, (value * 10).rounded() / 10))
+        web.pageZoom = z
+        UserDefaults.standard.set(Double(z), forKey: "zoom")
     }
 
     /// "Escolher…" in Nova sessão: the folder panel as a sheet on the window, at once. The daemon's
@@ -1005,6 +1017,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             act("Dividir lado a lado", "d", "{kind:'split',dir:'v'}", id: "split-v"),
             act("Dividir em cima e embaixo", "d", "{kind:'split',dir:'h'}", mods: [.command, .shift], id: "split-h"),
             act("Nova sessão…", "n", "{kind:'new'}", id: "new"),
+            act("Sessão rápida", "n", "{kind:'quick'}", mods: [.command, .shift], id: "quick"),
             .separator(),
             act("Fechar terminal ou aba…", "w", "{kind:'closePane'}", id: "close"),
             std("Fechar janela", #selector(NSWindow.performClose(_:)), "w", mods: [.command, .shift]),
@@ -1044,10 +1057,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let reload = NSMenuItem(title: "Recarregar", action: #selector(reloadPage), keyEquivalent: "r")
         reload.target = self
         sub("Ver", [
-            act("Mostrar/esconder barra lateral", "b", "{kind:'sidebar'}", id: "sidebar"),
+            act("Mostrar/esconder barra lateral", "\\", "{kind:'sidebar'}", id: "sidebar"),
             act("Mostrar/esconder painel do projeto", "e", "{kind:'panel'}", id: "panel"),
             act("Atalhos", "/", "{kind:'help'}", id: "help"),
             reload,
+            .separator(),
+            act("Aumentar zoom", "=", "{kind:'appZoom',step:1}", mods: [.command, .shift], id: "zoom-in"),
+            act("Diminuir zoom", "-", "{kind:'appZoom',step:-1}", mods: [.command, .shift], id: "zoom-out"),
+            act("Zoom em 100%", "0", "{kind:'appZoom',step:0}", mods: [.command, .shift], id: "zoom-reset"),
             .separator(),
             std("Tela cheia", #selector(NSWindow.toggleFullScreen(_:)), "f", mods: [.command, .control]),
         ])

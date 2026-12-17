@@ -48,3 +48,12 @@ test('combos read as on a Mac', () => {
   assert.equal(browserTakes('meta+KeyT'), true);
   assert.equal(browserTakes('alt+KeyT'), false);
 });
+
+test('⌘\\ shows and hides the sidebar (⌘B still does), ⌥⇧N starts a quick session, and zoom is the browser\'s', () => {
+  setKeys({});
+  assert.deepEqual(actionFor(key('Backslash', { meta: true })), { kind: 'sidebar' });
+  assert.deepEqual(actionFor(key('KeyB', { meta: true })), { kind: 'sidebar' });
+  assert.deepEqual(actionFor(key('KeyN', { alt: true, shift: true })), { kind: 'quick' });
+  // Outside the app ⌘⇧+ zooms the browser's page.
+  assert.equal(actionFor(key('Equal', { meta: true, shift: true })), null);
+});
