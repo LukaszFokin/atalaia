@@ -277,8 +277,22 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
       if (`${term.cols}x${term.rows}` !== before) send({ t: 'resize', cols: term.cols, rows: term.rows });
     });
 
+    // A font that arrives after the first fit changes the cell's size: without fitting again the
+    // last rows would fall below the pane's edge.
+    let alive = true;
+    const refit = () => {
+      if (!alive) return;
+      const before = `${term.cols}x${term.rows}`;
+      fit.fit();
+      if (`${term.cols}x${term.rows}` !== before) send({ t: 'resize', cols: term.cols, rows: term.rows });
+    };
+    document.fonts?.addEventListener('loadingdone', refit);
+    void document.fonts?.ready.then(refit);
+
     return () => {
+      alive = false;
       unsubscribe();
+      document.fonts?.removeEventListener('loadingdone', refit);
       document.removeEventListener('visibilitychange', reportVisible);
       window.removeEventListener('focus', reportVisible);
       window.removeEventListener('blur', reportVisible);
