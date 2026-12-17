@@ -1027,7 +1027,7 @@ function WorkspaceEditor({ ws, onClose, onRemoved }: { ws: Workspace; onClose: (
 }
 
 /** A session in the sidebar; double-click renames it (empty name: back to the automatic one). */
-const SIDE_DEFAULT = 216;
+const SIDE_DEFAULT = 232;
 const clampSide = (w: number) => Math.round(Math.min(Math.max(w, 200), Math.min(560, window.innerWidth * 0.6)));
 
 /** The sidebar's right edge: drag to widen or narrow it, double-click for the usual width; ← → with focus. */
