@@ -289,7 +289,7 @@ export function buildReport(
     const s = owner.get(r.conversation);
     if (s) {
       add(bySession, s.id, s.name, tokens, cost);
-      add(byWorkspace, s.workspaceId ?? '', s.workspaceId ? wsName.get(s.workspaceId) ?? 'Workspace' : 'Sem workspace', tokens, cost);
+      add(byWorkspace, s.workspaceId ?? '', s.workspaceId ? wsName.get(s.workspaceId) ?? 'Projeto' : 'Sem projeto', tokens, cost);
     } else add(outside, r.project, projectLabel(r.project), tokens, cost);
     for (const [k, start] of [['today', midnight.getTime()], ['week', midnight.getTime() - 6 * DAY_MS], ['month', from]] as const) {
       if (r.at >= start) {

@@ -226,7 +226,7 @@ export function UsageView({ onOpen, onSettings }: { onOpen: (id: string) => void
             </p>
             <div className="usage-tables">
               <Ranked title="Por sessão" rows={report.sessions} empty="Nenhuma sessão do Atalaia usou o Claude nestes dias." onPick={onOpen} />
-              <Ranked title="Por workspace" rows={report.workspaces} empty="Nada ainda." />
+              <Ranked title="Por projeto" rows={report.workspaces} empty="Nada ainda." />
               <Ranked title="Por modelo" rows={report.models} empty="Nada ainda." />
               <Ranked title="Fora do Atalaia, por pasta" rows={report.outside} empty="Todas as conversas foram em sessões do Atalaia." />
             </div>

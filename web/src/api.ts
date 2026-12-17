@@ -3,6 +3,8 @@ import { getSettings, setSettings } from './prefs.ts';
 import { setPlan } from './plan.ts';
 import type {
   BranchesResponse,
+  DirListing,
+  FileText,
   EditorsResponse,
   QueuedMessage,
   Settings,
@@ -24,6 +26,10 @@ import type {
 
 /** Window event that opens the new version's notes (from a notice or the app's menu). */
 export const OPEN_UPDATE = 'atalaia:update';
+
+/** Where the file tree reads from: a session's folder or a project's root. */
+export type TreeSource = { session: string } | { project: string };
+const treeBase = (src: TreeSource) => ('session' in src ? `/api/sessions/${src.session}` : `/api/workspaces/${src.project}`);
 
 export type Connection = 'connecting' | 'open' | 'closed' | 'unauthorized';
 
@@ -70,6 +76,9 @@ export const api = {
   logout: () => call<void>('POST', '/api/logout'),
   files: (id: string) => call<FilesResponse>('GET', `/api/sessions/${id}/files`),
   diff: (id: string, path: string) => call<FileDiff>('GET', `/api/sessions/${id}/diff?path=${encodeURIComponent(path)}`),
+  /** A project's folder or file, read through a session (its folder) or a project (its root). */
+  tree: (src: TreeSource, path: string) => call<DirListing>('GET', `${treeBase(src)}/tree?path=${encodeURIComponent(path)}`),
+  readFile: (src: TreeSource, path: string) => call<FileText>('GET', `${treeBase(src)}/file?path=${encodeURIComponent(path)}`),
   timeline: (id: string) => call<{ events: TimelineEvent[] }>('GET', `/api/sessions/${id}/timeline`).then((r) => r.events),
   folder: (path: string) => call<FolderInfo>('GET', `/api/folder?path=${encodeURIComponent(path)}`),
   paths: (id: string, text: string) => call<{ paths: { start: number; end: number; path: string }[] }>('POST', `/api/sessions/${id}/paths`, { text }).then((r) => r.paths),

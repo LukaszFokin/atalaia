@@ -979,7 +979,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             act("Dividir em cima e embaixo", "d", "{kind:'split',dir:'h'}", mods: [.command, .shift], id: "split-h"),
             act("Nova sessão…", "n", "{kind:'new'}", id: "new"),
             .separator(),
-            act("Fechar terminal…", "w", "{kind:'closePane'}", id: "close"),
+            act("Fechar terminal ou aba…", "w", "{kind:'closePane'}", id: "close"),
             std("Fechar janela", #selector(NSWindow.performClose(_:)), "w", mods: [.command, .shift]),
         ])
         sub("Editar", [
@@ -1008,6 +1008,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             act("Painel anterior", "[", "{kind:'pane',step:-1}", id: "pane-prev"),
             act("Próximo painel", "]", "{kind:'pane',step:1}", id: "pane-next"),
             .separator(),
+            act("Aba anterior", "[", "{kind:'tab',step:-1}", mods: [.command, .shift], id: "tab-prev"),
+            act("Próxima aba", "]", "{kind:'tab',step:1}", mods: [.command, .shift], id: "tab-next"),
+            .separator(),
             act("Maximizar painel", "\r", "{kind:'zoom'}", id: "zoom"),
         ]
         sub("Ir", goItems)
@@ -1015,6 +1018,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         reload.target = self
         sub("Ver", [
             act("Mostrar/esconder barra lateral", "b", "{kind:'sidebar'}", id: "sidebar"),
+            act("Mostrar/esconder painel do projeto", "e", "{kind:'panel'}", id: "panel"),
             act("Atalhos", "/", "{kind:'help'}", id: "help"),
             reload,
             .separator(),

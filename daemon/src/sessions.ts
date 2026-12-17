@@ -285,9 +285,9 @@ export class SessionManager extends EventEmitter {
   }
 
   async addWorkspace(name: string, root: string): Promise<Workspace> {
-    if (!this.store) throw new UserError('Workspaces precisam do banco');
+    if (!this.store) throw new UserError('Projetos precisam do banco');
     const clean = String(name ?? '').trim().slice(0, 60);
-    if (!clean) throw new UserError('Dê um nome ao workspace');
+    if (!clean) throw new UserError('Dê um nome ao projeto');
     const given = expandHome(String(root ?? '').trim() || '~');
     if (!(await stat(given).catch(() => null))?.isDirectory()) throw new UserError(`Pasta não encontrada: ${given}`);
     const dir = await realpath(given);
@@ -301,10 +301,10 @@ export class SessionManager extends EventEmitter {
 
   updateWorkspace(id: string, req: UpdateWorkspaceRequest): Workspace {
     const w = this.workspaces().find((x) => x.id === id);
-    if (!w || !this.store) throw new UserError('Workspace não existe');
+    if (!w || !this.store) throw new UserError('Projeto não existe');
     if (req.name !== undefined) {
       const name = String(req.name).replace(/\s+/g, ' ').trim().slice(0, 60);
-      if (!name) throw new UserError('Dê um nome ao workspace');
+      if (!name) throw new UserError('Dê um nome ao projeto');
       w.name = name;
     }
     if (req.color !== undefined) {
@@ -605,7 +605,7 @@ export class SessionManager extends EventEmitter {
     }
     if (req.workspaceId !== undefined) {
       const ws = req.workspaceId;
-      if (ws !== null && !this.workspaces().some((w) => w.id === ws)) throw new UserError('Workspace não existe');
+      if (ws !== null && !this.workspaces().some((w) => w.id === ws)) throw new UserError('Projeto não existe');
       live.meta.workspaceId = ws;
     }
     for (let i = 0; i < opts.length; i += 2) {
