@@ -11,6 +11,7 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 - **Review das mudanças**: no diff de uma sessão de agente, clique no + de uma linha para comentar (⇧ clique estende o trecho). Os comentários ficam pendentes, como num review do GitHub, e **Enviar review** manda todos ao agente numa mensagem só, com o arquivo, a linha e um comentário geral. Se ele estiver ocupado, a mensagem espera na Fila.
 - **Prompts salvos**: guarde as mensagens que você manda sempre em Configurações › Prompts. ⌘P (⌥P no navegador) mostra a lista na sessão: Enter insere no terminal para você ajustar, ⇧Enter põe na Fila. Na Fila eles viram botões.
 - **Continuar depois do limite**: quando o Claude para no limite de uso, a sessão mostra quando ele renova, e um minuto depois o Atalaia manda "continue" sozinho. "Não continuar" cancela naquela sessão; em Configurações › Plano dá para desligar.
+- A linha do tempo mostrava duas vezes o texto de alguns acontecimentos (PR aprovado, conversa retomada, limite de uso).
 
 ## 0.9.7 — 2026-12-16
 

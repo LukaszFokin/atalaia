@@ -2955,7 +2955,8 @@ function Timeline({ session }: { session: SessionInfo }) {
             <span className="tl-dot" aria-hidden="true" />
             <span className="tl-text">
               <span className="tl-what">{eventLabel(e)}</span>
-              {e.text && e.kind !== 'created' && <span className="tl-detail">{e.text}</span>}
+              {/* A message's and an exit's text is already in the label. */}
+              {e.text && e.kind !== 'created' && e.kind !== 'message' && e.kind !== 'exited' && <span className="tl-detail">{e.text}</span>}
               {e.kind === 'created' && e.text && <span className="tl-detail mono">{e.text}</span>}
             </span>
           </li>
