@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { BranchesResponse, ModelAgent, FileChange, FileDiff, FilesResponse, FolderInfo, PastSession, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
 import { api, OPEN_UPDATE, useNow, useSessions, type NotifyPermission } from './api.ts';
@@ -1328,6 +1328,16 @@ function Rail({ groups, needs, overview, pullsView, pullsWaiting, onPulls, focus
   );
 }
 
+/**
+ * A click anywhere on a row opens it, except on its own controls (buttons, the inline confirm) and
+ * when the click ended a text selection, so copying a line from the table still works.
+ */
+function rowClick(e: ReactMouseEvent, open: () => void) {
+  if ((e.target as Element).closest('button, a, input, textarea, select, .inline-ask')) return;
+  if (window.getSelection()?.toString()) return;
+  open();
+}
+
 /** A workspace's sessions in the overview: agents and commands with their state, then terminals, then ended ones. */
 function WorkspaceSection({ ws, label, items, now, onOpen }: { ws: Workspace | null; label: string; items: SessionInfo[]; now: number; onOpen: (id: string) => void }) {
   const order = (s: SessionInfo) => (s.status === 'exited' ? 2 : s.kind === 'shell' ? 1 : 0);
@@ -1353,7 +1363,7 @@ function WorkspaceSection({ ws, label, items, now, onOpen }: { ws: Workspace | n
         </thead>
         <tbody>
           {rows.map((s) => (
-            <tr key={s.id} className={s.kind}>
+            <tr key={s.id} className={s.kind + ' row-link'} onClick={(e) => rowClick(e, () => onOpen(s.id))}>
               <th scope="row">
                 <span className="cell-name">
                   <KindMark s={s} /> {s.name}

@@ -185,6 +185,8 @@ body > #root > .center-note { display: flex; flex-direction: column; justify-con
 .table th, .table td { border-bottom: 1px solid var(--row-line); padding: 0 12px; height: 46px; text-align: left; vertical-align: middle; font-weight: 400; }
 .table thead th { height: 34px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .table tbody tr:last-child > * { border-bottom: 0; }
+.table tr.row-link { cursor: pointer; }
+.table tr.row-link:hover > * { background: var(--row-hover); }
 .table thead th:nth-child(1) { width: 28%; }
 .table thead th:nth-child(2) { width: 128px; }
 .table thead th:nth-child(4) { width: 72px; }

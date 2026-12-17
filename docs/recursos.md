@@ -5,7 +5,7 @@ Tudo o que o Atalaia faz, em detalhe. Para começar, veja o [README](../README.m
 ## Sessões e estados
 
 - Cria, lista e encerra sessões; terminal ao vivo no navegador; sessões sobrevivem quando o daemon reinicia (moram num tmux próprio).
-- Visão geral com o estado de cada sessão: **Trabalhando** (saída chegando), **Parada** (quieta), **Esperando você** (o programa tocou o sino ou mandou notificação de terminal: OSC 9, 777 ou 99), **Pronta** e **Falhou**.
+- Visão geral com o estado de cada sessão: **Trabalhando** (saída chegando), **Parada** (quieta), **Esperando você** (o programa tocou o sino ou mandou notificação de terminal: OSC 9, 777 ou 99), **Pronta** e **Falhou**. Clicar em qualquer parte da linha abre a sessão.
 - "Precisa de você": sessões esperando você, e as que pararam depois de trabalhar, terminaram ou falharam sem você estar olhando. Se o aviso não precisa de você, **Dispensar** tira a sessão dali até ela avisar algo novo; uma pergunta lida da tela não volta enquanto continuar a mesma.
 - Sessão de IA e terminal comum: Claude, Codex e outros agentes têm um ponto de estado com anel; terminal comum tem `›_` e não mostra estado (não "espera você" nem conta no número de pendências). Comando avulso (`npm run build`, por exemplo) tem ponto sem anel e avisa quando termina.
 - Nomes: sem nome escolhido, a sessão usa o título da conversa do Claude (o mesmo que o Claude põe na aba do terminal e na lista de conversas), ou o nome do programa, ou o da pasta. Duplo clique na barra lateral, ou clique no nome no topo, renomeia (Enter salva, Esc cancela); apagar o nome volta ao automático. Ao lado do nome, o seletor de workspace move a sessão para outro workspace ou para nenhum.
