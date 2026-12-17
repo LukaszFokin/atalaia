@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { leaves } from '../src/layout.ts';
-import { activeTab, closePane, closeTab, dropSession, EMPTY, moveTab, openFile, openPage, openProject, openSession, parseTabs, prune, tabOf, type Tabs } from '../src/tabs.ts';
+import { activeTab, canMerge, closePane, closeTab, dropSession, mergeTab, EMPTY, moveTab, openFile, openPage, openProject, openSession, parseTabs, prune, tabOf, type Tabs } from '../src/tabs.ts';
 
 const ids = (t: Tabs) => t.list.map((x) => x.id);
 
@@ -108,4 +108,29 @@ test('a session dragged from the sidebar onto a terminal splits it, or takes its
   assert.deepEqual(panes(), ['a', 'b', 'c']);
   // Onto itself: nothing.
   assert.equal(dropSession(t, 't:b', 'a', 'a', 'left'), t);
+});
+
+test('a tab dragged onto a terminal of another joins it on that side, keeping its own split', () => {
+  let t = openSession(openSession(EMPTY, 'a'), 'b');
+  t = openSession(t, 'c', 'v');
+  t = openSession(t, 'd');
+  const panes = (id: string) => {
+    const x = t.list.find((y) => y.id === id);
+    return x?.kind === 'session' ? x.layout : null;
+  };
+  t = mergeTab(t, 't:b', 't:a', 'a', 'left');
+  assert.deepEqual(ids(t), ['t:a', 't:d'], 'the dragged tab closes');
+  assert.equal(t.active, 't:a');
+  assert.deepEqual(leaves(panes('t:a')!.root), ['b', 'c', 'a']);
+  assert.equal(panes('t:a')!.focus, 'c', 'the terminal that had the keyboard keeps it');
+  t = mergeTab(t, 't:d', 't:a', 'a', 'bottom');
+  assert.deepEqual(leaves(panes('t:a')!.root), ['b', 'c', 'a', 'd']);
+  // Full: four terminals at most.
+  t = openSession(t, 'e');
+  assert.equal(canMerge(t, 't:e', 't:a'), false);
+  assert.equal(mergeTab(t, 't:e', 't:a', 'a', 'right'), t);
+  // Onto itself, or a tab that is not a session: nothing.
+  assert.equal(canMerge(t, 't:a', 't:a'), false);
+  const o = openPage(t, 'overview');
+  assert.equal(canMerge(o, 'overview', 't:a'), false);
 });

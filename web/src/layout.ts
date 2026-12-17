@@ -112,6 +112,26 @@ export function insertPane(l: Layout, id: string, target: string, spot: Spot): L
   return { root: map(l.root, (p) => (p.id === target ? { t: 'split', dir, a: first ? moved : p, b: first ? p : moved } : p)), focus: id };
 }
 
+/**
+ * Put a whole split (`node`, none of it on screen yet) beside pane `target`, on side `spot`: a tab
+ * dragged onto another tab's terminal. Too many panes, or a pane already here: no change.
+ */
+export function insertTree(l: Layout, node: Node, target: string, spot: Exclude<Spot, 'swap'>, focus: string | null = null): Layout {
+  const ids = leaves(l.root);
+  const adding = leaves(node);
+  if (!l.root || !ids.includes(target) || adding.some((id) => ids.includes(id)) || ids.length + adding.length > MAX_PANES) return l;
+  const dir: Dir = spot === 'left' || spot === 'right' ? 'v' : 'h';
+  const first = spot === 'left' || spot === 'top';
+  const root = map(l.root, (p) => (p.id === target ? { t: 'split', dir, a: first ? node : p, b: first ? p : node } : p));
+  return { root, focus: focus && adding.includes(focus) ? focus : adding[0]! };
+}
+
+/** The pane edge nearest the pointer: where a dragged tab goes (it never takes a terminal's place). */
+export function sideAt(x: number, y: number, w: number, h: number): Exclude<Spot, 'swap'> {
+  const edges: [Exclude<Spot, 'swap'>, number][] = [['left', x / w], ['right', 1 - x / w], ['top', y / h], ['bottom', 1 - y / h]];
+  return edges.reduce((m, e) => (e[1] < m[1] ? e : m))[0];
+}
+
 /** Which spot of a pane the pointer is over: near an edge (a quarter of the way in), that side; else the middle. */
 export function spotAt(x: number, y: number, w: number, h: number): Spot {
   const fx = x / w;

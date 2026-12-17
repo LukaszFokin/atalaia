@@ -549,6 +549,7 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 .pane-drop { position: absolute; inset: 0; z-index: 6; }
 .pane-drop-hint { position: absolute; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--text); background: color-mix(in srgb, var(--blue) 22%, transparent); border: 2px solid var(--blue); border-radius: 6px; pointer-events: none; }
 .pane-drop-hint.swap { inset: 8px; }
+.pane-drop-hint.full { color: var(--fail); background: color-mix(in srgb, var(--fail) 14%, transparent); border-color: var(--fail); }
 .pane-drop-hint.left { inset: 8px 50% 8px 8px; }
 .pane-drop-hint.right { inset: 8px 8px 8px 50%; }
 .pane-drop-hint.top { inset: 8px 8px 50% 8px; }
@@ -819,6 +820,10 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 .tab:hover { background: var(--hover); color: var(--text-2); }
 .tab.on { background: var(--bg); border-color: var(--line); color: var(--text); }
 .tab.dragging { opacity: .5; }
+.tab { position: relative; }
+.tab.drop-before::before, .tab.drop-after::after { content: ''; position: absolute; top: 3px; bottom: 3px; width: 2px; border-radius: 1px; background: var(--blue); pointer-events: none; }
+.tab.drop-before::before { left: -2px; }
+.tab.drop-after::after { right: -2px; }
 .tab-btn { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 6px; padding: 0 2px 0 10px; border: 0; background: transparent; color: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
 .tab-btn .icon { color: var(--muted); }
 .tab-btn:focus-visible, .tab-x:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }

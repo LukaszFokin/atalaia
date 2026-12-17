@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { insertPane, leaves, movePane, neighbour, parseLayout, place, rects, spotAt, unplace, type Layout } from '../src/layout.ts';
+import { insertPane, insertTree, leaves, sideAt, movePane, neighbour, parseLayout, place, rects, spotAt, unplace, type Layout } from '../src/layout.ts';
 
 const empty: Layout = { root: null, focus: null };
 
@@ -102,4 +102,19 @@ test('a session brought in from outside splits the pane it lands on; with the sc
   l = insertPane(l, 'e', 'a', 'left');
   assert.deepEqual(leaves(l.root), ['c', 'e', 'b', 'd'], 'full: it replaces a');
   assert.equal(insertPane(l, 'b', 'c', 'left'), l, 'already on screen: unchanged');
+});
+
+test('a whole split goes beside a pane; never past the limit; the side is the nearest edge', () => {
+  const l: Layout = { root: { t: 'pane', id: 'a' }, focus: 'a' };
+  const tree = { t: 'split', dir: 'h', a: { t: 'pane', id: 'b' }, b: { t: 'pane', id: 'c' } } as const;
+  const m = insertTree(l, tree, 'a', 'right', 'c');
+  assert.deepEqual(m.root, { t: 'split', dir: 'v', a: { t: 'pane', id: 'a' }, b: tree });
+  assert.equal(m.focus, 'c');
+  assert.equal(insertTree(l, tree, 'a', 'top').focus, 'b');
+  const big = { t: 'split', dir: 'v', a: tree, b: { t: 'split', dir: 'v', a: { t: 'pane', id: 'd' }, b: { t: 'pane', id: 'e' } } } as const;
+  assert.equal(insertTree(l, big, 'a', 'left'), l, 'five would not fit');
+  assert.equal(insertTree(l, { t: 'pane', id: 'a' }, 'a', 'left'), l);
+  assert.equal(sideAt(5, 50, 100, 100), 'left');
+  assert.equal(sideAt(50, 49, 100, 100), 'top');
+  assert.equal(sideAt(60, 50, 100, 100), 'right');
 });

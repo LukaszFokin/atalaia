@@ -2,7 +2,7 @@
 // the others show one screen each: the overview, a project, a file, pull requests, usage, the launcher.
 // Kept in localStorage across reloads.
 
-import { insertPane, leaves, movePane, parseLayout, place, unplace, type Dir, type Layout, type Spot } from './layout.ts';
+import { insertPane, insertTree, leaves, MAX_PANES, movePane, parseLayout, place, unplace, type Dir, type Layout, type Spot } from './layout.ts';
 
 export type Page = 'overview' | 'pulls' | 'usage' | 'new';
 
@@ -96,6 +96,26 @@ export function dropSession(t: Tabs, tabId: string, session: string, target: str
   const old = tabOf(t, session);
   const base = old ? closePane(t, old.id, session) : t;
   return { ...withLayout(base, tabId, (l) => insertPane(l, session, target, spot)), active: tabId };
+}
+
+/** Whether session tab `from` can join session tab `to`: two different ones, and room on screen for all. */
+export function canMerge(t: Tabs, from: string, to: string): boolean {
+  const a = t.list.find((x) => x.id === from);
+  const b = t.list.find((x) => x.id === to);
+  return from !== to && a?.kind === 'session' && b?.kind === 'session' && leaves(a.layout.root).length + leaves(b.layout.root).length <= MAX_PANES;
+}
+
+/**
+ * Session tab `from` dragged onto pane `target` of session tab `to`: its terminals (with their split)
+ * go to that side of it, and its own tab closes. The joined tab is active, the moved terminal focused.
+ */
+export function mergeTab(t: Tabs, from: string, to: string, target: string, spot: Exclude<Spot, 'swap'>): Tabs {
+  if (!canMerge(t, from, to)) return t;
+  const a = t.list.find((x) => x.id === from) as SessionTab;
+  const merged = withLayout(t, to, (l) => insertTree(l, a.layout.root!, target, spot, a.layout.focus));
+  const after = merged.list.find((x) => x.id === to) as SessionTab;
+  if (!leaves(after.layout.root).includes(leaves(a.layout.root)[0]!)) return t;
+  return { list: merged.list.filter((x) => x.id !== from), active: to };
 }
 
 /** Close a tab; the one to its right (or left) becomes active. */

@@ -10,8 +10,8 @@ import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
 import { PromptPicker, QueuePrompts } from './Prompts.tsx';
 import { byUrgency, needsYou, searchPast, searchSessions } from './search.ts';
 import { addComment, discardReview, editComment, placeOf, removeComment, reviewMessage, useReview, type ReviewComment } from './review.ts';
-import { leaves, MAX_PANES, movePane, neighbour, rects, spotAt, type Dir, type Layout, type Spot } from './layout.ts';
-import { activeTab, closePane, closeTab, dropSession, loadTabs, moveTab, openFile, openPage, openProject, openSession, prune, saveTabs, withLayout, type FileTab, type Page, type Tab, type Tabs } from './tabs.ts';
+import { leaves, MAX_PANES, movePane, neighbour, rects, sideAt, spotAt, type Dir, type Layout, type Spot } from './layout.ts';
+import { activeTab, canMerge, closePane, closeTab, dropSession, loadTabs, mergeTab, moveTab, openFile, openPage, openProject, openSession, prune, saveTabs, withLayout, type FileTab, type Page, type Tab, type Tabs } from './tabs.ts';
 import { Icon, type IconName } from './Icons.tsx';
 import { FileTree, FileView, marksOf } from './FileTree.tsx';
 
@@ -195,6 +195,8 @@ export function App() {
   const [creatingProject, setCreatingProject] = useState(false);
   /** A session from the sidebar is over a page that is not a terminal: dropping opens it. */
   const [dropOpen, setDropOpen] = useState(false);
+  /** The tab being dragged in the tab bar (onto a terminal, a session tab joins that split). */
+  const [tabDrag, setTabDrag] = useState<string | null>(null);
   const dragEnd = () => {
     setDragging(null);
     setDropAt(null);
@@ -525,6 +527,8 @@ export function App() {
           onClose={(id) => setTabs((t) => closeTab(t, id))}
           onMove={(id, before) => setTabs((t) => moveTab(t, id, before))}
           onNew={() => newTab(tabProject?.id ?? null)}
+          drag={tabDrag}
+          setDrag={setTabDrag}
           actions={
             <>
               {effective.kind === 'session' && current && (
@@ -627,6 +631,11 @@ export function App() {
                 onDropSession={(id, target, spot) => {
                   if (tab) setTabs((t) => dropSession(t, tab.id, id, target, spot));
                   dragEnd();
+                }}
+                incomingTab={tab && tabDrag && tabDrag !== tab.id && tabs.list.find((x) => x.id === tabDrag)?.kind === 'session' ? { fits: canMerge(tabs, tabDrag, tab.id) } : null}
+                onDropTab={(target, spot) => {
+                  if (tab && tabDrag) setTabs((t) => mergeTab(t, tabDrag, tab.id, target, spot));
+                  setTabDrag(null);
                 }}
               />
             )}
@@ -2145,10 +2154,13 @@ function RemoveButton({ session, label = 'Remover', className = 'btn quiet', onR
   );
 }
 
-function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePane, onMovePane, incoming, onDropSession }: {
+function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePane, onMovePane, incoming, onDropSession, incomingTab, onDropTab }: {
   /** A session being dragged from the sidebar: it can land on a terminal, beside it or in its place. */
   incoming: string | null;
   onDropSession: (id: string, target: string, spot: Spot) => void;
+  /** Another session tab being dragged from the tab bar: its terminals go beside one of these, if they fit. */
+  incomingTab: { fits: boolean } | null;
+  onDropTab: (target: string, spot: Exclude<Spot, 'swap'>) => void;
   /** A pane dragged by its title bar onto another: they trade places, or it goes to that side. */
   onMovePane: (id: string, target: string, spot: Spot) => void;
   /** The pane filling the screen, if any. */
@@ -2175,10 +2187,15 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
   // From the sidebar and not on screen yet: it opens here. With the screen full, only in a place.
   const bringing = !paneDrag && !!incoming && !panes.some((p) => p.id === incoming);
   const spotOf = (spot: Spot): Spot => (bringing && panes.length >= MAX_PANES ? 'swap' : spot);
+  const spotHere = (e: React.DragEvent<HTMLElement>): Spot => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const [x, y] = [e.clientX - r.left, e.clientY - r.top];
+    return incomingTab && !paneDrag ? sideAt(x, y, r.width, r.height) : spotOf(spotAt(x, y, r.width, r.height));
+  };
   // The sidebar's drag ended somewhere else: no hint left behind.
   useEffect(() => {
-    if (!incoming) setOver(null);
-  }, [incoming]);
+    if (!incoming && !incomingTab) setOver(null);
+  }, [incoming, incomingTab]);
   return (
     <div className="session-view">
       <div className="session-body">
@@ -2239,15 +2256,14 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
                     </button>
                   </div>
                 )}
-                {dragged && dragged !== s.id && (
+                {((dragged && dragged !== s.id) || (incomingTab && !paneDrag)) && (
                   // Over the terminal while a pane is dragged, so the drop lands here and not in xterm.
                   <div
                     className="pane-drop"
                     onDragOver={(e) => {
                       e.preventDefault();
-                      e.dataTransfer.dropEffect = 'move';
-                      const r = e.currentTarget.getBoundingClientRect();
-                      const spot = spotOf(spotAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height));
+                      e.dataTransfer.dropEffect = incomingTab && !paneDrag && !incomingTab.fits ? 'none' : 'move';
+                      const spot = spotHere(e);
                       if (over?.id !== s.id || over.spot !== spot) setOver({ id: s.id, spot });
                     }}
                     onDragLeave={(e) => {
@@ -2255,16 +2271,18 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
-                      const r = e.currentTarget.getBoundingClientRect();
-                      const spot = spotOf(spotAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height));
+                      const spot = spotHere(e);
                       if (paneDrag) onMovePane(paneDrag, s.id, spot);
                       else if (incoming) onDropSession(incoming, s.id, spot);
+                      else if (incomingTab?.fits && spot !== 'swap') onDropTab(s.id, spot);
                       endPaneDrag();
                     }}
                   >
                     {over?.id === s.id && (
-                      <div className={'pane-drop-hint ' + over.spot}>
-                        {over.spot !== 'swap' ? (bringing ? 'Abrir deste lado' : 'Pôr deste lado') : bringing ? 'Abrir no lugar' : 'Trocar de lugar'}
+                      <div className={'pane-drop-hint ' + over.spot + (incomingTab && !paneDrag && !incomingTab.fits ? ' full' : '')}>
+                        {incomingTab && !paneDrag
+                          ? incomingTab.fits ? 'Juntar deste lado' : `No máximo ${MAX_PANES} terminais na tela`
+                          : over.spot !== 'swap' ? (bringing ? 'Abrir deste lado' : 'Pôr deste lado') : bringing ? 'Abrir no lugar' : 'Trocar de lugar'}
                       </div>
                     )}
                   </div>
@@ -3780,8 +3798,11 @@ function tabInfo(t: Tab, byId: Map<string, SessionInfo>, wsById: Map<string, Wor
   }
 }
 
-/** The tabs across the top, with the active tab's actions on the right. Drag to reorder; middle click closes. */
-function TabBar({ tabs, byId, wsById, renaming, setRenaming, onPick, onClose, onMove, onNew, actions }: {
+/**
+ * The tabs across the top, with the active tab's actions on the right. Drag to reorder, or onto a
+ * terminal to join it (held over a session tab, that tab opens); middle click closes.
+ */
+function TabBar({ tabs, byId, wsById, renaming, setRenaming, onPick, onClose, onMove, onNew, actions, drag, setDrag }: {
   tabs: Tabs;
   byId: Map<string, SessionInfo>;
   wsById: Map<string, Workspace>;
@@ -3792,9 +3813,26 @@ function TabBar({ tabs, byId, wsById, renaming, setRenaming, onPick, onClose, on
   onMove: (id: string, before: string | null) => void;
   onNew: () => void;
   actions: ReactNode;
+  /** The tab being dragged: onto another tab to reorder, or onto a terminal to join it. */
+  drag: string | null;
+  setDrag: (id: string | null) => void;
 }) {
-  const [drag, setDrag] = useState<string | null>(null);
+  /** Where the dragged tab would land: before this tab, or after it (the pointer's half). */
+  const [dropAt, setDropAt] = useState<{ id: string; after: boolean } | null>(null);
+  // Held over a session tab while dragging a session tab: that tab opens, to drop onto its terminals.
+  const hover = useRef<{ id: string; timer: number } | null>(null);
+  const stopHover = () => {
+    if (hover.current) clearTimeout(hover.current.timer);
+    hover.current = null;
+  };
+  const end = () => {
+    stopHover();
+    setDrag(null);
+    setDropAt(null);
+  };
+  useEffect(() => stopHover, []);
   const ids = tabs.list.map((t) => t.id);
+  const dragKind = tabs.list.find((t) => t.id === drag)?.kind;
   return (
     <div className="tabbar">
       <div className="tabs" role="tablist" aria-label="Abas">
@@ -3805,28 +3843,44 @@ function TabBar({ tabs, byId, wsById, renaming, setRenaming, onPick, onClose, on
           return (
             <div
               key={t.id}
-              className={'tab' + (on ? ' on' : '') + (drag === t.id ? ' dragging' : '')}
+              className={
+                'tab' + (on ? ' on' : '') + (drag === t.id ? ' dragging' : '') +
+                (dropAt?.id === t.id && drag !== t.id ? (dropAt.after ? ' drop-after' : ' drop-before') : '')
+              }
               draggable={renaming !== t.id}
               onDragStart={(e) => {
                 e.dataTransfer.effectAllowed = 'move';
                 e.dataTransfer.setData('text/plain', info.label);
                 setDrag(t.id);
               }}
-              onDragEnd={() => setDrag(null)}
+              onDragEnd={end}
               onDragOver={(e) => {
                 if (!drag) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'move';
+                const r = e.currentTarget.getBoundingClientRect();
+                const after = e.clientX > r.left + r.width / 2;
+                if (dropAt?.id !== t.id || dropAt.after !== after) setDropAt({ id: t.id, after });
+                if (dragKind === 'session' && t.kind === 'session' && !on && drag !== t.id && hover.current?.id !== t.id) {
+                  stopHover();
+                  hover.current = { id: t.id, timer: window.setTimeout(() => onPick(t.id), 600) };
+                }
+              }}
+              onDragLeave={(e) => {
+                if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                if (hover.current?.id === t.id) stopHover();
+                setDropAt((d) => (d?.id === t.id ? null : d));
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                if (drag) {
-                  // Dropped on a tab to its right: it goes after that one.
-                  const from = ids.indexOf(drag);
-                  const to = ids.indexOf(t.id);
-                  onMove(drag, from < to ? ids[to + 1] ?? null : t.id);
+                if (drag && drag !== t.id) {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const after = e.clientX > r.left + r.width / 2;
+                  const i = ids.indexOf(t.id);
+                  const before = after ? ids.slice(i + 1).find((x) => x !== drag) ?? null : t.id;
+                  onMove(drag, before);
                 }
-                setDrag(null);
+                end();
               }}
               onAuxClick={(e) => {
                 if (e.button === 1) onClose(t.id);
@@ -3835,7 +3889,7 @@ function TabBar({ tabs, byId, wsById, renaming, setRenaming, onPick, onClose, on
               {renaming === t.id && session ? (
                 <TabRename session={session} onDone={() => setRenaming(null)} />
               ) : (
-                <button className="tab-btn" role="tab" aria-selected={on} title={info.title} onClick={() => onPick(t.id)} onDoubleClick={() => session && setRenaming(t.id)}>
+                <button className="tab-btn" role="tab" aria-selected={on} draggable={renaming !== t.id} title={info.title} onClick={() => onPick(t.id)} onDoubleClick={() => session && setRenaming(t.id)}>
                   {info.mark}
                   <span className="tab-label">{info.label}</span>
                   {info.extra && <span className="tab-extra">{info.extra}</span>}
