@@ -67,6 +67,8 @@ interface Live {
   queueSentAt: number;
   /** Subagents and background commands running now, in its Claude conversations. */
   tasks: AgentTask[];
+  /** What was last said in its Claude conversation (SessionInfo.said). */
+  said: SessionInfo['said'];
   /** Your open pull requests from those branches. */
   pulls: PullInfo[];
   panePid: number | null;
@@ -679,6 +681,7 @@ export class SessionManager extends EventEmitter {
       agent: l.agent,
       conversations: l.conversations,
       tasks: exited ? [] : l.tasks,
+      said: l.said,
       resumable: exited && !!l.resumeId,
       usage: l.usage,
       context: l.agent === 'claude' && !exited ? l.context : null,
@@ -918,6 +921,7 @@ export class SessionManager extends EventEmitter {
       queue: this.store?.queued(info.id) ?? [],
       queueSentAt: 0,
       tasks: [],
+      said: null,
       pulls: [],
       panePid: null,
       unseen: false,
@@ -1104,6 +1108,11 @@ export class SessionManager extends EventEmitter {
   /** Every few seconds, while a claude runs: its conversations' names and the background ones. */
   private async readClaude(): Promise<boolean> {
     const claude = [...this.sessions.values()].filter((l) => l.agent === 'claude' && l.info.status === 'running');
+    // An ended claude still shows what was said last, also after a daemon restart: read once from the conversation it can resume.
+    let saidChanged = false;
+    for (const live of this.sessions.values()) {
+      if (live.agent === 'claude' && live.info.status === 'exited' && !live.said && live.resumeId) saidChanged = (await this.readSaid(live, live.resumeId)) || saidChanged;
+    }
     if (!claude.length) {
       // A claude that ended leaves nothing running.
       let cleared = false;
@@ -1113,9 +1122,9 @@ export class SessionManager extends EventEmitter {
           cleared = true;
         }
       }
-      return cleared;
+      return cleared || saidChanged;
     }
-    if (Date.now() - this.claudeAt < 3000) return false;
+    if (Date.now() - this.claudeAt < 3000) return saidChanged;
     this.claudeAt = Date.now();
     const { agents, parent } = await readClaudeAgents(this.tmuxOpts.env);
     const found = assign(
@@ -1123,9 +1132,11 @@ export class SessionManager extends EventEmitter {
       claude.map((l) => ({ id: l.info.id, panePid: l.panePid, folder: l.info.folder, createdAt: l.info.createdAt, claude: true })),
       parent,
     );
-    let changed = false;
+    let changed = saidChanged;
     for (const live of claude) {
       const f = found.get(live.info.id);
+      const main = f?.sessionId ?? live.hookClaude ?? live.resumeId;
+      if (main) changed = (await this.readSaid(live, main)) || changed;
       const ids = [f?.sessionId, ...(f?.conversations ?? []).map((c) => c.id)].filter((x): x is string => !!x && !live.claudeIds.includes(x));
       if (ids.length) this.rememberClaude(live, ids);
       if (f?.sessionId) this.setResumeId(live, f.sessionId);
@@ -1155,6 +1166,15 @@ export class SessionManager extends EventEmitter {
       }
     }
     return changed;
+  }
+
+  /** The last ask and reply of the session's Claude conversation; true when they changed. */
+  private async readSaid(live: Live, conversation: string): Promise<boolean> {
+    const facts = await this.transcripts.facts(conversation);
+    const said = facts.ask || facts.reply ? { ask: facts.ask, reply: facts.reply } : null;
+    if (JSON.stringify(said) === JSON.stringify(live.said)) return false;
+    live.said = said;
+    return true;
   }
 
   /**

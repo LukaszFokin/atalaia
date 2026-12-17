@@ -102,3 +102,37 @@ test('what a conversation has running: background commands until they end, subag
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('transcript lines: what you last asked and the last text Claude wrote after it', () => {
+  const facts = emptyFacts();
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 16, 12, 0, s)).toISOString();
+  scanLines(
+    line({ type: 'user', isMeta: true, timestamp: at(0), message: { content: '<local-command-caveat>nada</local-command-caveat>' } }) +
+      line({ type: 'user', timestamp: at(1), message: { content: '<command-name>/clear</command-name>' } }) +
+      line({ type: 'user', timestamp: at(2), message: { content: 'corrige o login' } }) +
+      line({ type: 'assistant', timestamp: at(3), message: { content: [{ type: 'text', text: 'Vou olhar.' }] } }) +
+      line({ type: 'assistant', timestamp: at(4), message: { content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] } }) +
+      line({ type: 'user', timestamp: at(5), message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.ts' }] } }) +
+      line({ type: 'assistant', isSidechain: true, timestamp: at(6), message: { content: [{ type: 'text', text: 'de um subagente' }] } }) +
+      line({ type: 'assistant', timestamp: at(7), message: { content: [{ type: 'text', text: 'Pronto: o login aceita e-mail com maiúscula.' }] } }),
+    facts,
+  );
+  assert.deepEqual(facts.ask, { text: 'corrige o login', at: Date.parse(at(2)) });
+  assert.deepEqual(facts.reply, { text: 'Pronto: o login aceita e-mail com maiúscula.', at: Date.parse(at(7)) });
+
+  // A new message: the old answer is not the reply to it.
+  scanLines(line({ type: 'user', timestamp: at(8), message: { content: [{ type: 'text', text: 'e o logout?' }] } }), facts);
+  assert.equal(facts.ask?.text, 'e o logout?');
+  assert.equal(facts.reply, null);
+
+  // Long answers are cut for the card.
+  scanLines(line({ type: 'assistant', timestamp: at(9), message: { content: [{ type: 'text', text: 'x'.repeat(5000) }] } }), facts);
+  // Written with spaces, as other tools do: read the same.
+  const spaced = emptyFacts();
+  scanLines(JSON.stringify({ type: 'user', message: { content: 'oi' } }, null, 1).replace(/\n/g, '') + '\n', spaced);
+  assert.equal(spaced.ask?.text, 'oi');
+
+  const cut = facts.reply as { text: string } | null; // TypeScript still thinks it is null from above
+  assert.equal(cut?.text.length, 1501);
+  assert.ok(cut?.text.endsWith('…'));
+});

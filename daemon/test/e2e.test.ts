@@ -801,7 +801,8 @@ test("a Claude session shows its running subagents and background commands, unti
   const now = new Date().toISOString();
   writeFileSync(
     file,
-    JSON.stringify({ type: 'assistant', timestamp: now, message: { content: [{ type: 'tool_use', id: 'toolu_x', name: 'Bash', input: { command: 'npm run dev', description: 'Servidor', run_in_background: true } }] } }) + '\n' +
+    JSON.stringify({ type: 'user', timestamp: now, message: { content: 'sobe o servidor' } }) + '\n' +
+      JSON.stringify({ type: 'assistant', timestamp: now, message: { content: [{ type: 'tool_use', id: 'toolu_x', name: 'Bash', input: { command: 'npm run dev', description: 'Servidor', run_in_background: true } }] } }) + '\n' +
       JSON.stringify({ type: 'user', timestamp: now, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_x', content: 'ok' }] }, toolUseResult: { backgroundTaskId: 'bdev1' } }) + '\n',
   );
   writeFileSync(join(dir, cid, 'subagents', 'agent-ax1.meta.json'), JSON.stringify({ agentType: 'Explore', description: 'Mapear rotas', requestShape: 'foreground' }));
@@ -813,6 +814,11 @@ test("a Claude session shows its running subagents and background commands, unti
       s.tasks.map((t) => [t.kind, t.label, t.detail]).sort(),
       [['agent', 'Mapear rotas', 'Explore'], ['command', 'Servidor', 'npm run dev']],
     );
+    // What you asked and, once Claude writes back, its answer: for the overview's card.
+    assert.deepEqual([s.said?.ask?.text, s.said?.reply], ['sobe o servidor', null]);
+    appendFileSync(file, JSON.stringify({ type: 'assistant', timestamp: now, message: { content: [{ type: 'text', text: 'Servidor no ar na porta 3000.' }] } }) + '\n');
+    const answered = await waitForSession(id, (s) => !!s.said?.reply, 'the reply');
+    assert.equal(answered.said?.reply?.text, 'Servidor no ar na porta 3000.');
     appendFileSync(file, JSON.stringify({ type: 'queue-operation', content: '<task-notification> <task-id>bdev1</task-id> <status>killed</status>' }) + '\n');
     const after = await waitForSession(id, (s) => s.tasks.length === 1, 'the command ended');
     assert.equal(after.tasks[0]!.label, 'Mapear rotas');

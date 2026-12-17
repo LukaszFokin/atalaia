@@ -687,7 +687,7 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
                       <span className={'pill ' + s.state}>{stateLabel(s)}</span>
                       <span className="muted time">{ago(now, s.stateSince)}</span>
                     </div>
-                    {cardText(s) && <p className="card-line mono">{cardText(s)}</p>}
+                    <AwaySummary s={s} />
                     {s.state === 'waiting' ? (
                       <QuickReply session={s} onOpen={() => onOpen(s.id)} />
                     ) : (
@@ -1560,6 +1560,85 @@ function DismissButton({ session }: { session: SessionInfo }) {
 }
 
 /** What a card shows: the question asked, or the latest line. */
+/**
+ * What a "Precisa de você" card says happened: the question on screen, or what you last asked the
+ * agent and the last thing it wrote back, then what it changed and its pull requests. Enough to decide
+ * without opening the terminal.
+ */
+function AwaySummary({ s }: { s: SessionInfo }) {
+  const [files, setFiles] = useState<{ n: number; added: number; removed: number } | null>(null);
+  const [whole, setWhole] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api.files(s.id).then(
+      (r) => {
+        if (!live) return;
+        const mine = r.files.filter((f) => !f.before);
+        setFiles({ n: mine.length, added: mine.reduce((n, f) => n + (f.added ?? 0), 0), removed: mine.reduce((n, f) => n + (f.removed ?? 0), 0) });
+      },
+      () => live && setFiles(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [s.id, s.stateSince]);
+  const reply = !s.prompt && s.said?.reply ? plainReply(s.said.reply.text) : '';
+  const long = reply.length > 320 || reply.split('\n').length > 4;
+  return (
+    <>
+      {reply ? (
+        <div className="away">
+          {s.said?.ask && (
+            <p className="away-ask" title={s.said.ask.text}>
+              <span className="muted">Você pediu:</span> {s.said.ask.text.replace(/\s+/g, ' ')}
+            </p>
+          )}
+          <p className={'away-reply' + (long && !whole ? ' clamped' : '')}>{reply}</p>
+          {long && (
+            <button className="link away-more" onClick={() => setWhole(!whole)}>
+              {whole ? 'Ver menos' : 'Ver a resposta toda'}
+            </button>
+          )}
+        </div>
+      ) : (
+        cardText(s) && <p className="card-line mono">{cardText(s)}</p>
+      )}
+      {(!!files?.n || s.pulls.length > 0) && (
+        <p className="away-facts muted">
+          {!!files?.n && (
+            <span>
+              {files.n} {files.n === 1 ? 'arquivo alterado' : 'arquivos alterados'}
+              {(files.added > 0 || files.removed > 0) && (
+                <>
+                  {' '}
+                  <span className="plus">+{files.added}</span> <span className="minus">−{files.removed}</span>
+                </>
+              )}
+            </span>
+          )}
+          {s.pulls.map((p) => (
+            <a key={p.url} className="away-pr" href={p.url} target="_blank" rel="noopener noreferrer" title={`${p.repo} · ${p.branch}\nAbre no GitHub`}>
+              <span className="pr-num">#{p.number}</span> {p.title} <span className={'pr-review ' + p.review}>{reviewLabel(p.review, true)}</span>
+            </a>
+          ))}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Claude writes Markdown; on a card, the words matter more than the marks. */
+function plainReply(md: string): string {
+  return md
+    .replace(/```[\w-]*\n?/g, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function cardText(s: SessionInfo): string {
   return s.prompt?.question || s.notice || s.lastLine;
 }

@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { AgentTask } from '../../shared/src/protocol.ts';
+import type { AgentTask, Said } from '../../shared/src/protocol.ts';
 
 export interface TranscriptFacts {
   /** Pull request links Claude recorded, https://github.com/owner/name/pull/N. */
@@ -21,10 +21,49 @@ export interface TranscriptFacts {
   ended: Set<string>;
   /** Background calls seen, by tool call id, until their task id comes back. */
   launched: Map<string, { label: string; detail: string }>;
+  /** The last thing you asked in the conversation, and the last text Claude wrote back. */
+  ask: Said | null;
+  reply: Said | null;
 }
 
 export function emptyFacts(): TranscriptFacts {
-  return { prUrls: new Set(), places: new Set(), commands: new Map(), ended: new Set(), launched: new Map() };
+  return { prUrls: new Set(), places: new Set(), commands: new Map(), ended: new Set(), launched: new Map(), ask: null, reply: null };
+}
+
+const SAID_ASSISTANT = /"type"\s*:\s*"assistant"/;
+const SAID_USER = /"type"\s*:\s*"user"/;
+const SAID_TEXT = /"type"\s*:\s*"text"/;
+
+/** How much of a message is kept: enough for a card, not a whole answer. */
+const SAID_MAX = 1500;
+
+/**
+ * Your messages and Claude's text, for "what happened while you were away". Tool results, commands
+ * (/clear), and what Claude Code adds on its own (isMeta, <local-command-…>, <task-notification>) are not
+ * something you said.
+ */
+function scanSaid(line: string, facts: TranscriptFacts): void {
+  const assistant = SAID_ASSISTANT.test(line) && SAID_TEXT.test(line);
+  const user = SAID_USER.test(line) && !line.includes('"tool_result"');
+  if (!assistant && !user) return;
+  let rec: { type?: string; isMeta?: boolean; isSidechain?: boolean; timestamp?: string; message?: { content?: unknown } };
+  try {
+    rec = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (rec.isMeta || rec.isSidechain || (rec.type !== 'assistant' && rec.type !== 'user')) return;
+  const c = rec.message?.content;
+  const parts = typeof c === 'string' ? [c] : Array.isArray(c) ? (c as { type?: string; text?: unknown }[]).filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text as string) : [];
+  const text = parts.join('\n\n').trim();
+  if (!text || (rec.type === 'user' && text.startsWith('<'))) return;
+  const at = Date.parse(rec.timestamp ?? '');
+  const said = { text: text.length > SAID_MAX ? text.slice(0, SAID_MAX).trimEnd() + '…' : text, at: Number.isFinite(at) ? at : Date.now() };
+  if (rec.type === 'user') {
+    facts.ask = said;
+    // A new question: the answer to the last one is no longer the reply to it.
+    facts.reply = null;
+  } else facts.reply = said;
 }
 
 const TASK_ID = /<task-id>([\w-]+)<\/task-id>/g;
@@ -69,6 +108,7 @@ function unescape(s: string): string {
 /** Take the facts out of some lines of a transcript (whole lines only). */
 export function scanLines(text: string, facts: TranscriptFacts): void {
   for (const line of text.split('\n')) {
+    if (!line.includes('"type":"api-request')) scanSaid(line, facts);
     if (line.includes('"pr-link"')) {
       const m = PR_URL.exec(line);
       if (m) facts.prUrls.add(m[1]!);

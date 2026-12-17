@@ -164,6 +164,16 @@ body > #root > .center-note { display: flex; flex-direction: column; justify-con
 .card-meta { min-width: 0; max-width: 50%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-line { margin: 0; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.away { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.away-ask { margin: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.away-reply { margin: 0; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.away-reply.clamped { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.away-more { align-self: flex-start; font-size: 12px; }
+.away-facts { margin: 0; font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.away-facts .plus { color: var(--done); }
+.away-facts .minus { color: var(--fail); }
+.away-pr { color: inherit; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.away-pr:hover { color: var(--text); }
 .quick { display: flex; flex-direction: column; gap: 6px; }
 .reply-input { flex: 1; min-width: 200px; }
 .time { font-size: 12px; }

@@ -27,6 +27,8 @@ export interface SessionInfo {
   conversations: Conversation[];
   /** Subagents and background commands its Claude has running now. */
   tasks: AgentTask[];
+  /** Its Claude conversation's last message from you and the last text Claude wrote after it. Null without one. */
+  said: { ask: Said | null; reply: Said | null } | null;
   /** Messages for its agent, sent one at a time each time it finishes answering. */
   queue: QueuedMessage[];
   /** What its Claude conversations used: tokens and estimated cost at API prices. Null without any. */
@@ -379,6 +381,12 @@ export interface Settings {
   keepAwake: boolean;
   /** O app do editor de código (caminho do .app). "": o primeiro instalado. */
   editor: string;
+}
+
+/** Something written in a conversation, and when (ms). */
+export interface Said {
+  text: string;
+  at: number;
 }
 
 /** A code editor installed on this Mac. */
