@@ -157,6 +157,9 @@ body > #root > .center-note { display: flex; flex-direction: column; justify-con
 .card { background: var(--bg-panel); border: 1px solid var(--line-2); border-left: 3px solid var(--line-3); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .card.waiting { border-left-color: var(--wait); }
 .card.failed { border-left-color: var(--fail); }
+.card.row-link { cursor: pointer; }
+.card.row-link:hover { background: var(--row-hover); }
+.card.row-link .card-actions, .card.row-link form { cursor: auto; }
 .card.done { border-left-color: var(--done); }
 .card.idle, .card.working { border-left-color: var(--run); }
 .card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

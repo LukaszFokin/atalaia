@@ -704,7 +704,7 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
             ) : (
               <ul className="cards">
                 {needs.map((s) => (
-                  <li key={s.id} className={'card ' + s.state}>
+                  <li key={s.id} className={'card row-link ' + s.state} onClick={(e) => rowClick(e, () => onOpen(s.id))}>
                     <div className="card-head">
                       <span className={'dot ' + s.state} aria-hidden="true" />
                       <span className="card-title">{s.name}</span>
@@ -1329,11 +1329,12 @@ function Rail({ groups, needs, overview, pullsView, pullsWaiting, onPulls, focus
 }
 
 /**
- * A click anywhere on a row opens it, except on its own controls (buttons, the inline confirm) and
+ * A click anywhere on a row or card opens it, except on or around its own controls (buttons, the
+ * reply box, the inline confirm, so a near miss doesn't navigate away) and
  * when the click ended a text selection, so copying a line from the table still works.
  */
 function rowClick(e: ReactMouseEvent, open: () => void) {
-  if ((e.target as Element).closest('button, a, input, textarea, select, .inline-ask')) return;
+  if ((e.target as Element).closest('button, a, input, textarea, select, label, form, .inline-ask, .card-actions')) return;
   if (window.getSelection()?.toString()) return;
   open();
 }
