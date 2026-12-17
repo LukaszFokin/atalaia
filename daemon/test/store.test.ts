@@ -33,3 +33,27 @@ test('sessions, unseen, recent folders, and workspace removal', () => {
   assert.deepEqual(st.workspaces(), []);
   st.close();
 });
+
+test('removed sessions: newest first, plain shells only with a conversation, gone once restored', () => {
+  const st = new Store(':memory:');
+  const base = { name: 'claude', cwd: '/x', workspaceId: null, worktree: null, worktreeRoot: null, branch: null, unseen: false };
+  st.saveSession({ ...base, id: 'a', command: 'claude', createdAt: 1 });
+  st.saveSession({ ...base, id: 'b', command: '', createdAt: 2 });
+  st.saveSession({ ...base, id: 'c', command: '', createdAt: 3 });
+  st.saveSession({ ...base, id: 'd', name: 'Servidor', command: 'npm run dev', createdAt: 4 });
+  st.saveSession({ ...base, id: 'e', command: 'claude', createdAt: 5 });
+  st.setRemoved('a', 10, { name: 'Migração do banco', autoName: true, agent: 'claude', resumeId: 'r1' });
+  st.setRemoved('b', 11, { name: 'x', autoName: true, agent: null, resumeId: null });
+  st.setRemoved('c', 12, { name: 'y', autoName: true, agent: 'claude', resumeId: 'r2' });
+  st.setRemoved('d', 13); // removed before names were kept
+  assert.deepEqual(st.removed().map((r) => r.id), ['d', 'c', 'a']);
+  assert.equal(st.removedSession('a')?.name, 'Migração do banco');
+  assert.equal(st.removedSession('a')?.resumeId, 'r1');
+  assert.equal(st.removedSession('d')?.name, 'Servidor');
+  assert.equal(st.removedSession('d')?.autoName, false);
+  assert.equal(st.removedSession('e'), undefined, 'still running');
+  st.setRestored('a', 20);
+  assert.equal(st.removedSession('a'), undefined);
+  assert.deepEqual(st.removed().map((r) => r.id), ['d', 'c']);
+  st.close();
+});

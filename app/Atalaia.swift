@@ -992,9 +992,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             std("Selecionar tudo", #selector(NSText.selectAll(_:)), "a"),
             .separator(),
             act("Buscar no terminal", "f", "{kind:'find'}", id: "find"),
-            act("Limpar terminal", "k", "{kind:'clear'}", id: "clear"),
+            act("Limpar terminal", "k", "{kind:'clear'}", mods: [.command, .shift], id: "clear"),
         ])
-        var goItems = [act("Visão geral", "0", "{kind:'goto',index:0}", id: "overview"), .separator()]
+        var goItems = [act("Visão geral", "0", "{kind:'goto',index:0}", id: "overview"), act("Buscar sessão…", "k", "{kind:'search'}", id: "search"), .separator()]
         for i in 1...9 { goItems.append(act("Sessão \(i)", "\(i)", "{kind:'goto',index:\(i)}")) }
         func arrow(_ c: Int) -> String { String(Character(UnicodeScalar(c)!)) }
         goItems += [

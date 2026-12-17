@@ -3,6 +3,13 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- **⌘K busca uma sessão**: digite partes do nome, da pasta, do comando, do branch, do workspace ou do número do PR, sem ligar para maiúscula ou acento. ↑↓ escolhem, Enter abre, ⇧Enter abre ao lado.
+- Limpar a tela e o histórico do terminal passa de ⌘K para **⇧⌘K**. Se você tinha trocado esse atalho, o seu continua valendo.
+- **⌘Enter em Nova sessão** inicia a sessão de qualquer campo, inclusive da primeira mensagem, onde Enter quebra a linha.
+- **Recuperar uma sessão removida**: a visão geral mostra em **Anteriores** as últimas sessões que você removeu, e o ⌘K acha todas elas. Recuperar abre de novo na mesma pasta, com o mesmo comando e workspace, e a conversa do Claude volta de onde parou.
+
 ## 0.9.6 — 2026-12-16
 
 - Escolha o modelo em **Nova sessão**: com Claude Code ou Codex aparece o campo Modelo (Fable, Opus, Sonnet, Haiku ou qualquer nome). "Padrão do shell" usa o que o agente já usa. **Tornar favorito** guarda o modelo de cada agente, e ele já vem escolhido nas próximas sessões. Retomar a conversa mantém o mesmo modelo.

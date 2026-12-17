@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { BranchesResponse, ModelAgent, FileChange, FileDiff, FilesResponse, FolderInfo, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
+import type { BranchesResponse, ModelAgent, FileChange, FileDiff, FilesResponse, FolderInfo, PastSession, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
 import { api, OPEN_UPDATE, useNow, useSessions, type NotifyPermission } from './api.ts';
 import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
 import { SettingsDialog, type Section } from './Settings.tsx';
 import { useSettings } from './prefs.ts';
 import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
+import { searchPast, searchSessions } from './search.ts';
 import { leaves, loadLayout, MAX_PANES, movePane, neighbour, place, rects, saveLayout, spotAt, unplace, type Dir, type Layout, type Spot } from './layout.ts';
 
 type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' } | { kind: 'pulls' } | { kind: 'usage' };
@@ -35,6 +36,7 @@ export function App() {
   const [view, setView] = useState<View>({ kind: 'overview' });
   const [layout, setLayout] = useState<Layout>(loadLayout);
   const [help, setHelp] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [settingsAt, setSettingsAt] = useState<Section | null>(null);
   const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('torre.sidebar') !== 'closed');
   useEffect(() => {
@@ -53,12 +55,15 @@ export function App() {
     setLayout((l) => place(l, id, split));
     setView({ kind: 'session' });
   };
-  const { sessions: all, workspaces, recentFolders, connection, permission, askPermission, update, setUpdate } = useSessions(open);
+  const { sessions: all, workspaces, recentFolders, past, connection, permission, askPermission, update, setUpdate } = useSessions(open);
   const now = useNow();
   /** Workspace shown in the overview; null shows every session. */
   const [filter, setFilter] = useState<string | null>(null);
   const filterWs = workspaces.find((w) => w.id === filter) ?? null;
   const sessions = filterWs ? all.filter((s) => s.workspaceId === filterWs.id) : all;
+  /** Bring back a removed session and open it (beside the focused pane, if asked and there is one). */
+  const restore = (id: string, beside = false) =>
+    api.restore(id).then((s) => open(s.id, beside && effective.kind === 'session' ? 'v' : null));
 
   const byId = new Map(all.map((s) => [s.id, s]));
   const paneIds = leaves(layout.root);
@@ -179,6 +184,11 @@ export function App() {
         return true;
       }
       case 'zoom':
+        // Em Nova sessão, ⌘Enter inicia: no app o menu Maximizar pega a tecla antes do formulário.
+        if (effective.kind === 'new') {
+          document.querySelector<HTMLFormElement>('form.launcher')?.requestSubmit();
+          return true;
+        }
         if (!inSession) return false;
         if (paneIds.length > 1) setZoomed((z) => (z ? null : layout.focus));
         return true;
@@ -196,6 +206,10 @@ export function App() {
         return true;
       case 'new':
         setView({ kind: 'new' });
+        return true;
+      case 'search':
+        setHelp(false);
+        setSearching((on) => !on);
         return true;
       case 'clear':
       case 'find':
@@ -407,6 +421,9 @@ export function App() {
             workspaces={workspaces}
             filter={filterWs}
             setFilter={setFilter}
+            past={filterWs ? past.filter((p) => p.workspaceId === filterWs.id) : past}
+            onRestore={(id) => restore(id)}
+            onSearch={() => setSearching(true)}
           />
         )}
         {effective.kind === 'pulls' && <PullsView sessions={all} workspaces={workspaces} now={now} onOpen={open} />}
@@ -439,6 +456,21 @@ export function App() {
           />
         )}
       </main>
+      {searching && (
+        <SessionSearch
+          sessions={order}
+          past={past}
+          workspaces={workspaces}
+          onRestore={(id, beside) =>
+            restore(id, beside).then(() => setSearching(false))
+          }
+          onClose={() => setSearching(false)}
+          onOpen={(id, beside) => {
+            setSearching(false);
+            open(id, beside && effective.kind === 'session' ? 'v' : null);
+          }}
+        />
+      )}
       {help && (
         <Shortcuts
           onClose={() => setHelp(false)}
@@ -559,14 +591,22 @@ interface OverviewProps {
   workspaces: Workspace[];
   filter: Workspace | null;
   setFilter: (id: string | null) => void;
+  /** Sessions you removed, newest first (of the workspace shown). */
+  past: PastSession[];
+  onRestore: (id: string) => Promise<void>;
+  onSearch: () => void;
 }
 
-function Overview({ sessions, now, onOpen, onNew, permission, askPermission, workspaces, filter, setFilter }: OverviewProps) {
+/** How many removed sessions the overview lists; ⌘K finds the rest. */
+const PAST_SHOWN = 5;
+
+function Overview({ sessions, now, onOpen, onNew, permission, askPermission, workspaces, filter, setFilter, past, onRestore, onSearch }: OverviewProps) {
   // Most urgent first: asking for you, then failures, then the rest; newest change first within each.
   const rank = (s: SessionInfo) => (s.state === 'waiting' ? 0 : s.state === 'failed' ? 1 : 2);
   const needs = sessions.filter(needsYou).sort((a, b) => rank(a) - rank(b) || b.stateSince - a.stateSince);
   const rest = sessions.filter((s) => !needsYou(s));
   const wsOf = (s: SessionInfo) => workspaces.find((w) => w.id === s.workspaceId) ?? null;
+  const pastSection = past.length > 0 && <PastSection past={past} now={now} workspaces={filter ? [] : workspaces} onRestore={onRestore} onSearch={onSearch} />;
 
   return (
     <div className="overview">
@@ -674,9 +714,64 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
             .map((g) => (
               <WorkspaceSection key={g.ws?.id ?? 'none'} ws={g.ws} label={workspaces.length ? 'Sem workspace' : 'Sessões'} items={g.items} now={now} onOpen={onOpen} />
             ))}
+          {pastSection}
         </div>
       )}
+      {sessions.length === 0 && past.length > 0 && <div className="past-alone">{pastSection}</div>}
     </div>
+  );
+}
+
+/** The sessions you removed last, to bring one back: its folder, command and Claude conversation. */
+function PastSection({ past, now, workspaces, onRestore, onSearch }: {
+  past: PastSession[];
+  now: number;
+  workspaces: Workspace[];
+  onRestore: (id: string) => Promise<void>;
+  onSearch: () => void;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const wsById = new Map(workspaces.map((w) => [w.id, w]));
+  const restore = (id: string) => {
+    setBusy(id);
+    onRestore(id).catch((err: Error) => {
+      setBusy(null);
+      toast(err.message, 'error');
+    });
+  };
+  return (
+    <section className="past" aria-labelledby="sec-past">
+      <h2 id="sec-past" className="section-title">
+        Anteriores <span className="count">{past.length}</span>
+        <span className="spacer" />
+        {past.length > PAST_SHOWN && (
+          <button className="link" onClick={onSearch} title="⌘K">
+            Buscar entre todas
+          </button>
+        )}
+      </h2>
+      <ul className="past-list">
+        {past.slice(0, PAST_SHOWN).map((p) => {
+          const ws = p.workspaceId ? wsById.get(p.workspaceId) : undefined;
+          return (
+            <li key={p.id} className="past-row">
+              <span className="past-name">{p.name}</span>
+              {ws && <WsTag ws={ws} />}
+              <span className="muted past-where">{pastWhere(p)}</span>
+              <span className="muted time">removida {ago(now, p.removedAt)}</span>
+              <button
+                className="btn"
+                disabled={busy !== null}
+                onClick={() => restore(p.id)}
+                title={p.resumable ? 'Abre de novo na mesma pasta, com a conversa do Claude de onde parou (claude --resume)' : 'Abre de novo na mesma pasta, com o mesmo comando'}
+              >
+                {busy === p.id ? 'Recuperando…' : 'Recuperar'}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -1911,6 +2006,152 @@ function CloseTerminal({ session, onScreen, onHide, onClose }: {
   );
 }
 
+/** Busca de sessão (⌘K): as abertas e as que você removeu. Enter abre, ou recupera uma anterior. */
+function SessionSearch({ sessions, past, workspaces, onOpen, onRestore, onClose }: {
+  sessions: SessionInfo[];
+  past: PastSession[];
+  workspaces: Workspace[];
+  onOpen: (id: string, beside: boolean) => void;
+  onRestore: (id: string, beside: boolean) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [at, setAt] = useState(0);
+  /** The past session being brought back, and why it could not be. */
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const now = useNow();
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const opened = useRef(false);
+  const live = searchSessions(sessions, workspaces, query);
+  const old = searchPast(past, workspaces, query);
+  const hits: ({ past: false; s: SessionInfo } | { past: true; p: PastSession })[] = [
+    ...live.map((s) => ({ past: false as const, s })),
+    ...old.map((p) => ({ past: true as const, p })),
+  ];
+  const hitId = (h: (typeof hits)[number]) => (h.past ? `past-${h.p.id}` : `hit-${h.s.id}`);
+  const pick = Math.min(at, Math.max(0, hits.length - 1));
+  const wsById = new Map(workspaces.map((w) => [w.id, w]));
+  const choose = (h: (typeof hits)[number], beside: boolean) => {
+    if (restoring) return;
+    opened.current = true;
+    if (!h.past) return onOpen(h.s.id, beside);
+    setError('');
+    setRestoring(h.p.id);
+    onRestore(h.p.id, beside).catch((err: Error) => {
+      opened.current = false;
+      setRestoring(null);
+      setError(err.message);
+    });
+  };
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    input.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      close.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      // Abriu uma sessão: o terminal dela pega o teclado (depois de a tela trocar). Senão, volta para onde estava.
+      if (opened.current) requestAnimationFrame(() => termCommand('focus'));
+      else if (before?.isConnected) before.focus();
+    };
+  }, []);
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [pick, query]);
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (hits.length) setAt((pick + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length);
+    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      const h = hits[pick];
+      if (h) choose(h, e.shiftKey);
+    }
+  };
+  return (
+    <div className="overlay search-overlay" onMouseDown={onClose}>
+      <div className="session-search" role="dialog" aria-modal="true" aria-label="Buscar sessão" onMouseDown={(e) => e.stopPropagation()}>
+        <input
+          ref={input}
+          className="input search-input"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="search-hits"
+          aria-activedescendant={hits[pick] ? hitId(hits[pick]!) : undefined}
+          aria-label="Buscar sessão"
+          placeholder="Buscar sessão por nome, pasta, branch ou workspace"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setAt(0);
+            setError('');
+          }}
+          onKeyDown={onKeyDown}
+          spellCheck={false}
+          autoComplete="off"
+        />
+        {error && <p className="error search-error" role="alert">{error}</p>}
+        {hits.length ? (
+          <ul ref={list} id="search-hits" className="search-hits" role="listbox" aria-label="Sessões">
+            {hits.map((h, i) => {
+              const ws = h.past ? (h.p.workspaceId ? wsById.get(h.p.workspaceId) : undefined) : h.s.workspaceId ? wsById.get(h.s.workspaceId) : undefined;
+              const first = h.past && i === live.length;
+              return (
+                <Fragment key={hitId(h)}>
+                  {first && (
+                    <li role="presentation" className="search-group muted">
+                      Anteriores
+                    </li>
+                  )}
+                  <li
+                    id={hitId(h)}
+                    role="option"
+                    aria-selected={i === pick}
+                    className={'search-hit' + (i === pick ? ' on' : '') + (h.past ? ' past' : '')}
+                    onMouseMove={() => i !== pick && setAt(i)}
+                    onClick={(e) => choose(h, e.shiftKey)}
+                  >
+                    {h.past ? (
+                      <>
+                        <span className="kind-past" aria-hidden="true">↺</span>
+                        <span className="search-name">{h.p.name}</span>
+                        <span className="search-where muted">{pastWhere(h.p)}</span>
+                        {ws && <WsTag ws={ws} />}
+                        <span className="search-state muted">
+                          {restoring === h.p.id ? 'Recuperando…' : `Removida ${ago(now, h.p.removedAt)}`}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <KindMark s={h.s} />
+                        <span className="search-name">{h.s.name}</span>
+                        <span className="search-where muted">{where(h.s)}</span>
+                        {ws && <WsTag ws={ws} />}
+                        <span className="search-state muted">{h.s.kind === 'shell' ? '' : stateLabel(h.s)}</span>
+                      </>
+                    )}
+                  </li>
+                </Fragment>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="search-empty muted">{sessions.length || past.length ? 'Nenhuma sessão com esses termos.' : 'Nenhuma sessão ainda.'}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** The list of shortcuts (⌥/). */
 function Shortcuts({ onClose, onChange }: { onClose: () => void; onChange: () => void }) {
   const prefs = useSettings();
@@ -1942,7 +2183,7 @@ function Shortcuts({ onClose, onChange }: { onClose: () => void; onChange: () =>
         </div>
         <dl>
           {shortcuts(prefs.keys).map(([k, what]) => (
-            <div key={k} className="shortcut">
+            <div key={k + what} className="shortcut">
               <dt><kbd>{k}</kbd></dt>
               <dd>{what}</dd>
             </div>
@@ -2426,6 +2667,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setError('');
     setBusy(true);
     try {
@@ -2457,7 +2699,17 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
       <header className="toolbar">
         <h1>Nova sessão</h1>
       </header>
-      <form className="launcher" onSubmit={submit}>
+      <form
+        className="launcher"
+        onSubmit={submit}
+        onKeyDown={(e) => {
+          // ⌘Enter inicia de qualquer campo, inclusive da mensagem (onde Enter quebra a linha).
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            e.currentTarget.requestSubmit();
+          }
+        }}
+      >
         <div className="form">
           <div className="field">
             <span className="label">O que rodar</span>
@@ -2587,7 +2839,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
           {error && <p className="error" role="alert">{error}</p>}
           <div className="actions">
             <button type="button" className="btn" onClick={onCancel}>Cancelar</button>
-            <button type="submit" className="btn primary" disabled={busy}>{busy ? 'Iniciando…' : 'Iniciar sessão'}</button>
+            <button type="submit" className="btn primary" disabled={busy} title="⌘Enter">{busy ? 'Iniciando…' : 'Iniciar sessão'}</button>
           </div>
         </div>
 
@@ -2642,6 +2894,11 @@ function stateLabel(s: SessionInfo): string {
 function programLabel(s: SessionInfo): string {
   if (s.agent) return AGENT_NAMES[s.agent] ?? s.agent;
   return s.command || 'Terminal';
+}
+
+function pastWhere(p: PastSession): string {
+  const program = p.agent ? AGENT_NAMES[p.agent] ?? p.agent : p.command || 'Terminal';
+  return `${program}, ${p.branch ? `⎇ ${p.branch}` : shortPath(p.cwd)}`;
 }
 
 function where(s: SessionInfo): string {

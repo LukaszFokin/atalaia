@@ -13,6 +13,7 @@ import type {
   FilesResponse,
   FolderInfo,
   Notice,
+  PastSession,
   ReplyRequest,
   UpdateSessionRequest,
   SessionInfo,
@@ -61,6 +62,8 @@ export const api = {
   usage: () => call<UsageReport>('GET', '/api/usage'),
   /** Start Claude again in an ended session, in its conversation. */
   dismiss: (id: string) => call<{ session: SessionInfo }>('POST', `/api/sessions/${id}/dismiss`).then((r) => r.session),
+  /** Bring back a removed session as a new one (its Claude conversation reopened, if it had one). */
+  restore: (id: string) => call<{ session: SessionInfo }>('POST', `/api/sessions/${id}/restore`).then((r) => r.session),
   resume: (id: string) => call<{ session: SessionInfo }>('POST', `/api/sessions/${id}/resume`).then((r) => r.session),
   reply: (id: string, req: ReplyRequest) => call<void>('POST', `/api/sessions/${id}/reply`, req),
   logout: () => call<void>('POST', '/api/logout'),
@@ -117,6 +120,8 @@ export function useSessions(onOpen: (id: string) => void): {
   sessions: SessionInfo[];
   workspaces: Workspace[];
   recentFolders: string[];
+  /** Sessions you removed, newest first. */
+  past: PastSession[];
   connection: Connection;
   permission: NotifyPermission;
   askPermission: () => void;
@@ -126,6 +131,7 @@ export function useSessions(onOpen: (id: string) => void): {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [recentFolders, setRecentFolders] = useState<string[]>([]);
+  const [past, setPast] = useState<PastSession[]>([]);
   /** Whether a newer release exists, as the daemon last found (pushed when it changes). */
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [connection, setConnection] = useState<Connection>('connecting');
@@ -199,6 +205,7 @@ export function useSessions(onOpen: (id: string) => void): {
           setWorkspaces(msg.workspaces);
           setRecentFolders(msg.recentFolders);
         }
+        else if (msg.t === 'past') setPast(msg.sessions);
         else if (msg.t === 'notify') show(msg);
         else if (msg.t === 'update') setUpdate(msg.update);
         else if (msg.t === 'settings') setSettings(msg.settings);
@@ -219,5 +226,5 @@ export function useSessions(onOpen: (id: string) => void): {
     };
   }, []);
 
-  return { sessions, workspaces, recentFolders, connection, permission, askPermission, update, setUpdate };
+  return { sessions, workspaces, recentFolders, past, connection, permission, askPermission, update, setUpdate };
 }

@@ -2,6 +2,23 @@ import { chmodSync, existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import type { TimelineEvent, Workspace, QueuedMessage } from '../../shared/src/protocol.ts';
 
+/** A session you removed, as it was when it went: what "Anteriores" lists and can bring back. */
+export interface RemovedRecord {
+  id: string;
+  name: string;
+  autoName: boolean;
+  cwd: string;
+  command: string;
+  agent: string | null;
+  createdAt: number;
+  removedAt: number;
+  workspaceId: string | null;
+  worktree: string | null;
+  worktreeRoot: string | null;
+  branch: string | null;
+  resumeId: string | null;
+}
+
 /**
  * What Torre remembers between runs, in SQLite (~/.torre/torre.db, readable only by you).
  * Terminal contents are never stored: only session facts, states and the questions asked.
@@ -53,6 +70,10 @@ export class Store {
     // Added in 0.8.4: the order you dragged the sessions into.
     const cols = this.db.prepare('PRAGMA table_info(sessions)').all() as { name: string }[];
     if (!cols.some((c) => c.name === 'position')) this.db.exec('ALTER TABLE sessions ADD COLUMN position REAL');
+    // Added for "Anteriores": how a session was when removed, and whether it was brought back.
+    for (const [col, type] of [['last_name', 'TEXT'], ['auto_name', 'INTEGER'], ['agent', 'TEXT'], ['resume_id', 'TEXT'], ['restored_at', 'INTEGER']]) {
+      if (!cols.some((c) => c.name === col)) this.db.exec(`ALTER TABLE sessions ADD COLUMN ${col} ${type}`);
+    }
   }
 
   /** How a session's folder was at its start (see changes.ts), as JSON. */
@@ -155,9 +176,29 @@ export class Store {
     this.db.prepare('UPDATE sessions SET ended_at = ?, exit_code = ? WHERE id = ?').run(at, code, id);
   }
 
-  setRemoved(id: string, at: number): void {
-    this.db.prepare('UPDATE sessions SET removed_at = ? WHERE id = ?').run(at, id);
+  /** It went: keeps the name it showed, its agent and its Claude conversation, to bring it back later. */
+  setRemoved(id: string, at: number, last: { name: string; autoName: boolean; agent: string | null; resumeId: string | null } | null = null): void {
+    this.db
+      .prepare('UPDATE sessions SET removed_at = ?, last_name = ?, auto_name = ?, agent = ?, resume_id = ? WHERE id = ?')
+      .run(at, last?.name ?? null, last ? (last.autoName ? 1 : 0) : null, last?.agent ?? null, last?.resumeId ?? null, id);
     this.db.prepare('DELETE FROM queued WHERE session_id = ?').run(id);
+  }
+
+  /**
+   * Sessions you removed and did not bring back, newest first. Plain shells are left out (nothing to
+   * bring back), unless an agent conversation ran in them.
+   */
+  removed(limit = 50): RemovedRecord[] {
+    return (this.db.prepare(`${REMOVED} ORDER BY removed_at DESC LIMIT ?`).all(limit) as unknown as RemovedRow[]).map(removedRecord);
+  }
+
+  removedSession(id: string): RemovedRecord | undefined {
+    const row = this.db.prepare(`${REMOVED} AND id = ?`).get(id) as RemovedRow | undefined;
+    return row ? removedRecord(row) : undefined;
+  }
+
+  setRestored(id: string, at: number): void {
+    this.db.prepare('UPDATE sessions SET restored_at = ? WHERE id = ?').run(at, id);
   }
 
   /** Messages waiting to go to a session's agent, oldest first. */
@@ -196,4 +237,16 @@ export class Store {
   events(sessionId: string): TimelineEvent[] {
     return this.db.prepare('SELECT at, kind, text FROM events WHERE session_id = ? ORDER BY id').all(sessionId) as unknown as TimelineEvent[];
   }
+}
+
+const REMOVED = `SELECT id, COALESCE(last_name, name) AS name, auto_name AS autoName, cwd, command, agent,
+  created_at AS createdAt, removed_at AS removedAt, workspace_id AS workspaceId, worktree, worktree_root AS worktreeRoot,
+  branch, resume_id AS resumeId FROM sessions
+  WHERE removed_at IS NOT NULL AND restored_at IS NULL AND (command != '' OR resume_id IS NOT NULL)`;
+
+type RemovedRow = Omit<RemovedRecord, 'autoName'> & { autoName: number | null };
+
+function removedRecord(r: RemovedRow): RemovedRecord {
+  // Removed before names were kept: it showed the name it was saved with, which you may have given.
+  return { ...r, autoName: r.autoName === 1 };
 }

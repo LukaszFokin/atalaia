@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { PastSession, SessionInfo, Workspace } from '../../shared/src/protocol.ts';
+import { searchPast, searchSessions } from '../src/search.ts';
+
+const session = (id: string, over: Partial<SessionInfo> = {}) =>
+  ({ id, name: id, agent: null, command: '', cwd: '/Users/eu/x', folder: '/Users/eu/x', worktree: null, workspaceId: null, pulls: [], ...over }) as SessionInfo;
+
+const ws: Workspace[] = [{ id: 'w1', name: 'Pagamentos', root: '/Users/eu/pay', color: '#000', createdAt: 0 }];
+const list = [
+  session('a', { name: 'Retry do webhook', agent: 'claude', command: 'claude', cwd: '/Users/eu/api' }),
+  session('b', { name: 'Servidor', command: 'npm run dev', workspaceId: 'w1' }),
+  session('c', { name: 'Revisão', worktree: { path: '/tmp/w', branch: 'fix/login' }, pulls: [{ number: 42, title: 'Conserta o login', branch: 'fix/login' } as SessionInfo['pulls'][number]] }),
+  session('d', { name: 'Webhook antigo' }),
+];
+const ids = (q: string) => searchSessions(list, ws, q).map((s) => s.id);
+
+test('sem termos, todas na ordem recebida', () => {
+  assert.deepEqual(ids('  '), ['a', 'b', 'c', 'd']);
+});
+
+test('cada termo precisa aparecer em algum lugar, sem ligar para maiúscula ou acento', () => {
+  assert.deepEqual(ids('revisao'), ['c']);
+  assert.deepEqual(ids('WEBHOOK retry'), ['a']);
+  assert.deepEqual(ids('pagamentos'), ['b']); // workspace
+  assert.deepEqual(ids('npm dev'), ['b']); // comando
+  assert.deepEqual(ids('fix/login'), ['c']); // branch
+  assert.deepEqual(ids('#42'), ['c']); // pull request
+  assert.deepEqual(ids('api claude'), ['a']); // pasta e agente
+  assert.deepEqual(ids('nada disso'), []);
+});
+
+test('quem começa com o termo vem antes, depois quem tem no nome, depois o resto', () => {
+  assert.deepEqual(ids('webhook'), ['d', 'a']);
+  assert.deepEqual(ids('eu'), ['a', 'b', 'c', 'd']); // só na pasta: mantém a ordem
+});
+
+const past = (id: string, over: Partial<PastSession> = {}): PastSession => ({
+  id, name: id, cwd: '/Users/eu/x', command: '', agent: null, workspaceId: null, branch: null, createdAt: 0, removedAt: 0, resumable: false, ...over,
+});
+
+test('sessões anteriores: mesmos campos e mesma ordem', () => {
+  const old = [
+    past('p1', { name: 'Migração do banco', agent: 'claude', command: 'claude', resumable: true }),
+    past('p2', { name: 'Build', command: 'npm run build', workspaceId: 'w1', branch: 'feat/migracao' }),
+  ];
+  const pids = (q: string) => searchPast(old, ws, q).map((p) => p.id);
+  assert.deepEqual(pids(''), ['p1', 'p2']);
+  assert.deepEqual(pids('migracao'), ['p1', 'p2']); // nome antes de branch
+  assert.deepEqual(pids('pagamentos build'), ['p2']);
+  assert.deepEqual(pids('claude'), ['p1']);
+});

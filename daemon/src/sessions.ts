@@ -4,7 +4,7 @@ import { existsSync, statSync } from 'node:fs';
 import { realpath, rm, stat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, relative, resolve } from 'node:path';
-import type { AgentTask, Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, UsageReport, Workspace, BranchesResponse, QueuedMessage, PlanStatus, Settings } from '../../shared/src/protocol.ts';
+import type { AgentTask, Conversation, PullInfo, PullsStatus, CreateSessionRequest, UpdateSessionRequest, UpdateWorkspaceRequest, FileDiff, FilesResponse, Notice, PastSession, ReplyRequest, SessionInfo, TermServerMessage, TimelineEvent, UsageReport, Workspace, BranchesResponse, QueuedMessage, PlanStatus, Settings } from '../../shared/src/protocol.ts';
 import { MODEL_NAME } from '../../shared/src/protocol.ts';
 import { Changes, fallbackBaseline, takeBaseline, type Baseline, type Media } from './changes.ts';
 import { addWorktree, branches, CheckedOutError, GitError, removeWorktree, repoInfo, slug } from './git.ts';
@@ -117,6 +117,9 @@ export function agentTitle(raw: string, agent: string): string | null {
 }
 
 const SEP = '\u001f';
+const UUID = /^[0-9a-f-]{36}$/i;
+/** Flags with which a claude command already picks its conversation. */
+const RESUME_FLAGS = /(^|\s)(--resume|-r|--continue|-c|--session-id)(\s|=|$)/;
 const INPUT_CHUNK = 512;
 
 /**
@@ -415,7 +418,14 @@ export class SessionManager extends EventEmitter {
     return this.sessions.has(id);
   }
 
-  async create(req: CreateSessionRequest): Promise<SessionInfo> {
+  /**
+   * `restore` is for bringing back a removed session (see restore): the Claude conversation to reopen,
+   * and the worktree it ran in, which already exists.
+   */
+  async create(
+    req: CreateSessionRequest,
+    restore: { resumeId: string | null; worktree: { path: string; root: string; branch: string } | null } | null = null,
+  ): Promise<SessionInfo> {
     const beside = req.beside ? this.sessions.get(req.beside) : undefined;
     if (req.beside && !beside) throw new UserError('Sessão não existe');
     let cwd = expandHome((beside ? await this.currentFolder(beside) : req.cwd ?? '').trim() || '~');
@@ -429,7 +439,8 @@ export class SessionManager extends EventEmitter {
     const wantedWs = beside && req.workspaceId === undefined ? beside.meta.workspaceId : req.workspaceId;
     const workspaceId = wantedWs && this.workspaces().some((w) => w.id === wantedWs) ? wantedWs : null;
     const meta: Live['meta'] = { workspaceId, worktree: null, worktreeRoot: null, branch: null };
-    if (req.worktree) {
+    if (restore?.worktree) Object.assign(meta, { worktree: restore.worktree.path, worktreeRoot: restore.worktree.root, branch: restore.worktree.branch });
+    else if (req.worktree) {
       const repo = await repoInfo(cwd);
       if (!repo) throw new UserError('Essa pasta não é um repositório git; não dá pra isolar em worktree.');
       if (!this.worktreesDir) throw new UserError('Worktrees não configuradas');
@@ -449,7 +460,10 @@ export class SessionManager extends EventEmitter {
     }
     const message = (req.message ?? '').trim();
     const agent = /^\s*(claude|codex)(\s|$)/.test(command);
-    const full = command && message && agent ? `${command} ${shellQuote(message)}` : command;
+    const resumeId = restore?.resumeId ?? null;
+    // Brought back with its conversation: the same command (its model, its flags), or claude for one run in a shell.
+    const base = resumeId ? `${agentOf(command) === 'claude' && !RESUME_FLAGS.test(command) ? command : 'claude'} --resume ${resumeId}` : command;
+    const full = base && message && agent ? `${base} ${shellQuote(message)}` : base;
     const shell = this.tmuxOpts.env.SHELL || '/bin/zsh';
     const run = full ? [shell, '-l', '-i', '-c', commandToRun(full, this.claudeSettings)] : [shell, '-l', '-i'];
     const createdAt = Date.now();
@@ -471,13 +485,15 @@ export class SessionManager extends EventEmitter {
     const live = this.track({ id, name, cwd, folder: cwd, command, createdAt, status: 'running', exitCode: null });
     live.meta = meta;
     live.autoName = autoName;
+    if (resumeId) this.setResumeId(live, resumeId);
     if (baseline) {
       live.changes = new Changes(baseline);
       this.store?.saveBaseline(id, baseline);
     }
     this.store?.saveSession({ id, name, cwd, command, createdAt, ...meta, unseen: false });
     this.store?.addEvent(id, createdAt, 'created', meta.worktree ? `${command || 'shell'} (worktree ${meta.branch})` : command || 'shell');
-    if (full !== command) this.store?.addEvent(id, createdAt, 'message', 'Primeira mensagem enviada');
+    if (resumeId) this.store?.addEvent(id, createdAt, 'message', 'Conversa do Claude retomada');
+    if (message && full !== base) this.store?.addEvent(id, createdAt, 'message', 'Primeira mensagem enviada');
     await this.refreshPane(live);
     this.emit('changed');
     if (meta.worktree) this.emit('workspaces'); // recent folders
@@ -496,7 +512,8 @@ export class SessionManager extends EventEmitter {
     await tmux(this.tmuxOpts, ['kill-session', '-t', '=' + id]).catch(() => {});
     for (const sub of live.subs.keys()) sub.sendMessage({ t: 'exited', code: live.info.exitCode });
     this.store?.addEvent(id, Date.now(), 'removed');
-    this.store?.setRemoved(id, Date.now());
+    const resumeId = live.resumeId && UUID.test(live.resumeId) ? live.resumeId : null;
+    this.store?.setRemoved(id, Date.now(), { name: live.info.name, autoName: live.autoName, agent: live.agent ?? agentOf(live.info.command), resumeId });
     if (live.changes) await live.changes.discard();
     else {
       const b = this.store?.baseline<Baseline>(id);
@@ -504,6 +521,7 @@ export class SessionManager extends EventEmitter {
     }
     this.store?.removeBaseline(id);
     this.emit('changed');
+    this.emit('past');
     let worktreeKept: string | null = null;
     if (opts.removeWorktree && live.meta.worktree && live.meta.worktreeRoot) {
       await removeWorktree(live.meta.worktreeRoot, live.meta.worktree).catch((err: Error) => {
@@ -1155,6 +1173,42 @@ export class SessionManager extends EventEmitter {
     return this.view(live);
   }
 
+  /** Sessions you removed whose folder is still there, newest first. */
+  past(): PastSession[] {
+    return (this.store?.removed() ?? [])
+      .filter((r) => existsSync(r.cwd))
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        cwd: r.cwd,
+        command: r.command,
+        agent: r.agent ?? agentOf(r.command),
+        workspaceId: r.workspaceId,
+        branch: r.worktree ? r.branch : null,
+        createdAt: r.createdAt,
+        removedAt: r.removedAt,
+        resumable: !!r.resumeId,
+      }));
+  }
+
+  /**
+   * Bring back a removed session as a new one: same folder, command, workspace and name (or following
+   * the agent's title again, if it did), and its Claude conversation reopened where it stopped.
+   */
+  async restore(id: string): Promise<SessionInfo> {
+    const r = this.store?.removedSession(id);
+    if (!r) throw new UserError('Essa sessão não está entre as anteriores');
+    if (!existsSync(r.cwd)) throw new UserError(`A pasta da sessão não existe mais: ${tildePath(r.cwd)}`);
+    const worktree = r.worktree && r.worktreeRoot && r.branch && existsSync(r.worktree) ? { path: r.worktree, root: r.worktreeRoot, branch: r.branch } : null;
+    const session = await this.create(
+      { name: r.autoName ? '' : r.name, cwd: r.cwd, command: r.command, workspaceId: r.workspaceId },
+      { resumeId: r.resumeId, worktree },
+    );
+    this.store?.setRestored(id, Date.now());
+    this.emit('past');
+    return session;
+  }
+
   /**
    * Start Claude again in an ended session, in the conversation it had (claude --resume), in the same
    * pane: the session keeps its name, workspace, place in the list and history.
@@ -1164,9 +1218,9 @@ export class SessionManager extends EventEmitter {
     if (!live) throw new UserError('Sessão não existe');
     if (live.info.status !== 'exited') throw new UserError('A sessão ainda está rodando');
     const conv = live.resumeId;
-    if (!conv || !/^[0-9a-f-]{36}$/i.test(conv)) throw new UserError('Não há conversa do Claude para retomar nesta sessão');
+    if (!conv || !UUID.test(conv)) throw new UserError('Não há conversa do Claude para retomar nesta sessão');
     // The same command (its model, its flags), unless it already picked a conversation.
-    const own = agentOf(live.info.command) === 'claude' && !/(^|\s)(--resume|-r|--continue|-c|--session-id)(\s|=|$)/.test(live.info.command);
+    const own = agentOf(live.info.command) === 'claude' && !RESUME_FLAGS.test(live.info.command);
     const full = `${own ? live.info.command : 'claude'} --resume ${conv}`;
     const st = await stat(live.info.folder).catch(() => null);
     const cwd = st?.isDirectory() ? live.info.folder : live.info.cwd;

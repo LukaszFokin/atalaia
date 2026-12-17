@@ -127,6 +127,7 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       const body = (await readJson(req)) as CreateSessionRequest;
       return sendJson(res, 201, { session: await sessions.create(body) });
     }
+    if (url.pathname === '/api/sessions/past' && req.method === 'GET') return sendJson(res, 200, { sessions: sessions.past() });
     if (url.pathname === '/api/sessions/order' && req.method === 'POST') {
       sessions.reorder(((await readJson(req)) as ReorderSessionsRequest).ids);
       res.writeHead(204).end();
@@ -142,6 +143,8 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     if (dm && req.method === 'POST') return sendJson(res, 200, { session: sessions.dismiss(dm[1]!) });
     const rs = /^\/api\/sessions\/([a-z0-9]+)\/resume$/.exec(url.pathname);
     if (rs && req.method === 'POST') return sendJson(res, 200, { session: await sessions.resume(rs[1]!) });
+    const rt = /^\/api\/sessions\/([a-z0-9]+)\/restore$/.exec(url.pathname);
+    if (rt && req.method === 'POST') return sendJson(res, 201, { session: await sessions.restore(rt[1]!) });
     const tl = /^\/api\/sessions\/([a-z0-9]+)\/timeline$/.exec(url.pathname);
     if (tl && req.method === 'GET') return sendJson(res, 200, { events: sessions.timeline(tl[1]!) });
     const fl = /^\/api\/sessions\/([a-z0-9]+)\/files$/.exec(url.pathname);
@@ -286,6 +289,9 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     const pushWorkspaces = () => send({ t: 'workspaces', workspaces: sessions.workspaces(), recentFolders: sessions.recentFolders() });
     pushWorkspaces();
     sessions.on('workspaces', pushWorkspaces);
+    const pushPast = () => send({ t: 'past', sessions: sessions.past() });
+    pushPast();
+    sessions.on('past', pushPast);
     const show = (n: Notice) => send({ t: 'notify', ...n });
     push();
     sessions.on('changed', push);
@@ -316,6 +322,7 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     ws.on('close', () => {
       sessions.off('changed', push);
       sessions.off('workspaces', pushWorkspaces);
+      sessions.off('past', pushPast);
       updates?.off('changed', pushUpdate);
       settings?.off('changed', pushSettings);
       sessions.off('plan', pushPlan);
