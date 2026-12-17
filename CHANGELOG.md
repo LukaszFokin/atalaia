@@ -12,6 +12,7 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 - **Clique direito numa sessão da barra lateral** move ela para outro projeto.
 - **Atalhos novos**: ⌘\\ esconde e mostra a barra lateral (⌘B continua); ⌘⇧N começa uma sessão na hora, com o último programa escolhido no lançador; no app, ⌘⇧+ e ⌘⇧- mudam o zoom de tudo e ⌘⇧0 volta a 100%.
 - A última linha do terminal não fica mais cortada embaixo da janela quando a fonte demora a carregar.
+- **Tema escuro mais fosco**: fundo grafite em vez de quase preto, texto menos branco e cores menos saturadas. O terminal ganhou uma paleta própria, mais suave, no lugar do branco puro e do vermelho e verde fortes. O tema claro não muda.
 
 ## 0.11.0 — 2026-12-17
 
