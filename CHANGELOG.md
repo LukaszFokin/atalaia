@@ -8,6 +8,7 @@ Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run relea
 - **⌘K mostra quem precisa de você**: as sessões esperando você, que terminaram ou falharam aparecem com o aviso colorido e há quanto tempo. Com a busca vazia, elas vêm primeiro, então ⌘K e Enter levam direto à mais urgente.
 - **Abrir no editor**: o botão Editor, na sessão, abre a pasta dela no seu editor de código. No diff, Abrir no editor vai direto à primeira mudança, e clicar no número de uma linha abre nela. Escolha o editor em Configurações › Mac (VS Code, Cursor, Zed, Sublime Text e outros que estiverem instalados).
 - **Enquanto você estava fora**: o card de uma sessão do Claude em "Precisa de você" mostra o que você pediu e o que ele respondeu, quantos arquivos alterou e os PRs dela, para decidir sem abrir o terminal.
+- **Review das mudanças**: no diff de uma sessão de agente, clique no + de uma linha para comentar (⇧ clique estende o trecho). Os comentários ficam pendentes, como num review do GitHub, e **Enviar review** manda todos ao agente numa mensagem só, com o arquivo, a linha e um comentário geral. Se ele estiver ocupado, a mensagem espera na Fila.
 
 ## 0.9.7 — 2026-12-16
 

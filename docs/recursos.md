@@ -52,6 +52,8 @@ Tudo o que o Atalaia faz, em detalhe. Para começar, veja o [README](../README.m
 
 - Abrir no editor: o botão **Editor**, na sessão, abre a pasta dela (a raiz do repositório, ou a pasta onde começou) no seu editor de código. No diff de um arquivo alterado, **Abrir no editor** abre o arquivo na primeira mudança, e clicar no número de uma linha abre nela. O Atalaia acha os editores pelos apps instalados em Aplicativos (VS Code e os derivados dele, como Cursor e Windsurf, Zed e Sublime Text), não pelo nome do comando no terminal. Sem escolha, usa o primeiro; em Configurações › Mac você escolhe outro.
 
+- Review das mudanças: numa sessão de agente, abra um arquivo alterado e clique no **+** que aparece ao passar o mouse numa linha (⇧ clique no + de outra estende o trecho). Escreva o comentário e salve com ⌘Enter ou "Adicionar ao review": ele fica pendente embaixo das linhas, como no GitHub, e dá para editar ou remover. Os pendentes ficam guardados neste navegador (sobrevivem a recarregar a página). **Enviar review**, no topo do diff ou na lista de arquivos, mostra todos, aceita um comentário geral e manda tudo ao agente numa mensagem só, com arquivo:linha e as linhas citadas. A mensagem vai pela Fila: na hora, se o agente estiver livre, ou quando ele terminar de responder. **Descartar review** apaga os pendentes (pede confirmação).
+
 ## Terminal
 
 - Links de arquivo: no terminal, caminhos de arquivos que existem viram links, como os endereços da web. Um clique abre o arquivo no app padrão do Mac e a pasta no Finder; programas e scripts só aparecem selecionados no Finder. Funciona com espaços e acentos no nome, com caminhos que quebram de linha e com nomes relativos à pasta da sessão.
