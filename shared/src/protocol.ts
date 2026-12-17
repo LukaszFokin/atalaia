@@ -224,6 +224,30 @@ export interface FileDiff {
   truncated: boolean;
 }
 
+/** One entry of a project folder, for the file tree. */
+export interface DirEntry {
+  name: string;
+  dir: boolean;
+}
+
+/** A folder of a project (a session's or a workspace's), one level. */
+export interface DirListing {
+  /** Relative to the project's root; '' is the root. */
+  path: string;
+  entries: DirEntry[];
+  /** More entries than are listed. */
+  truncated: boolean;
+}
+
+/** A project file to read in the page. */
+export interface FileText {
+  path: string;
+  kind: 'text' | 'binary' | 'empty';
+  text: string;
+  /** Cut to the first part because it is big. */
+  truncated: boolean;
+}
+
 /** Answer to "is this folder in a git repository?", for the launcher's worktree option. */
 export interface FolderInfo {
   exists: boolean;

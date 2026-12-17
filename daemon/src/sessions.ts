@@ -416,6 +416,17 @@ export class SessionManager extends EventEmitter {
     }
   }
 
+  /**
+   * The folder the page's file tree shows: for a session, the one "Arquivos" compares (a repository's
+   * root, or its worktree); for a workspace, its root.
+   */
+  async treeRoot(of: { session: string } | { workspace: string }): Promise<string> {
+    if ('session' in of) return (await this.changesOf(of.session)).baseline.root;
+    const w = this.workspaces().find((x) => x.id === of.workspace);
+    if (!w) throw new UserError('Projeto não existe');
+    return w.root;
+  }
+
   /** The folder a session's terminal is in now (where its relative paths start). */
   folderOf(id: string): string {
     const live = this.sessions.get(id);

@@ -16,7 +16,7 @@ import { SessionManager } from '../src/sessions.ts';
 import { tmux } from '../src/tmux/server.ts';
 import { Store } from '../src/store.ts';
 import { SettingsStore } from '../src/settings.ts';
-import type { FileDiff, FilesResponse, Notice, PastSession, SessionInfo, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
+import type { DirListing, FileDiff, FilesResponse, FileText, Notice, PastSession, SessionInfo, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
 
 // Runs a real daemon against a throwaway tmux server (own socket, own home).
 let cfg: Config;
@@ -550,6 +550,33 @@ test('files: what a session changed, its diff, and nothing outside the list', as
   assert.ok(existsSync(baseline));
   await api('DELETE', `/api/sessions/${id}`);
   assert.ok(!existsSync(baseline), 'start list deleted with the session');
+});
+
+test('tree: the folders and files, for a session and for a workspace, never outside it', async () => {
+  const folder = join(home, 'arvore-' + Math.random().toString(36).slice(2, 8));
+  mkdirSync(join(folder, 'src'), { recursive: true });
+  writeFileSync(join(folder, 'src', 'app.ts'), 'export {};\n');
+  writeFileSync(join(folder, 'LEIA.md'), 'oi\n');
+  const { data } = await api<{ session: SessionInfo }>('POST', '/api/sessions', { cwd: folder, command: 'sleep 30' });
+  const id = data.session.id;
+  try {
+    const top = await api<DirListing>('GET', `/api/sessions/${id}/tree`);
+    assert.deepEqual(top.data.entries, [{ name: 'src', dir: true }, { name: 'LEIA.md', dir: false }]);
+    const src = await api<DirListing>('GET', `/api/sessions/${id}/tree?path=src`);
+    assert.deepEqual(src.data.entries, [{ name: 'app.ts', dir: false }]);
+    const file = await api<FileText>('GET', `/api/sessions/${id}/file?path=src/app.ts`);
+    assert.equal(file.data.text, 'export {};\n');
+    assert.equal((await api('GET', `/api/sessions/${id}/file?path=${encodeURIComponent('../token')}`)).status, 400);
+
+    const ws = (await api<{ workspace: Workspace }>('POST', '/api/workspaces', { name: 'Árvore', root: folder })).data.workspace;
+    const wtop = await api<DirListing>('GET', `/api/workspaces/${ws.id}/tree`);
+    assert.equal(wtop.data.entries.length, 2);
+    assert.equal((await api<FileText>('GET', `/api/workspaces/${ws.id}/file?path=LEIA.md`)).data.text, 'oi\n');
+    await api('DELETE', `/api/workspaces/${ws.id}`);
+    assert.equal((await api('GET', `/api/workspaces/${ws.id}/tree`)).status, 400);
+  } finally {
+    await api('DELETE', `/api/sessions/${id}`);
+  }
 });
 
 test('media: served with byte ranges, sandboxed, only for changed files', async () => {
