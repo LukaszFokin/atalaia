@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.11.0 — 2026-12-17
 
 - **Interface nova, com abas**: sessões, arquivos, projetos, a visão geral, Pull requests, Uso e o lançador abrem em abas no topo. Dividir a tela (⌘D) mantém o shell novo na mesma aba. Arraste as abas para mudar de lugar, feche com o ✕ ou o clique do meio, e renomeie uma sessão com duplo clique na aba. ⌘⇧[ e ⌘⇧] trocam de aba; ⌘W fecha a aba quando ela não é de terminal. As sessões que estavam na tela viram uma aba.
 - **Mais espaço para o terminal**: o topo virou uma linha só, com as abas e ícones pequenos (dividir, abrir no editor e **⋯**). Estado, programa, contexto, pasta, renomear, mudar de projeto e encerrar ficam no **⋯**. Os terminais vão até a borda.
