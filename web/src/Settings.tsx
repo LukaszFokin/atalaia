@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { EditorsResponse, Settings } from '../../shared/src/protocol.ts';
 import { api, type NotifyPermission } from './api.ts';
-import { browserTakes, comboFor, comboLabel, comboOf, IN_APP, KEY_DEFS, setRecording } from './keys.ts';
+import { browserTakes, comboFor, comboLabel, comboOf, IN_APP, KEY_DEFS, keyDefsHere, setRecording } from './keys.ts';
 import { useSettings } from './prefs.ts';
 import { PromptsSettings } from './Prompts.tsx';
 
@@ -367,7 +367,7 @@ function Keys({ s, save }: Props) {
         {IN_APP ? ' Os menus do app mostram os seus atalhos.' : ' Aqui no navegador os padrões usam ⌥; no app, ⌘.'}
       </p>
       <div className="key-list">
-        {KEY_DEFS.map((d) => {
+        {keyDefsHere().map((d) => {
           const combo = comboFor(d, s.keys);
           const mine = s.keys[d.id] !== undefined;
           return (

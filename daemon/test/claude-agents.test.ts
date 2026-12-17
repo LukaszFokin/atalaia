@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { assign, conversationState, parseAgents, parsePs } from '../src/claude-agents.ts';
-import { agentOf, agentTitle } from '../src/sessions.ts';
+import { agentInArgs, agentOf, agentTitle, foregroundArgs } from '../src/sessions.ts';
 
 const LIST = JSON.stringify([
   { pid: 300, cwd: '/w/app', kind: 'interactive', sessionId: 'a', name: 'Corrigir login', status: 'busy' },
@@ -47,4 +47,25 @@ test('agents and their titles', () => {
   assert.equal(agentTitle('you@mac:~/Documents', 'claude'), null);
   assert.equal(agentTitle('claude', 'claude'), null);
   assert.equal(agentTitle('✳ Claude Code', 'claude'), null);
+});
+
+test('an agent installed with npm, run in a shell, is found in its command line', () => {
+  assert.equal(agentInArgs('node /usr/local/bin/codex --full-auto'), 'codex');
+  assert.equal(agentInArgs('/usr/bin/env node /Users/me/.npm-global/bin/gemini'), 'gemini');
+  assert.equal(agentInArgs('node /opt/lib/node_modules/@anthropic-ai/claude-code/cli.js'), 'claude');
+  assert.equal(agentInArgs('node /Users/me/.npm/_npx/1/bin/npx @anthropic-ai/claude-code@latest'), 'claude');
+  assert.equal(agentInArgs('bun x opencode-ai'), 'opencode');
+  assert.equal(agentInArgs('python3 -m aider --model x'), 'aider');
+  assert.equal(agentInArgs('aider --model x'), 'aider');
+  // A folder or file named after an agent is not the agent.
+  assert.equal(agentInArgs('node /Users/me/claude/server.js'), null);
+  assert.equal(agentInArgs('vim codex.md'), null);
+  assert.equal(agentInArgs('npm run dev'), null);
+});
+
+test('the foreground program on a terminal is its process group leader', () => {
+  const ps = ['  100   100   300 -zsh', '  300   300   300 node /usr/local/bin/codex', '  301   300   300 /bin/sh -c git status'].join('\n');
+  assert.equal(foregroundArgs(ps), 'node /usr/local/bin/codex');
+  assert.equal(foregroundArgs('  100   100   100 -zsh'), '-zsh');
+  assert.equal(foregroundArgs(''), null);
 });

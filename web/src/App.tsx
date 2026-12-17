@@ -1,17 +1,17 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { BranchesResponse, ModelAgent, FileChange, FileDiff, FilesResponse, FolderInfo, PastSession, PullInfo, PullsStatus, SessionInfo, TimelineEvent, UpdateInfo, Workspace } from '../../shared/src/protocol.ts';
 import { api, OPEN_UPDATE, useNow, useSessions, type NotifyPermission, type TreeSource } from './api.ts';
 import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
 import { SettingsDialog, type Section } from './Settings.tsx';
-import { useSettings } from './prefs.ts';
+import { getSettings, useSettings } from './prefs.ts';
 import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
 import { PromptPicker, QueuePrompts } from './Prompts.tsx';
 import { byUrgency, needsYou, searchPast, searchSessions } from './search.ts';
 import { addComment, discardReview, editComment, placeOf, removeComment, reviewMessage, useReview, type ReviewComment } from './review.ts';
 import { leaves, MAX_PANES, movePane, neighbour, rects, spotAt, type Dir, type Layout, type Spot } from './layout.ts';
-import { activeTab, closePane, closeTab, loadTabs, moveTab, openFile, openPage, openProject, openSession, prune, saveTabs, withLayout, type FileTab, type Page, type Tab, type Tabs } from './tabs.ts';
+import { activeTab, closePane, closeTab, dropSession, loadTabs, moveTab, openFile, openPage, openProject, openSession, prune, saveTabs, withLayout, type FileTab, type Page, type Tab, type Tabs } from './tabs.ts';
 import { Icon, type IconName } from './Icons.tsx';
 import { FileTree, FileView, marksOf } from './FileTree.tsx';
 
@@ -22,6 +22,19 @@ const NO_LAYOUT: Layout = { root: null, focus: null };
 
 /** The modifier Atalaia's shortcuts use here: ⌘ in the app, ⌥ in a browser tab. */
 const MOD = IN_APP ? '⌘' : '⌥';
+
+const LAST_COMMAND = 'torre.lastCommand';
+/** What Nova sessão last started: ⌘⇧N starts it again. */
+function lastCommand(): string {
+  return localStorage.getItem(LAST_COMMAND) ?? 'claude';
+}
+function rememberCommand(command: string): void {
+  try {
+    localStorage.setItem(LAST_COMMAND, command.trim());
+  } catch {
+    // Private mode: ⌘⇧N keeps the default.
+  }
+}
 
 const PRESETS = [
   { label: 'Claude Code', command: 'claude' },
@@ -135,6 +148,27 @@ export function App() {
       .catch((err: Error) => toast(err.message, 'error'));
   };
 
+  /**
+   * ⌘⇧N: a session at once, without the launcher, running what you last started there (Claude Code
+   * if nothing yet) with that agent's favorite model. Beside the session you are in: its folder and
+   * project; else in the project you are looking at, else in your last folder.
+   */
+  const quickSession = () => {
+    const command = lastCommand();
+    const agent = (/^\s*(claude|codex)(\s|$)/.exec(command)?.[1] ?? null) as ModelAgent | null;
+    const model = agent ? getSettings().models[agent] ?? '' : '';
+    const from = effective.kind === 'session' ? current : undefined;
+    const ws = tabProject ?? filterWs;
+    const where = from ? { cwd: '', beside: from.id } : { cwd: ws?.root ?? recentFolders[0] ?? '~', workspaceId: ws?.id ?? null };
+    api
+      .create({ ...where, command, model })
+      .then((s) => {
+        fresh.current.set(s.id, Date.now());
+        open(s.id);
+      })
+      .catch((err: Error) => toast(err.message, 'error'));
+  };
+
   const order = groupSessions(all, workspaces).flatMap((g) => g.items);
 
   /** The session being dragged in the sidebar, and where it would land: before `before`, or at the group's end. */
@@ -158,9 +192,13 @@ export function App() {
     };
     save().catch((err: Error) => toast(err.message, 'error'));
   };
+  const [creatingProject, setCreatingProject] = useState(false);
+  /** A session from the sidebar is over a page that is not a terminal: dropping opens it. */
+  const [dropOpen, setDropOpen] = useState(false);
   const dragEnd = () => {
     setDragging(null);
     setDropAt(null);
+    setDropOpen(false);
   };
   /** A session moved with ⌥↑↓ keeps the keyboard, even when it lands in another workspace's list. */
   const keepFocus = useRef<{ id: string; until: number } | null>(null);
@@ -266,6 +304,14 @@ export function App() {
         return true;
       case 'sidebar':
         setSideOpen((o) => !o);
+        return true;
+      case 'quick':
+        quickSession();
+        return true;
+      case 'appZoom':
+        // The app's window zooms everything, terminals included; a browser has its own ⌘+ ⌘-.
+        if (!IN_APP) return false;
+        (window as PickerWindow).webkit?.messageHandlers?.atalaia?.postMessage({ t: 'zoom', step: a.step });
         return true;
       case 'panel':
         setPanelOpen((o) => !o);
@@ -393,7 +439,8 @@ export function App() {
         </button>
         <div className="side-section">
           <span>Projetos</span>
-          <IconButton icon="plus" label="Novo projeto: escolha a pasta no lançador" onClick={() => newTab(null)} />
+          <IconButton icon="plus" label="Novo projeto" onClick={() => setCreatingProject((c) => !c)} />
+          {creatingProject && <NewProject start={tabProject?.root ?? current?.folder ?? recentFolders[0] ?? '~'} onClose={() => setCreatingProject(false)} />}
         </div>
         {groupSessions(all, workspaces, !!dragging).map((g, gi, groups) => {
           const key = g.ws?.id ?? '';
@@ -422,7 +469,9 @@ export function App() {
                   key={s.id}
                   session={s}
                   className={(effective.kind === 'session' && layout.focus === s.id ? ' active' : onScreen.has(s.id) ? ' shown' : '') + (s.unseen && s.kind !== 'shell' ? ' unseen' : '')}
-                  hint={(order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ` : '') + '⇧ clique abre ao lado · duplo clique renomeia · arraste ou ⌥↑↓ para mudar de lugar'}
+                  hint={(order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ` : '') + '⇧ clique abre ao lado · duplo clique renomeia · arraste ou ⌥↑↓ para mudar de lugar · clique direito move para um projeto'}
+                  workspaces={workspaces}
+                  onMoveTo={(ws) => moveSession(s.id, ws, null)}
                   onOpen={(beside) => open(s.id, beside ? 'v' : null)}
                   dragging={dragging === s.id}
                   dropBefore={!!dragging && dropAt?.group === key && dropAt.before === s.id}
@@ -494,7 +543,26 @@ export function App() {
           }
         />
         <div className="work-area">
-          <div className="content">
+          <div
+            className={'content' + (dragging && effective.kind !== 'session' && dropOpen ? ' drop-open' : '')}
+            {...(dragging && effective.kind !== 'session'
+              ? {
+                  onDragOver: (e: React.DragEvent) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    setDropOpen(true);
+                  },
+                  onDragLeave: (e: React.DragEvent) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropOpen(false);
+                  },
+                  onDrop: (e: React.DragEvent) => {
+                    e.preventDefault();
+                    open(dragging);
+                    dragEnd();
+                  },
+                }
+              : {})}
+          >
             {effective.kind === 'overview' && (
               <Overview
                 sessions={sessions}
@@ -555,6 +623,11 @@ export function App() {
                 }}
                 onClosePane={(id) => tab && setTabs((t) => closePane(t, tab.id, id))}
                 onMovePane={(id, target, spot) => setLayout((l) => movePane(l, id, target, spot))}
+                incoming={dragging}
+                onDropSession={(id, target, spot) => {
+                  if (tab) setTabs((t) => dropSession(t, tab.id, id, target, spot));
+                  dragEnd();
+                }}
               />
             )}
             {effective.kind === 'none' && (
@@ -1041,6 +1114,135 @@ function WorkspaceEditor({ ws, onClose, onRemoved }: { ws: Workspace; onClose: (
   );
 }
 
+/** A session's right-click menu in the sidebar: the projects it can go to. */
+function MoveMenu({ at, label, current, workspaces, onPick, onClose }: {
+  at: { x: number; y: number };
+  label: string;
+  current: string;
+  workspaces: Workspace[];
+  onPick: (ws: string) => void;
+  onClose: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    box.current?.querySelector<HTMLButtonElement>('button:not([disabled])')?.focus();
+    const down = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) closeRef.current();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeRef.current();
+    };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('keydown', key);
+    };
+  }, []);
+  const items = [...workspaces.map((w) => ({ id: w.id, name: w.name, color: w.color })), { id: '', name: 'Sem projeto', color: null }];
+  return (
+    <div className="menu context" ref={box} role="menu" aria-label={label} style={{ left: Math.min(at.x, window.innerWidth - 230), top: Math.min(at.y, window.innerHeight - 40 - items.length * 28) }}>
+      <div className="menu-info muted">Mover para</div>
+      {items.map((w) => (
+        <button
+          key={w.id || 'none'}
+          role="menuitem"
+          className="menu-item"
+          disabled={w.id === current}
+          onClick={() => {
+            onPick(w.id);
+            onClose();
+          }}
+        >
+          <span className="menu-ws">
+            <span className="ws-mark" style={{ background: w.color ?? 'transparent', borderColor: w.color ? 'transparent' : undefined }} aria-hidden="true" />
+            {w.name}
+          </span>
+          {w.id === current && <span className="menu-key">aqui</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A project made from the sidebar, without starting a session: a folder, and a name (the folder's, if left empty). */
+function NewProject({ start, onClose }: { start: string; onClose: () => void }) {
+  const [root, setRoot] = useState(shortPath(start));
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const box = useRef<HTMLFormElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const down = (e: MouseEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) closeRef.current();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeRef.current();
+    };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('keydown', key);
+    };
+  }, []);
+  // Wider than the sidebar, whose edge would cut it: placed on the page, under the section's title.
+  const [place, setPlace] = useState<CSSProperties>({ visibility: 'hidden' });
+  useLayoutEffect(() => {
+    const r = box.current?.parentElement?.getBoundingClientRect();
+    if (r) setPlace({ left: r.left + 4, top: r.bottom + 4 });
+  }, []);
+  const folderName = root.replace(/\/+$/, '').split('/').pop() || '';
+  return (
+    <form
+      className="popover new-project"
+      ref={box}
+      style={place}
+      aria-label="Novo projeto"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (busy) return;
+        setBusy(true);
+        setError('');
+        const n = name.trim() || folderName;
+        api.createWorkspace(n, root).then(
+          (w) => {
+            toast(`Projeto ${w.name} criado. Arraste sessões para ele.`);
+            onClose();
+          },
+          (err: Error) => {
+            setError(err.message);
+            setBusy(false);
+          },
+        );
+      }}
+    >
+      <div className="field">
+        <label className="label" htmlFor="np-root">Pasta</label>
+        <FolderInput id="np-root" value={root} onChange={setRoot} autoFocus />
+      </div>
+      <div className="field">
+        <label className="label" htmlFor="np-name">Nome</label>
+        <input id="np-name" className="input" value={name} maxLength={60} placeholder={folderName || 'Ex.: Pagamentos'} onChange={(e) => setName(e.target.value)} />
+      </div>
+      {error && <span className="hint warn">{error}</span>}
+      <div className="popover-actions">
+        <span className="spacer" />
+        <button type="button" className="btn quiet" onClick={onClose}>
+          Cancelar
+        </button>
+        <button className="btn primary" disabled={busy || !root.trim()}>
+          {busy ? 'Criando…' : 'Criar projeto'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 /** A session in the sidebar; double-click renames it (empty name: back to the automatic one). */
 const SIDE_DEFAULT = 232;
 const clampSide = (w: number) => Math.round(Math.min(Math.max(w, 200), Math.min(560, window.innerWidth * 0.6)));
@@ -1090,8 +1292,11 @@ function SideResizer({ width, onWidth }: { width: number; onWidth: (w: number) =
   );
 }
 
-function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore, onDragStart, onDragEnd, onDragOver, onDrop, onMove }: {
+function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore, onDragStart, onDragEnd, onDragOver, onDrop, onMove, workspaces, onMoveTo }: {
   session: SessionInfo;
+  workspaces: Workspace[];
+  /** Into a project ("" for none), at the end of its list. */
+  onMoveTo: (ws: string) => void;
   className: string;
   hint: string;
   onOpen: (beside: boolean) => void;
@@ -1107,6 +1312,8 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
 }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
+  /** Right click: where the "move to a project" menu opens. */
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const cancelled = useRef(false);
   const save = () => {
     setEditing(false);
@@ -1180,6 +1387,11 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
             }
           }}
           onClick={(e) => onOpen(e.shiftKey)}
+          onContextMenu={(e) => {
+            if (!workspaces.length) return;
+            e.preventDefault();
+            setMenuAt({ x: e.clientX, y: e.clientY });
+          }}
           onDoubleClick={() => {
             setValue(s.autoName ? '' : s.name);
             cancelled.current = false;
@@ -1197,6 +1409,16 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
           </span>
           {s.kind !== 'shell' && <span className={'session-state ' + s.state}>{stateLabel(s)}</span>}
         </button>
+      )}
+      {menuAt && (
+        <MoveMenu
+          at={menuAt}
+          label={`Mover ${s.name} para`}
+          current={s.workspaceId ?? ''}
+          workspaces={workspaces}
+          onPick={onMoveTo}
+          onClose={() => setMenuAt(null)}
+        />
       )}
       {s.tasks.length > 0 && <TaskList session={s} onOpen={() => onOpen(false)} />}
       {s.pulls.length > 0 && (
@@ -1923,7 +2145,10 @@ function RemoveButton({ session, label = 'Remover', className = 'btn quiet', onR
   );
 }
 
-function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePane, onMovePane }: {
+function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePane, onMovePane, incoming, onDropSession }: {
+  /** A session being dragged from the sidebar: it can land on a terminal, beside it or in its place. */
+  incoming: string | null;
+  onDropSession: (id: string, target: string, spot: Spot) => void;
   /** A pane dragged by its title bar onto another: they trade places, or it goes to that side. */
   onMovePane: (id: string, target: string, spot: Spot) => void;
   /** The pane filling the screen, if any. */
@@ -1945,6 +2170,15 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
     setPaneDrag(null);
     setOver(null);
   };
+  // A title bar dragged here, or a session from the sidebar.
+  const dragged = paneDrag ?? incoming;
+  // From the sidebar and not on screen yet: it opens here. With the screen full, only in a place.
+  const bringing = !paneDrag && !!incoming && !panes.some((p) => p.id === incoming);
+  const spotOf = (spot: Spot): Spot => (bringing && panes.length >= MAX_PANES ? 'swap' : spot);
+  // The sidebar's drag ended somewhere else: no hint left behind.
+  useEffect(() => {
+    if (!incoming) setOver(null);
+  }, [incoming]);
   return (
     <div className="session-view">
       <div className="session-body">
@@ -2005,7 +2239,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
                     </button>
                   </div>
                 )}
-                {paneDrag && paneDrag !== s.id && (
+                {dragged && dragged !== s.id && (
                   // Over the terminal while a pane is dragged, so the drop lands here and not in xterm.
                   <div
                     className="pane-drop"
@@ -2013,7 +2247,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       const r = e.currentTarget.getBoundingClientRect();
-                      const spot = spotAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height);
+                      const spot = spotOf(spotAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height));
                       if (over?.id !== s.id || over.spot !== spot) setOver({ id: s.id, spot });
                     }}
                     onDragLeave={(e) => {
@@ -2022,11 +2256,17 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
                     onDrop={(e) => {
                       e.preventDefault();
                       const r = e.currentTarget.getBoundingClientRect();
-                      onMovePane(paneDrag, s.id, spotAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height));
+                      const spot = spotOf(spotAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height));
+                      if (paneDrag) onMovePane(paneDrag, s.id, spot);
+                      else if (incoming) onDropSession(incoming, s.id, spot);
                       endPaneDrag();
                     }}
                   >
-                    {over?.id === s.id && <div className={'pane-drop-hint ' + over.spot}>{over.spot === 'swap' ? 'Trocar de lugar' : 'Pôr deste lado'}</div>}
+                    {over?.id === s.id && (
+                      <div className={'pane-drop-hint ' + over.spot}>
+                        {over.spot !== 'swap' ? (bringing ? 'Abrir deste lado' : 'Pôr deste lado') : bringing ? 'Abrir no lugar' : 'Trocar de lugar'}
+                      </div>
+                    )}
                   </div>
                 )}
                 <div className="term-wrap">
@@ -2147,7 +2387,89 @@ function WorkspacePicker({ session, workspace, workspaces }: { session: SessionI
   );
 }
 
-/** Opens the Mac's folder dialog (the window shows up on this Mac, maybe behind the browser). */
+/**
+ * A folder's path: suggests the subfolders that complete what is typed (Tab completes, like a
+ * shell), and "Escolher…" opens a folder dialog.
+ */
+function FolderInput({ id, value, onChange, autoFocus = false }: { id: string; value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+  const [suggested, setSuggested] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    const t = window.setTimeout(() => {
+      api.folders(value).then(
+        (f) => live && setSuggested(f),
+        () => live && setSuggested([]),
+      );
+    }, 120);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [value]);
+  return (
+    <div className="input-row">
+      <input
+        id={id}
+        className="input mono"
+        value={value}
+        list={id + '-list'}
+        autoComplete="off"
+        spellCheck={false}
+        autoFocus={autoFocus}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Tab' || e.shiftKey || !suggested.length) return;
+          // The one folder that fits, or as far as they all agree.
+          const next = suggested.length === 1 ? suggested[0]! + '/' : commonPrefix(suggested);
+          if (next.length <= value.length) return;
+          e.preventDefault();
+          onChange(next);
+        }}
+        required
+      />
+      <datalist id={id + '-list'}>
+        {suggested.map((f) => (
+          <option key={f} value={f} />
+        ))}
+      </datalist>
+      <PickFolderButton start={value} onPicked={(p) => onChange(shortPath(p))} />
+    </div>
+  );
+}
+
+function commonPrefix(list: string[]): string {
+  let p = list[0] ?? '';
+  for (const s of list) while (!s.startsWith(p)) p = p.slice(0, -1);
+  return p;
+}
+
+type PickerWindow = {
+  atalaiaPicker?: boolean;
+  __atalaiaPicked?: (id: string, path: string | null) => void;
+  webkit?: { messageHandlers?: { atalaia?: { postMessage: (m: unknown) => void } } };
+};
+const picks = new Map<string, (path: string | null) => void>();
+
+/**
+ * In the app, its own folder panel: it opens at once, over the window. Null in a browser (or an
+ * older app), where the daemon opens the Mac's dialog instead.
+ */
+function appPickFolder(start: string): Promise<string | null> | null {
+  const w = window as PickerWindow;
+  const app = w.webkit?.messageHandlers?.atalaia;
+  if (!w.atalaiaPicker || !app) return null;
+  w.__atalaiaPicked ??= (id, path) => {
+    picks.get(id)?.(path);
+    picks.delete(id);
+  };
+  return new Promise((resolve) => {
+    const id = 'p' + Date.now().toString(36);
+    picks.set(id, resolve);
+    app.postMessage({ t: 'pickFolder', id, start });
+  });
+}
+
+/** Opens a folder dialog: the app's own, or the Mac's through the daemon (maybe behind the browser). */
 function PickFolderButton({ start, onPicked }: { start: string; onPicked: (path: string) => void }) {
   const [busy, setBusy] = useState(false);
   return (
@@ -2158,8 +2480,7 @@ function PickFolderButton({ start, onPicked }: { start: string; onPicked: (path:
       title="Abre o seletor de pastas do Mac"
       onClick={() => {
         setBusy(true);
-        api
-          .pickFolder(start)
+        (appPickFolder(start) ?? api.pickFolder(start))
           .then((p) => p && onPicked(p), (err: Error) => toast(err.message, 'error'))
           .finally(() => setBusy(false));
       }}
@@ -3148,6 +3469,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
         if (!newWsName.trim()) throw new Error('Dê um nome ao projeto novo');
         wsId = (await api.createWorkspace(newWsName, cwd)).id;
       }
+      rememberCommand(command);
       onCreated(
         await api.create({
           command,
@@ -3198,10 +3520,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
 
           <div className="field">
             <label className="label" htmlFor="cwd">Pasta</label>
-            <div className="input-row">
-              <input id="cwd" className="input mono" value={cwd} onChange={(e) => setCwd(e.target.value)} required />
-              <PickFolderButton start={cwd} onPicked={(p) => setCwd(shortPath(p))} />
-            </div>
+            <FolderInput id="cwd" value={cwd} onChange={setCwd} />
             {folder && !folder.exists && <span className="hint warn">Pasta não encontrada.</span>}
             {recentFolders.length > 0 && (
               <div className="recent">

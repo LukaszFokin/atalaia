@@ -98,6 +98,20 @@ export function movePane(l: Layout, id: string, target: string, spot: Spot): Lay
   return { root: map(rest, (p) => (p.id === target ? { t: 'split', dir, a: first ? moved : p, b: first ? p : moved } : p)), focus: id };
 }
 
+/**
+ * Put session `id`, not on screen yet, onto pane `target` (dragged in from the sidebar): beside it,
+ * or in its place. With the screen full it can only take a place. It gets the keyboard.
+ */
+export function insertPane(l: Layout, id: string, target: string, spot: Spot): Layout {
+  const ids = leaves(l.root);
+  if (!l.root || ids.includes(id) || !ids.includes(target)) return l;
+  const moved: Node = { t: 'pane', id };
+  if (spot === 'swap' || ids.length >= MAX_PANES) return { root: map(l.root, (p) => (p.id === target ? moved : p)), focus: id };
+  const dir: Dir = spot === 'left' || spot === 'right' ? 'v' : 'h';
+  const first = spot === 'left' || spot === 'top';
+  return { root: map(l.root, (p) => (p.id === target ? { t: 'split', dir, a: first ? moved : p, b: first ? p : moved } : p)), focus: id };
+}
+
 /** Which spot of a pane the pointer is over: near an edge (a quarter of the way in), that side; else the middle. */
 export function spotAt(x: number, y: number, w: number, h: number): Spot {
   const fx = x / w;

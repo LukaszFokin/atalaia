@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { leaves } from '../src/layout.ts';
-import { activeTab, closePane, closeTab, EMPTY, moveTab, openFile, openPage, openProject, openSession, parseTabs, prune, tabOf, type Tabs } from '../src/tabs.ts';
+import { activeTab, closePane, closeTab, dropSession, EMPTY, moveTab, openFile, openPage, openProject, openSession, parseTabs, prune, tabOf, type Tabs } from '../src/tabs.ts';
 
 const ids = (t: Tabs) => t.list.map((x) => x.id);
 
@@ -87,4 +87,25 @@ test('saved tabs come back; junk is dropped; the old single screen becomes a ses
   const old = parseTabs(null, JSON.stringify({ root: { t: 'pane', id: 'z' }, focus: 'z' }));
   assert.deepEqual(ids(old), ['overview', 't:z']);
   assert.deepEqual(parseTabs('lixo'), { list: [{ id: 'overview', kind: 'overview' }], active: 'overview' });
+});
+
+test('a session dragged from the sidebar onto a terminal splits it, or takes its place', () => {
+  let t = openSession(openSession(EMPTY, 'a'), 'b');
+  t = dropSession(t, 't:b', 'c', 'b', 'left');
+  const panes = () => {
+    const x = activeTab(t);
+    return x?.kind === 'session' ? leaves(x.layout.root) : [];
+  };
+  assert.deepEqual(panes(), ['c', 'b']);
+  const x = activeTab(t);
+  assert.equal(x?.kind === 'session' ? x.layout.focus : null, 'c', 'it gets the keyboard');
+  // From another tab: it leaves that one (which had only it, so it closes).
+  t = dropSession(t, 't:b', 'a', 'b', 'bottom');
+  assert.deepEqual(ids(t), ['t:b']);
+  assert.deepEqual(panes(), ['c', 'b', 'a']);
+  // Already on screen: it moves, like dragging its title bar.
+  t = dropSession(t, 't:b', 'a', 'c', 'swap');
+  assert.deepEqual(panes(), ['a', 'b', 'c']);
+  // Onto itself: nothing.
+  assert.equal(dropSession(t, 't:b', 'a', 'a', 'left'), t);
 });

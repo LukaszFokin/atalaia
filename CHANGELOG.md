@@ -3,6 +3,16 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- **"Escolher…" abre na hora**: no app, o painel de pastas aparece sobre a janela, sem esperar. O campo Pasta também sugere as subpastas enquanto você digita, e Tab completa como no shell.
+- **Arraste uma sessão da barra lateral para um terminal**: perto de uma borda, ela abre ao lado, dividindo a tela; no meio, toma o lugar dele. Solta sobre outra página, a sessão abre.
+- **Agente rodando num terminal comum vira sessão de agente** também quando foi instalado pelo npm (Codex, Gemini, Claude pelo npx). Antes só o `claude` instalado direto era reconhecido.
+- **Projeto novo sem criar sessão**: o + ao lado de "Projetos", na barra lateral, pede só a pasta e o nome.
+- **Clique direito numa sessão da barra lateral** move ela para outro projeto.
+- **Atalhos novos**: ⌘\\ esconde e mostra a barra lateral (⌘B continua); ⌘⇧N começa uma sessão na hora, com o último programa escolhido no lançador; no app, ⌘⇧+ e ⌘⇧- mudam o zoom de tudo e ⌘⇧0 volta a 100%.
+- A última linha do terminal não fica mais cortada embaixo da janela quando a fonte demora a carregar.
+
 ## 0.11.0 — 2026-12-17
 
 - **Interface nova, com abas**: sessões, arquivos, projetos, a visão geral, Pull requests, Uso e o lançador abrem em abas no topo. Dividir a tela (⌘D) mantém o shell novo na mesma aba. Arraste as abas para mudar de lugar, feche com o ✕ ou o clique do meio, e renomeie uma sessão com duplo clique na aba. ⌘⇧[ e ⌘⇧] trocam de aba; ⌘W fecha a aba quando ela não é de terminal. As sessões que estavam na tela viram uma aba.

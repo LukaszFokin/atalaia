@@ -81,6 +81,7 @@ export const api = {
   readFile: (src: TreeSource, path: string) => call<FileText>('GET', `${treeBase(src)}/file?path=${encodeURIComponent(path)}`),
   timeline: (id: string) => call<{ events: TimelineEvent[] }>('GET', `/api/sessions/${id}/timeline`).then((r) => r.events),
   folder: (path: string) => call<FolderInfo>('GET', `/api/folder?path=${encodeURIComponent(path)}`),
+  folders: (path: string) => call<{ folders: string[] }>('GET', `/api/folders?path=${encodeURIComponent(path)}`).then((r) => r.folders),
   paths: (id: string, text: string) => call<{ paths: { start: number; end: number; path: string }[] }>('POST', `/api/sessions/${id}/paths`, { text }).then((r) => r.paths),
   editors: () => call<EditorsResponse>('GET', '/api/editors'),
   setContinue: (id: string, on: boolean) => call<{ session: SessionInfo }>('POST', `/api/sessions/${id}/continue`, { on }),

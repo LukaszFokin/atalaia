@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, statSync } from 'node:fs';
@@ -49,6 +50,8 @@ interface Live {
   agent: string | null;
   /** The agent's own title for the conversation, from the terminal title it sets. */
   title: string | null;
+  /** What `ps` said runs in the foreground, for a program tmux names only as node, env…: asked again when that changes. */
+  fg: { current: string; agent: string | null; at: number } | null;
   /** Claude's name for the conversation in this pane (`claude agents`): better than the terminal title. */
   claudeTitle: string | null;
   conversations: Conversation[];
@@ -111,6 +114,50 @@ export function agentOf(command: string): string | null {
   return AGENTS.includes(word) ? word : null;
 }
 
+/** npm packages of agents whose name is not the agent's. */
+const AGENT_PACKAGES: Record<string, string> = { 'claude-code': 'claude', 'gemini-cli': 'gemini', 'opencode-ai': 'opencode' };
+/** Programs that run another one: the agent is in the words after them. */
+const RUNNERS = /^(node|nodejs|bun|bunx|deno|npx|pnpx|pnpm|npm|yarn|env|python[\d.]*|uv|uvx|pipx|exec|x|dlx|run)$/;
+/** Shells: nothing runs in the foreground, so there is no need to ask `ps`. */
+export const SHELLS = new Set(['zsh', 'bash', 'sh', 'fish', 'dash', 'ksh', 'tcsh', 'csh', 'nu', 'login', 'tmux']);
+
+/**
+ * The agent a full command line runs, as `ps` shows it. tmux only knows the program's name, which
+ * for an agent installed with npm is `node` (or `env`, from its #! line): the agent is in the script's path.
+ */
+export function agentInArgs(args: string): string | null {
+  const words = args.trim().split(/\s+/).slice(0, 6);
+  for (const w of words) {
+    if (w.startsWith('-') || /^[A-Z_]+=/.test(w)) continue;
+    const parts = w.split('/');
+    const name = parts.at(-1)!.replace(/\.(c|m)?js$/, '');
+    if (AGENTS.includes(name)) return name;
+    // A package, run by npx or from node_modules: @anthropic-ai/claude-code, …/node_modules/@openai/codex/bin/codex.js
+    for (let i = 0; i < parts.length; i++) {
+      const pkg = parts[i]!.startsWith('@') ? parts[i + 1] : parts[i - 1] === 'node_modules' || i === 0 ? parts[i] : undefined;
+      if (!pkg) continue;
+      const bare = pkg.replace(/@.*$/, ''); // claude-code@latest
+      if (AGENTS.includes(bare)) return bare;
+      if (AGENT_PACKAGES[bare]) return AGENT_PACKAGES[bare]!;
+    }
+    if (!RUNNERS.test(name)) return null;
+  }
+  return null;
+}
+
+/** The foreground program's command line, from `ps -o pid=,pgid=,tpgid=,args=` on the pane's terminal. */
+export function foregroundArgs(ps: string): string | null {
+  let any: string | null = null;
+  for (const line of ps.split('\n')) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (!m || m[2] !== m[3]) continue;
+    // The group's leader is the program you ran; the others are its children.
+    if (m[1] === m[2]) return m[4]!;
+    any ??= m[4]!;
+  }
+  return any;
+}
+
 /**
  * The agent's title for the conversation, from the terminal title it sets (OSC 0/2), cleaned: no
  * spinner or status glyphs. Null when the title is a shell's default (user@host:path, the host name).
@@ -128,6 +175,13 @@ export function agentTitle(raw: string, agent: string): string | null {
 }
 
 const SEP = '\u001f';
+const FG_RECHECK_MS = 5000;
+
+function run(cmd: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout: 3000 }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
+  });
+}
 const UUID = /^[0-9a-f-]{36}$/i;
 /** Flags with which a claude command already picks its conversation. */
 const RESUME_FLAGS = /(^|\s)(--resume|-r|--continue|-c|--session-id)(\s|=|$)/;
@@ -945,6 +999,7 @@ export class SessionManager extends EventEmitter {
       autoName: false,
       agent: agentOf(info.command),
       title: null,
+      fg: null,
       claudeTitle: null,
       conversations: [],
       places: new Set(),
@@ -1384,6 +1439,23 @@ export class SessionManager extends EventEmitter {
     return this.view(live);
   }
 
+  /**
+   * The agent running in the foreground when tmux only names its runner (node, env, python…). Asks
+   * `ps` once per program change, and again every few seconds while the same runner stays.
+   */
+  private async foregroundAgent(live: Live, current: string, tty: string, now: number): Promise<string | null> {
+    const name = current.replace(/^-/, '');
+    if (!name || SHELLS.has(name) || !tty.startsWith('/dev/')) {
+      live.fg = null;
+      return null;
+    }
+    if (live.fg?.current === current && now - live.fg.at < FG_RECHECK_MS) return live.fg.agent;
+    const out = await run('ps', ['-o', 'pid=,pgid=,tpgid=,args=', '-t', tty.slice(5)]).catch(() => '');
+    const args = foregroundArgs(out);
+    live.fg = { current, agent: args ? agentInArgs(args) : null, at: now };
+    return live.fg.agent;
+  }
+
   private async refreshPane(live: Live): Promise<void> {
     const out = await tmux(this.tmuxOpts, ['display-message', '-p', '-t', '=' + live.info.id + ':', '#{pane_id}']).catch(() => '');
     live.paneId = out.trim() || live.paneId;
@@ -1397,7 +1469,7 @@ export class SessionManager extends EventEmitter {
       let out = '';
       const asked = Date.now();
       try {
-        out = await tmux(this.tmuxOpts, ['list-panes', '-a', '-F', ['#{session_name}', '#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', '#{pane_dead_time}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_title}', '#{pane_pid}', '#{@torre_hook}', '#{@torre_claude}', '#{@torre_resume}', '#{@torre_status}'].join(SEP)]);
+        out = await tmux(this.tmuxOpts, ['list-panes', '-a', '-F', ['#{session_name}', '#{pane_id}', '#{pane_dead}', '#{pane_dead_status}', '#{pane_dead_time}', '#{pane_current_path}', '#{pane_current_command}', '#{pane_title}', '#{pane_pid}', '#{@torre_hook}', '#{@torre_claude}', '#{@torre_resume}', '#{@torre_status}', '#{pane_tty}'].join(SEP)]);
       } catch (err) {
         if (!isNoServer(err)) throw err;
       }
@@ -1407,7 +1479,7 @@ export class SessionManager extends EventEmitter {
       const now = Date.now();
       let changed = false;
       for (const line of out.split('\n')) {
-        const [id, pane, dead, code, deadTime, path, current, paneTitle, panePid, hook, claudeIds, resumeId, status] = line.split(SEP);
+        const [id, pane, dead, code, deadTime, path, current, paneTitle, panePid, hook, claudeIds, resumeId, status, tty] = line.split(SEP);
         const live = id ? this.sessions.get(id) : undefined;
         if (!live || seen.has(live.info.id)) continue;
         seen.add(live.info.id);
@@ -1431,7 +1503,7 @@ export class SessionManager extends EventEmitter {
         }
         if (dead !== '1') {
           // An agent you run in a shell makes it an agent session while it runs.
-          const agent = agentOf(live.info.command) ?? (AGENTS.includes(current ?? '') ? current! : null);
+          const agent = agentOf(live.info.command) ?? (AGENTS.includes(current ?? '') ? current! : await this.foregroundAgent(live, current ?? '', tty ?? '', now));
           const title = agent ? agentTitle(paneTitle ?? '', agent) : null;
           if (agent !== live.agent || title !== live.title) {
             live.agent = agent;

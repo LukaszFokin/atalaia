@@ -11,6 +11,8 @@ export type Action =
   | { kind: 'zoom' } // the focused pane fills the screen, or goes back (⌘Enter)
   | { kind: 'goto'; index: number } // 0: overview; 1–9: that session in the sidebar
   | { kind: 'new' } // the launcher
+  | { kind: 'quick' } // a new session at once, with the last agent you chose, where you are
+  | { kind: 'appZoom'; step: 1 | -1 | 0 } // the whole app bigger, smaller, or back to 100% (in the app)
   | { kind: 'search' } // busca de sessão por nome, pasta, branch…
   | { kind: 'prompts' } // prompts salvos, para inserir no terminal ou pôr na Fila
   | { kind: 'clear' }
@@ -34,7 +36,12 @@ export interface KeyDef {
   web: string;
   /** Also works, unless you change it. */
   also?: string[];
+  /** Only in the app: in a browser the browser does it. Not listed there. */
+  appOnly?: boolean;
 }
+
+/** The shortcuts that mean something here. */
+export const keyDefsHere = (): KeyDef[] => KEY_DEFS.filter((d) => IN_APP || !d.appOnly);
 
 export const KEY_DEFS: KeyDef[] = [
   { id: 'shell', label: 'Shell novo na pasta da sessão aberta', action: { kind: 'shell' }, app: 'meta+KeyT', web: 'alt+KeyT' },
@@ -48,7 +55,8 @@ export const KEY_DEFS: KeyDef[] = [
   { id: 'tab-next', label: 'Próxima aba', action: { kind: 'tab', step: 1 }, app: 'shift+meta+BracketRight', web: 'alt+shift+BracketRight' },
   { id: 'overview', label: 'Visão geral', action: { kind: 'goto', index: 0 }, app: 'meta+Digit0', web: 'alt+Digit0' },
   { id: 'new', label: 'Nova sessão (lançador)', action: { kind: 'new' }, app: 'meta+KeyN', web: 'alt+KeyN' },
-  { id: 'sidebar', label: 'Esconder / mostrar a barra lateral', action: { kind: 'sidebar' }, app: 'meta+KeyB', web: 'meta+KeyB', also: ['alt+KeyB'] },
+  { id: 'quick', label: 'Sessão rápida, com o último agente escolhido', action: { kind: 'quick' }, app: 'shift+meta+KeyN', web: 'alt+shift+KeyN' },
+  { id: 'sidebar', label: 'Esconder / mostrar a barra lateral', action: { kind: 'sidebar' }, app: 'meta+Backslash', web: 'meta+Backslash', also: ['meta+KeyB', 'alt+KeyB'] },
   { id: 'panel', label: 'Esconder / mostrar o painel do projeto', action: { kind: 'panel' }, app: 'meta+KeyE', web: 'alt+KeyE' },
   { id: 'search', label: 'Buscar sessão', action: { kind: 'search' }, app: 'meta+KeyK', web: 'meta+KeyK', also: ['alt+KeyK'] },
   { id: 'prompts', label: 'Prompts salvos', action: { kind: 'prompts' }, app: 'meta+KeyP', web: 'alt+KeyP' },
@@ -56,6 +64,10 @@ export const KEY_DEFS: KeyDef[] = [
   { id: 'find', label: 'Buscar no terminal', action: { kind: 'find' }, app: 'meta+KeyF', web: 'meta+KeyF', also: ['alt+KeyF'] },
   { id: 'settings', label: 'Configurações', action: { kind: 'settings' }, app: 'meta+Comma', web: 'alt+Comma' },
   { id: 'help', label: 'Lista de atalhos', action: { kind: 'help' }, app: 'meta+Slash', web: 'alt+Slash' },
+  // In a browser its own zoom (⌘+ ⌘-) already does this.
+  { id: 'zoom-in', appOnly: true, label: 'Aumentar o zoom do app', action: { kind: 'appZoom', step: 1 }, app: 'shift+meta+Equal', web: '' },
+  { id: 'zoom-out', appOnly: true, label: 'Diminuir o zoom do app', action: { kind: 'appZoom', step: -1 }, app: 'shift+meta+Minus', web: '' },
+  { id: 'zoom-reset', appOnly: true, label: 'Zoom do app em 100%', action: { kind: 'appZoom', step: 0 }, app: 'shift+meta+Digit0', web: '' },
 ];
 
 /** The key combo of a key press: "ctrl+alt+shift+meta+KeyT", modifiers always in that order. */
@@ -68,6 +80,7 @@ export function comboOf(e: KeyboardEvent): string {
 export function bindings(keys: Record<string, string>): Map<string, KeyDef> {
   const map = new Map<string, KeyDef>();
   for (const d of KEY_DEFS) {
+    if (d.appOnly && !IN_APP) continue;
     const mine = keys[d.id];
     const combos = mine !== undefined ? [mine] : IN_APP ? [d.app, d.web, ...(d.also ?? [])] : [d.web, ...(d.also ?? [])];
     for (const c of combos) if (c && !map.has(c)) map.set(c, d);
@@ -135,7 +148,7 @@ export function actionFor(e: KeyboardEvent): Action | null {
 function codeOf(key: string): string {
   if (/^[a-z]$/i.test(key)) return 'Key' + key.toUpperCase();
   if (/^[0-9]$/.test(key)) return 'Digit' + key;
-  return ({ '[': 'BracketLeft', ']': 'BracketRight', '/': 'Slash', ',': 'Comma', Enter: 'Enter', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown' } as Record<string, string>)[key] ?? '';
+  return ({ '[': 'BracketLeft', ']': 'BracketRight', '/': 'Slash', '\\': 'Backslash', '=': 'Equal', '+': 'Equal', '-': 'Minus', _: 'Minus', ',': 'Comma', Enter: 'Enter', ArrowLeft: 'ArrowLeft', ArrowRight: 'ArrowRight', ArrowUp: 'ArrowUp', ArrowDown: 'ArrowDown' } as Record<string, string>)[key] ?? '';
 }
 
 export function isAppShortcut(e: KeyboardEvent): boolean {
@@ -145,7 +158,7 @@ export function isAppShortcut(e: KeyboardEvent): boolean {
 /** The list shown by ⌥/ (and the Atalhos button). In the app, ⌘ does what ⌥ does in a browser. */
 export function shortcuts(keys: Record<string, string>): [string, string][] {
   const k = (opt: string, cmd: string) => (IN_APP ? cmd : opt);
-  const mine = KEY_DEFS.map((d) => [comboLabel(comboFor(d, keys)) || '—', d.label] as [string, string]);
+  const mine = keyDefsHere().map((d) => [comboLabel(comboFor(d, keys)) || '—', d.label] as [string, string]);
   return [
     ...mine,
     ['⌃⌘ ←↑↓→', 'Ir pro painel daquele lado'],
