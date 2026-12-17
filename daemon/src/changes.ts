@@ -253,6 +253,14 @@ export class Changes {
     return this.inflight;
   }
 
+  /** Where a changed file is on disk; only files in the list, so nothing else is reachable through here. */
+  async located(path: string): Promise<string> {
+    const res = await this.list();
+    const f = res.files.find((x) => x.path === path && x.op !== 'deleted');
+    if (!f) throw new Error('Esse arquivo não está entre os alterados');
+    return join(this.baseline.root, f.path);
+  }
+
   async diff(path: string): Promise<FileDiff> {
     // Only files in the list can be shown: no way to read anything else through here.
     const res = await this.list();

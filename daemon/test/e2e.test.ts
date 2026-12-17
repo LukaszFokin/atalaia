@@ -801,7 +801,8 @@ test("a Claude session shows its running subagents and background commands, unti
   const now = new Date().toISOString();
   writeFileSync(
     file,
-    JSON.stringify({ type: 'assistant', timestamp: now, message: { content: [{ type: 'tool_use', id: 'toolu_x', name: 'Bash', input: { command: 'npm run dev', description: 'Servidor', run_in_background: true } }] } }) + '\n' +
+    JSON.stringify({ type: 'user', timestamp: now, message: { content: 'sobe o servidor' } }) + '\n' +
+      JSON.stringify({ type: 'assistant', timestamp: now, message: { content: [{ type: 'tool_use', id: 'toolu_x', name: 'Bash', input: { command: 'npm run dev', description: 'Servidor', run_in_background: true } }] } }) + '\n' +
       JSON.stringify({ type: 'user', timestamp: now, message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_x', content: 'ok' }] }, toolUseResult: { backgroundTaskId: 'bdev1' } }) + '\n',
   );
   writeFileSync(join(dir, cid, 'subagents', 'agent-ax1.meta.json'), JSON.stringify({ agentType: 'Explore', description: 'Mapear rotas', requestShape: 'foreground' }));
@@ -813,9 +814,59 @@ test("a Claude session shows its running subagents and background commands, unti
       s.tasks.map((t) => [t.kind, t.label, t.detail]).sort(),
       [['agent', 'Mapear rotas', 'Explore'], ['command', 'Servidor', 'npm run dev']],
     );
+    // What you asked and, once Claude writes back, its answer: for the overview's card.
+    assert.deepEqual([s.said?.ask?.text, s.said?.reply], ['sobe o servidor', null]);
+    appendFileSync(file, JSON.stringify({ type: 'assistant', timestamp: now, message: { content: [{ type: 'text', text: 'Servidor no ar na porta 3000.' }] } }) + '\n');
+    const answered = await waitForSession(id, (s) => !!s.said?.reply, 'the reply');
+    assert.equal(answered.said?.reply?.text, 'Servidor no ar na porta 3000.');
     appendFileSync(file, JSON.stringify({ type: 'queue-operation', content: '<task-notification> <task-id>bdev1</task-id> <status>killed</status>' }) + '\n');
     const after = await waitForSession(id, (s) => s.tasks.length === 1, 'the command ended');
     assert.equal(after.tasks[0]!.label, 'Mapear rotas');
+  } finally {
+    await api('DELETE', `/api/sessions/${id}`);
+  }
+});
+
+test('a Claude stopped at a usage limit gets "continue" a minute after it renews, unless you say no', async () => {
+  const cid = '7e57c0de-0000-4000-8000-00000000eeee';
+  const fake = join(home, 'bin-limit', 'claude');
+  const got = join(home, 'limit-got');
+  mkdirSync(join(home, 'bin-limit'), { recursive: true });
+  // Says which conversation it is, ends its turn, then notes every line typed into it.
+  writeFileSync(
+    fake,
+    `#!/bin/sh\necho '{"hook_event_name":"UserPromptSubmit","session_id":"${cid}"}' | node '${hookScript}'\necho '{"hook_event_name":"Stop","session_id":"${cid}"}' | node '${hookScript}'\nwhile IFS= read -r l; do echo "$l" >> '${got}'; done\n`,
+    { mode: 0o755 },
+  );
+  const dir = join(home, 'claude-projects', '-limit');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, cid + '.jsonl');
+  const record = (text: string, at: number) =>
+    JSON.stringify({ type: 'assistant', isApiErrorMessage: true, timestamp: new Date(at).toISOString(), message: { model: '<synthetic>', content: [{ type: 'text', text }] } }) + '\n';
+  const later = Math.floor(Date.now() / 1000) + 3600;
+  writeFileSync(file, JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { content: 'refatora o login' } }) + '\n' + record(`Claude AI usage limit reached|${later}`, Date.now()));
+  const id = await createSession(fake);
+  try {
+    const s = await waitForSession(id, (s) => !!s.limit, 'the limit');
+    assert.equal(s.limit!.resetsAt, later * 1000);
+    assert.equal(s.limit!.continueAt, later * 1000 + 60_000, 'a minute after it renews');
+
+    // "Não continuar": nothing planned, and it stays so.
+    const off = await api<{ session: SessionInfo }>('POST', `/api/sessions/${id}/continue`, { on: false });
+    assert.equal(off.data.session.limit!.continueAt, null);
+    assert.ok((await api<{ events: TimelineEvent[] }>('GET', `/api/sessions/${id}/timeline`)).data.events.some((e) => e.text === 'Não vai continuar sozinho depois do limite'));
+
+    // A new limit that already renewed (a minute ago): "continue" goes now that Claude waits for you.
+    appendFileSync(file, record(`Claude AI usage limit reached|${Math.floor(Date.now() / 1000) - 120}`, Date.now() + 1000));
+    await waitFor(() => existsSync(got) && readFileSync(got, 'utf8').includes('continue'), '"continue" typed', 12_000);
+    const after = await waitForSession(id, (s) => s.limit?.continueAt === null, 'nothing planned after it went');
+    assert.ok(after.limit, 'still at the limit until Claude answers');
+    assert.ok((await api<{ events: TimelineEvent[] }>('GET', `/api/sessions/${id}/timeline`)).data.events.some((e) => e.text === 'Continuou depois do limite de uso'));
+
+    // Claude answered: the limit is past.
+    appendFileSync(file, JSON.stringify({ type: 'assistant', timestamp: new Date().toISOString(), message: { content: [{ type: 'text', text: 'Voltei.' }] } }) + '\n');
+    await waitForSession(id, (s) => s.limit === null, 'limit cleared');
+    assert.equal((await api('POST', `/api/sessions/${id}/continue`, { on: true })).status, 400, 'no limit, nothing to continue');
   } finally {
     await api('DELETE', `/api/sessions/${id}`);
   }
@@ -991,6 +1042,50 @@ test('file paths in a line: found with spaces and relative to the folder, opened
   }
 });
 
+test('editor: opens the session\'s folder, or a changed file at a line, in the chosen editor', async () => {
+  process.env.TORRE_OPEN = 'off';
+  const apps = realpathSync(mkdtempSync(join(tmpdir(), 'atalaia-apps-')));
+  for (const [name, rel] of [['Code', 'Contents/Resources/app/bin/code'], ['Zed', 'Contents/MacOS/cli']] as const) {
+    mkdirSync(join(apps, name + '.app', rel, '..'), { recursive: true });
+    writeFileSync(join(apps, name + '.app', rel), '#!/bin/sh\n', { mode: 0o755 });
+  }
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'atalaia-ed-')));
+  writeFileSync(join(folder, 'velho.txt'), 'x\n');
+  process.env.TORRE_APPS = apps;
+  await new Promise((r) => setTimeout(r, 30));
+  const id = (await api<{ session: SessionInfo }>('POST', '/api/sessions', { cwd: folder, command: "printf 'a\\nb\\n' > novo.txt; sleep 30" })).data.session.id;
+  try {
+    const list = await api<{ editors: { name: string }[]; current: { name: string } | null }>('GET', '/api/editors');
+    assert.deepEqual(list.data.editors.map((e) => e.name), ['Code', 'Zed']);
+    assert.equal(list.data.current?.name, 'Code');
+
+    const code = join(apps, 'Code.app/Contents/Resources/app/bin/code');
+    assert.deepEqual((await api<{ opened: string[] }>('POST', `/api/sessions/${id}/editor`, {})).data.opened, [code, folder]);
+    let opened: { status: number; data: { opened: string[] } } | null = null;
+    for (let i = 0; i < 40 && opened?.status !== 200; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      opened = await api<{ opened: string[] }>('POST', `/api/sessions/${id}/editor`, { path: 'novo.txt', line: 2 });
+    }
+    assert.deepEqual(opened!.data.opened, [code, folder, '-g', join(folder, 'novo.txt') + ':2']);
+    // Only changed files: nothing else in the folder, nothing outside it.
+    assert.equal((await api('POST', `/api/sessions/${id}/editor`, { path: 'velho.txt' })).status, 400);
+    assert.equal((await api('POST', `/api/sessions/${id}/editor`, { path: '../../etc/passwd' })).status, 400);
+
+    // The editor chosen in Configurações.
+    await api('PATCH', '/api/settings', { editor: join(apps, 'Zed.app') });
+    assert.deepEqual((await api<{ opened: string[] }>('POST', `/api/sessions/${id}/editor`, { path: 'novo.txt', line: 1 })).data.opened, [join(apps, 'Zed.app/Contents/MacOS/cli'), folder, join(folder, 'novo.txt') + ':1']);
+    await api('PATCH', '/api/settings', { editor: '' });
+
+    process.env.TORRE_APPS = join(apps, 'vazio');
+    assert.equal((await api('POST', `/api/sessions/${id}/editor`, {})).status, 404);
+  } finally {
+    delete process.env.TORRE_APPS;
+    await api('DELETE', `/api/sessions/${id}`);
+    rmSync(apps, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test('settings: read, changed in parts, and pushed to every open page', async () => {
   const events = new WebSocket(`ws://127.0.0.1:${cfg.port}/ws/events`, { headers: { Cookie: cookie(), Origin: base } });
   const seen: { theme: string; fontSize: number }[] = [];
@@ -1011,8 +1106,13 @@ test('settings: read, changed in parts, and pushed to every open page', async ()
     // Manter acordado vem desligado e só liga quando pedem.
     assert.equal((await api<{ keepAwake: boolean }>('GET', '/api/settings')).data.keepAwake, false);
     assert.equal((await api<{ keepAwake: boolean }>('PATCH', '/api/settings', { keepAwake: true })).data.keepAwake, true);
+    // Prompts salvos: the whole list goes each time; what is not whole is dropped.
+    const prompts = [{ id: 'p1', name: 'Testes', text: 'roda os testes' }, { id: 'p2', name: '', text: 'sem nome' }];
+    const saved = await api<{ prompts: unknown[] }>('PATCH', '/api/settings', { prompts });
+    assert.deepEqual(saved.data.prompts, [prompts[0]]);
+    assert.deepEqual((await api<{ prompts: unknown[] }>('PATCH', '/api/settings', { theme: 'light' })).data.prompts, [prompts[0]], 'kept when not given');
   } finally {
     events.close();
-    settings.update({ theme: 'dark', keys: {}, keepAwake: false });
+    settings.update({ theme: 'dark', keys: {}, keepAwake: false, prompts: [] });
   }
 });

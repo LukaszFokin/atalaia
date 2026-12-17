@@ -164,6 +164,19 @@ body > #root > .center-note { display: flex; flex-direction: column; justify-con
 .card-meta { min-width: 0; max-width: 50%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-line { margin: 0; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.limit-note { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+.limit-chip { font-size: 12px; color: var(--wait); white-space: nowrap; }
+.limit-chip .link { font-size: 12px; }
+.away { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.away-ask { margin: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.away-reply { margin: 0; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.away-reply.clamped { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.away-more { align-self: flex-start; font-size: 12px; }
+.away-facts { margin: 0; font-size: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.away-facts .plus { color: var(--done); }
+.away-facts .minus { color: var(--fail); }
+.away-pr { color: inherit; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.away-pr:hover { color: var(--text); }
 .quick { display: flex; flex-direction: column; gap: 6px; }
 .reply-input { flex: 1; min-width: 200px; }
 .time { font-size: 12px; }
@@ -291,6 +304,8 @@ textarea.input { padding: 8px 12px; resize: vertical; min-height: 72px; line-hei
 .diff-table { border-collapse: collapse; min-width: 100%; font-size: 12px; line-height: 1.55; }
 .diff-table td { padding: 0 8px; vertical-align: top; }
 .diff-table .ln { width: 1%; min-width: 40px; text-align: right; color: var(--diff-ln); user-select: none; white-space: nowrap; }
+.diff-table .ln.go { cursor: pointer; }
+.diff-table .ln.go:hover { color: var(--blue); text-decoration: underline; }
 .diff-table .code { white-space: pre; color: var(--text-2); padding-right: 24px; }
 .diff-table .sign { display: inline-block; width: 14px; color: var(--diff-ln); user-select: none; }
 .diff-table tr.add { background: var(--diff-add-bg); }
@@ -299,6 +314,32 @@ textarea.input { padding: 8px 12px; resize: vertical; min-height: 72px; line-hei
 .diff-table tr.del .code, .diff-table tr.del .sign { color: var(--diff-del); }
 .diff-table tr.hunk td { color: var(--muted); background: var(--diff-hunk); padding: 4px 12px; font-size: 11px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .diff-table tr.note td { color: var(--muted); font-style: italic; padding-left: 104px; }
+/* Review: + on a line's hover starts a comment; pending ones sit under their lines. */
+.diff-table .code { position: relative; }
+.add-comment { position: absolute; left: -9px; top: 1px; width: 18px; height: 18px; display: none; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 4px; background: var(--blue); color: #fff; font: 600 13px/1 system-ui, sans-serif; cursor: pointer; z-index: 1; }
+.diff-table tr:hover .add-comment, .add-comment:focus-visible { display: flex; }
+.diff-table tr.picked td { background: var(--select); }
+.diff-table tr.commented .ln { box-shadow: inset -2px 0 0 var(--wait); }
+.diff-table tr.review-row > td { white-space: normal; padding: 8px 12px 10px 104px; background: var(--bg-panel); border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line-2); font-family: system-ui, -apple-system, sans-serif; font-size: 13px; }
+.review-where { margin: 0 0 6px; font-size: 12px; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.comment-box { display: flex; flex-direction: column; gap: 6px; max-width: 720px; }
+.comment-box textarea { width: 100%; resize: vertical; min-height: 64px; font: inherit; }
+.comment-actions { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.pending-comment { max-width: 720px; display: flex; flex-direction: column; gap: 4px; }
+.pending-head { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.pill.pending { background: var(--wait-bg); color: var(--wait); font-size: 11px; padding: 1px 8px; }
+.pending-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); line-height: 1.45; }
+.link.danger-link { color: var(--fail); }
+.btn.primary .count { background: rgba(255, 255, 255, 0.22); }
+.review-note { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--line-2); border-left: 3px solid var(--wait); border-radius: 6px; font-size: 12px; }
+.confirm.review-dialog { width: min(560px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 12px; }
+.confirm.review-dialog p { margin: 0; }
+.review-dialog textarea { width: 100%; resize: vertical; font: inherit; }
+.review-list { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow-y: auto; border: 1px solid var(--line-2); border-radius: 6px; }
+.review-list li { display: grid; grid-template-columns: minmax(0, auto) 1fr auto; gap: 10px; align-items: baseline; padding: 7px 10px; font-size: 12px; }
+.review-list li + li { border-top: 1px solid var(--line); }
+.review-place { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.review-text { white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .sidebar-foot { margin-top: auto; padding: 8px 4px 0; }
 .sidebar-foot .btn { font-size: 12px; color: var(--muted); }
 .center-note code { font-family: "SF Mono", Menlo, monospace; background: var(--raised); padding: 1px 5px; border-radius: 4px; }
@@ -732,11 +773,29 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 .search-hit.on { background: var(--row-on); }
 .search-name { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .search-where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
-.search-state { flex: none; font-size: 12px; }
+.search-state { flex: none; font-size: 12px; display: inline-flex; align-items: center; gap: 8px; }
 .search-empty { margin: 0; padding: 14px 16px; }
 .search-group { padding: 10px 10px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 .kind-past { width: 14px; flex: none; text-align: center; color: var(--muted); font-size: 12px; }
 .search-error { margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--line-2); }
+/* Prompts salvos (⌘P): the ⌘K list, with what Enter and ⇧Enter do below it. */
+.prompt-hit .search-name { max-width: 35%; }
+.prompt-foot { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--line-2); font-size: 12px; }
+.prompt-foot kbd { font: inherit; font-size: 11px; padding: 0 5px; border: 1px solid var(--line-3); border-radius: 4px; color: var(--text-2); }
+.queue-prompts { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; font-size: 12px; }
+.queue-prompt-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.queue-prompt-list .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompts-settings { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.prompts-intro { margin: 0; }
+.prompt-list { list-style: none; margin: 0; padding: 0; width: 100%; border: 1px solid var(--line-2); border-radius: 8px; }
+.prompt-list > li + li { border-top: 1px solid var(--line-2); }
+.prompt-row { display: flex; align-items: center; gap: 6px; padding: 8px 10px; }
+.prompt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.prompt-name { font-weight: 600; }
+.prompt-text { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prompt-form { display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 10px; }
+.prompt-form textarea { resize: vertical; font: inherit; }
+.prompt-form-actions { display: flex; gap: 8px; }
 
 /* Anteriores: sessões removidas, para recuperar. */
 .past-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-2); border-radius: 8px; }

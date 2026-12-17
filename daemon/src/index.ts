@@ -33,7 +33,11 @@ const store = new Store(join(cfg.home, 'torre.db'));
 const sessions = new SessionManager(cfg.tmux, { claudeSettings, limitsFile: join(cfg.home, 'limits.json'), store, worktreesDir: join(cfg.home, 'worktrees'), baselinesDir: join(cfg.home, 'baselines'), gh: process.env.TORRE_GH === 'off' ? null : process.env.TORRE_GH || 'gh' });
 const settings = new SettingsStore(join(cfg.home, 'settings.json'));
 sessions.setQuota(settings.get().quota);
-settings.on('changed', (s: Settings) => sessions.setQuota(s.quota));
+sessions.setAutoContinue(settings.get().autoContinue);
+settings.on('changed', (s: Settings) => {
+  sessions.setQuota(s.quota);
+  sessions.setAutoContinue(s.autoContinue);
+});
 const awake = new KeepAwake();
 awake.set(settings.get().keepAwake);
 settings.on('changed', (s: Settings) => awake.set(s.keepAwake));

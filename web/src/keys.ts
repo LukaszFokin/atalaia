@@ -12,6 +12,7 @@ export type Action =
   | { kind: 'goto'; index: number } // 0: overview; 1–9: that session in the sidebar
   | { kind: 'new' } // the launcher
   | { kind: 'search' } // busca de sessão por nome, pasta, branch…
+  | { kind: 'prompts' } // prompts salvos, para inserir no terminal ou pôr na Fila
   | { kind: 'clear' }
   | { kind: 'find' }
   | { kind: 'help' }
@@ -45,6 +46,7 @@ export const KEY_DEFS: KeyDef[] = [
   { id: 'new', label: 'Nova sessão (lançador)', action: { kind: 'new' }, app: 'meta+KeyN', web: 'alt+KeyN' },
   { id: 'sidebar', label: 'Esconder / mostrar a barra lateral', action: { kind: 'sidebar' }, app: 'meta+KeyB', web: 'meta+KeyB', also: ['alt+KeyB'] },
   { id: 'search', label: 'Buscar sessão', action: { kind: 'search' }, app: 'meta+KeyK', web: 'meta+KeyK', also: ['alt+KeyK'] },
+  { id: 'prompts', label: 'Prompts salvos', action: { kind: 'prompts' }, app: 'meta+KeyP', web: 'alt+KeyP' },
   { id: 'clear', label: 'Limpar a tela e o histórico do terminal', action: { kind: 'clear' }, app: 'shift+meta+KeyK', web: 'shift+meta+KeyK', also: ['alt+shift+KeyK'] },
   { id: 'find', label: 'Buscar no terminal', action: { kind: 'find' }, app: 'meta+KeyF', web: 'meta+KeyF', also: ['alt+KeyF'] },
   { id: 'settings', label: 'Configurações', action: { kind: 'settings' }, app: 'meta+Comma', web: 'alt+Comma' },

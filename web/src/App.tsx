@@ -7,7 +7,9 @@ import { Terminal, termCommand } from './Terminal.tsx';
 import { SettingsDialog, type Section } from './Settings.tsx';
 import { useSettings } from './prefs.ts';
 import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
-import { searchPast, searchSessions } from './search.ts';
+import { PromptPicker, QueuePrompts } from './Prompts.tsx';
+import { byUrgency, needsYou, searchPast, searchSessions } from './search.ts';
+import { addComment, discardReview, editComment, placeOf, removeComment, reviewMessage, useReview, type ReviewComment } from './review.ts';
 import { leaves, loadLayout, MAX_PANES, movePane, neighbour, place, rects, saveLayout, spotAt, unplace, type Dir, type Layout, type Spot } from './layout.ts';
 
 type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' } | { kind: 'pulls' } | { kind: 'usage' };
@@ -37,6 +39,7 @@ export function App() {
   const [layout, setLayout] = useState<Layout>(loadLayout);
   const [help, setHelp] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [prompting, setPrompting] = useState(false);
   const [settingsAt, setSettingsAt] = useState<Section | null>(null);
   const [sideOpen, setSideOpen] = useState(() => localStorage.getItem('torre.sidebar') !== 'closed');
   useEffect(() => {
@@ -189,6 +192,14 @@ export function App() {
           document.querySelector<HTMLFormElement>('form.launcher')?.requestSubmit();
           return true;
         }
+        {
+          // A box that sends with ⌘Enter (a review comment) gets the key instead of the panes.
+          const box = (document.activeElement as HTMLElement | null)?.closest('[data-cmd-enter]');
+          if (box) {
+            box.querySelector<HTMLButtonElement>('[data-cmd-enter-submit]:not(:disabled)')?.click();
+            return true;
+          }
+        }
         if (!inSession) return false;
         if (paneIds.length > 1) setZoomed((z) => (z ? null : layout.focus));
         return true;
@@ -210,6 +221,11 @@ export function App() {
       case 'search':
         setHelp(false);
         setSearching((on) => !on);
+        return true;
+      case 'prompts':
+        setHelp(false);
+        setSearching(false);
+        setPrompting((on) => !on);
         return true;
       case 'clear':
       case 'find':
@@ -471,6 +487,17 @@ export function App() {
           }}
         />
       )}
+      {prompting && (
+        <PromptPicker
+          session={effective.kind === 'session' ? current ?? null : null}
+          toast={toast}
+          onClose={() => setPrompting(false)}
+          onManage={() => {
+            setPrompting(false);
+            setSettingsAt('prompts');
+          }}
+        />
+      )}
       {help && (
         <Shortcuts
           onClose={() => setHelp(false)}
@@ -601,9 +628,7 @@ interface OverviewProps {
 const PAST_SHOWN = 5;
 
 function Overview({ sessions, now, onOpen, onNew, permission, askPermission, workspaces, filter, setFilter, past, onRestore, onSearch }: OverviewProps) {
-  // Most urgent first: asking for you, then failures, then the rest; newest change first within each.
-  const rank = (s: SessionInfo) => (s.state === 'waiting' ? 0 : s.state === 'failed' ? 1 : 2);
-  const needs = sessions.filter(needsYou).sort((a, b) => rank(a) - rank(b) || b.stateSince - a.stateSince);
+  const needs = sessions.filter(needsYou).sort(byUrgency);
   const rest = sessions.filter((s) => !needsYou(s));
   const wsOf = (s: SessionInfo) => workspaces.find((w) => w.id === s.workspaceId) ?? null;
   const pastSection = past.length > 0 && <PastSection past={past} now={now} workspaces={filter ? [] : workspaces} onRestore={onRestore} onSearch={onSearch} />;
@@ -689,7 +714,7 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
                       <span className={'pill ' + s.state}>{stateLabel(s)}</span>
                       <span className="muted time">{ago(now, s.stateSince)}</span>
                     </div>
-                    {cardText(s) && <p className="card-line mono">{cardText(s)}</p>}
+                    <AwaySummary s={s} />
                     {s.state === 'waiting' ? (
                       <QuickReply session={s} onOpen={() => onOpen(s.id)} />
                     ) : (
@@ -1562,6 +1587,138 @@ function DismissButton({ session }: { session: SessionInfo }) {
 }
 
 /** What a card shows: the question asked, or the latest line. */
+/**
+ * What a "Precisa de você" card says happened: the question on screen, or what you last asked the
+ * agent and the last thing it wrote back, then what it changed and its pull requests. Enough to decide
+ * without opening the terminal.
+ */
+function AwaySummary({ s }: { s: SessionInfo }) {
+  const [files, setFiles] = useState<{ n: number; added: number; removed: number } | null>(null);
+  const [whole, setWhole] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api.files(s.id).then(
+      (r) => {
+        if (!live) return;
+        const mine = r.files.filter((f) => !f.before);
+        setFiles({ n: mine.length, added: mine.reduce((n, f) => n + (f.added ?? 0), 0), removed: mine.reduce((n, f) => n + (f.removed ?? 0), 0) });
+      },
+      () => live && setFiles(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [s.id, s.stateSince]);
+  const reply = !s.prompt && s.said?.reply ? plainReply(s.said.reply.text) : '';
+  const long = reply.length > 320 || reply.split('\n').length > 4;
+  return (
+    <>
+      <LimitNote s={s} />
+      {reply ? (
+        <div className="away">
+          {s.said?.ask && (
+            <p className="away-ask" title={s.said.ask.text}>
+              <span className="muted">Você pediu:</span> {s.said.ask.text.replace(/\s+/g, ' ')}
+            </p>
+          )}
+          <p className={'away-reply' + (long && !whole ? ' clamped' : '')}>{reply}</p>
+          {long && (
+            <button className="link away-more" onClick={() => setWhole(!whole)}>
+              {whole ? 'Ver menos' : 'Ver a resposta toda'}
+            </button>
+          )}
+        </div>
+      ) : (
+        cardText(s) && <p className="card-line mono">{cardText(s)}</p>
+      )}
+      {(!!files?.n || s.pulls.length > 0) && (
+        <p className="away-facts muted">
+          {!!files?.n && (
+            <span>
+              {files.n} {files.n === 1 ? 'arquivo alterado' : 'arquivos alterados'}
+              {(files.added > 0 || files.removed > 0) && (
+                <>
+                  {' '}
+                  <span className="plus">+{files.added}</span> <span className="minus">−{files.removed}</span>
+                </>
+              )}
+            </span>
+          )}
+          {s.pulls.map((p) => (
+            <a key={p.url} className="away-pr" href={p.url} target="_blank" rel="noopener noreferrer" title={`${p.repo} · ${p.branch}\nAbre no GitHub`}>
+              <span className="pr-num">#{p.number}</span> {p.title} <span className={'pr-review ' + p.review}>{reviewLabel(p.review, true)}</span>
+            </a>
+          ))}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** When, said in a sentence: "às 15:01", "amanhã às 02:00", "seg. às 09:00". */
+function atLabel(at: number, now = Date.now()): string {
+  const d = new Date(at);
+  const time = `às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+  const day = (t: number) => new Date(t).toDateString();
+  if (day(at) === day(now)) return time;
+  if (day(at) === day(now + 86_400_000)) return `amanhã ${time}`;
+  return `${d.toLocaleDateString('pt-BR', { weekday: 'short' })} ${time}`;
+}
+
+/**
+ * A Claude stopped at a usage limit: when it renews, and whether Atalaia sends "continue" then, with
+ * the button to change that. `compact` is the session's toolbar.
+ */
+function LimitNote({ s, compact = false }: { s: SessionInfo; compact?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const limit = s.limit;
+  if (!limit) return null;
+  const set = (on: boolean) => {
+    setBusy(true);
+    api
+      .setContinue(s.id, on)
+      .catch((err: Error) => toast(err.message, 'error'))
+      .finally(() => setBusy(false));
+  };
+  const renews = limit.resetsAt ? atLabel(limit.resetsAt) : null;
+  const text = limit.continueAt
+    ? `Continua sozinho ${atLabel(limit.continueAt)}`
+    : renews
+      ? `Limite renova ${renews}`
+      : 'Limite de uso atingido';
+  const button = limit.continueAt ? (
+    <button className="link" disabled={busy} onClick={() => set(false)}>Não continuar</button>
+  ) : (
+    <button className="link" disabled={busy} onClick={() => set(true)}>{limit.resetsAt && limit.resetsAt > Date.now() ? 'Continuar quando renovar' : 'Continuar agora'}</button>
+  );
+  if (compact) {
+    return (
+      <span className="limit-chip" title={limit.text}>
+        {text} · {button}
+      </span>
+    );
+  }
+  return (
+    <p className="limit-note" title={limit.text}>
+      <span className="pill waiting">Limite de uso</span>
+      <span>{limit.continueAt ? `Renova ${renews ?? 'em breve'}. ${text}.` : renews ? `${text}.` : 'O Claude não disse quando renova.'}</span>
+      {button}
+    </p>
+  );
+}
+
+/** Claude writes Markdown; on a card, the words matter more than the marks. */
+function plainReply(md: string): string {
+  return md
+    .replace(/```[\w-]*\n?/g, '')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function cardText(s: SessionInfo): string {
   return s.prompt?.question || s.notice || s.lastLine;
 }
@@ -1667,6 +1824,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
         <span className="muted mono cmd" title={session.command}>{programLabel(session)}</span>
         <UsageChip session={session} />
         <ContextChip session={session} />
+        <LimitNote s={session} compact />
         <span className="spacer" />
         <WorkspacePicker session={session} workspace={workspace} workspaces={workspaces} />
         {session.worktree ? (
@@ -1682,6 +1840,9 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
             <SplitIcon dir="h" />
           </button>
         </span>
+        <button className="btn" onClick={() => openInEditor(session.id)} title="Abre a pasta da sessão no seu editor de código (escolha qual em Configurações › Mac)">
+          Editor
+        </button>
         <button className={'btn' + (panel === 'files' ? ' on' : '')} aria-pressed={panel === 'files'} onClick={() => toggle('files')}>
           Arquivos
         </button>
@@ -1781,7 +1942,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, workspace, workspa
                 <div className="term-wrap">
                   {/* A resumed session is a new run: a fresh terminal, reconnected. */}
                   <Terminal key={s.runs} sessionId={s.id} focused={focused} onFocus={() => onFocus(s.id)} />
-                  {focused && openFile && panel === 'files' && <DiffView sessionId={s.id} file={openFile} onClose={() => setOpenFile(null)} />}
+                  {focused && openFile && panel === 'files' && <DiffView session={s} file={openFile} onClose={() => setOpenFile(null)} />}
                 </div>
               </section>
               </div>
@@ -2136,7 +2297,14 @@ function SessionSearch({ sessions, past, workspaces, onOpen, onRestore, onClose 
                         <span className="search-name">{h.s.name}</span>
                         <span className="search-where muted">{where(h.s)}</span>
                         {ws && <WsTag ws={ws} />}
-                        <span className="search-state muted">{h.s.kind === 'shell' ? '' : stateLabel(h.s)}</span>
+                        {needsYou(h.s) ? (
+                          <span className="search-state">
+                            <span className={'pill ' + h.s.state}>{stateLabel(h.s)}</span>
+                            <span className="muted time">{ago(now, h.s.stateSince)}</span>
+                          </span>
+                        ) : (
+                          <span className="search-state muted">{h.s.kind === 'shell' ? '' : stateLabel(h.s)}</span>
+                        )}
                       </>
                     )}
                   </li>
@@ -2267,6 +2435,7 @@ function FilesPanel({ session, selected, onSelect }: { session: SessionInfo; sel
       <h2 className="section-title">
         Arquivos alterados {res && <span className="count">{mine.length}</span>}
       </h2>
+      {session.kind === 'agent' && <ReviewNote session={session} />}
       {res && (
         <p className="muted files-sub">
           {res.mode === 'git' ? (
@@ -2373,7 +2542,187 @@ function MediaPreview({ sessionId, file, kind }: { sessionId: string; file: File
 }
 
 /** One file's diff (or its content, when there is nothing to compare with), over the terminal. */
-function DiffView({ sessionId, file, onClose }: { sessionId: string; file: FileChange; onClose: () => void }) {
+/** Writing a review comment: ⌘Enter saves, Esc gives up. */
+function CommentBox({ initial, label, onSave, onCancel }: { initial: string; label: string; onSave: (text: string) => void; onCancel: () => void }) {
+  const [text, setText] = useState(initial);
+  const save = () => text.trim() && onSave(text.trim());
+  return (
+    <div className="comment-box" data-cmd-enter>
+      <textarea
+        className="input"
+        autoFocus
+        rows={3}
+        placeholder="O que mudar aqui"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          // ⌘Enter saves through the shortcut for panes (see 'zoom'), which takes the key first.
+          if (e.key === 'Enter' && e.ctrlKey) {
+            e.preventDefault();
+            save();
+          } else if (e.key === 'Escape') {
+            // Not the diff's Esc (back to the terminal): only this box closes.
+            e.preventDefault();
+            e.stopPropagation();
+            onCancel();
+          }
+        }}
+      />
+      <div className="comment-actions">
+        <span className="muted">⌘Enter</span>
+        <span className="spacer" />
+        <button className="btn quiet" onClick={onCancel}>Cancelar</button>
+        <button className="btn primary" data-cmd-enter-submit disabled={!text.trim()} onClick={save}>{label}</button>
+      </div>
+    </div>
+  );
+}
+
+function PendingComment({ comment, onEdit, onRemove }: { comment: ReviewComment; onEdit: () => void; onRemove: () => void }) {
+  const lines = comment.start === comment.end ? `Linha ${comment.start}` : `Linhas ${comment.start} a ${comment.end}`;
+  return (
+    <div className="pending-comment">
+      <div className="pending-head">
+        <span className="pill pending">Pendente</span>
+        <span className="muted">{lines}{comment.side === 'old' ? ' (removidas)' : ''}</span>
+        <span className="spacer" />
+        <button className="link" onClick={onEdit}>Editar</button>
+        <button className="link danger-link" onClick={onRemove}>Remover</button>
+      </div>
+      <p className="pending-text">{comment.text}</p>
+    </div>
+  );
+}
+
+/** "Enviar review": shows when the session's review has comments; opens the dialog that sends them. */
+function ReviewButton({ session }: { session: SessionInfo }) {
+  const comments = useReview(session.id);
+  const [open, setOpen] = useState(false);
+  if (!comments.length && !open) return null;
+  return (
+    <>
+      <button className="btn primary" onClick={() => setOpen(true)} title="Manda os comentários pendentes ao agente numa mensagem só">
+        Enviar review <span className="count">{comments.length}</span>
+      </button>
+      {/* On the page itself: inside a pane, the terminal's own mouse handling would get its clicks. */}
+      {open && createPortal(<ReviewDialog session={session} comments={comments} onClose={() => setOpen(false)} />, document.body)}
+    </>
+  );
+}
+
+function ReviewDialog({ session, comments, onClose }: { session: SessionInfo; comments: ReviewComment[]; onClose: () => void }) {
+  const [general, setGeneral] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const [error, setError] = useState('');
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  const busyAgent = session.state === 'working' || (session.state === 'waiting' && session.waitReason === 'ask');
+  const send = () => {
+    setBusy(true);
+    setError('');
+    api.enqueue(session.id, reviewMessage(comments, general)).then(
+      () => {
+        discardReview(session.id);
+        toast(busyAgent ? 'Review na fila: vai quando o agente terminar de responder.' : 'Review enviado ao agente.');
+        onClose();
+      },
+      (err: Error) => {
+        setBusy(false);
+        setError(err.message);
+      },
+    );
+  };
+  const files = new Set(comments.map((c) => c.path)).size;
+  return (
+    <div className="overlay" onMouseDown={onClose}>
+      <div className="confirm review-dialog" data-cmd-enter role="dialog" aria-modal="true" aria-labelledby="review-title" onMouseDown={(e) => e.stopPropagation()}>
+        <h2 id="review-title">Enviar review</h2>
+        <p className="muted">
+          {comments.length} {comments.length === 1 ? 'comentário' : 'comentários'} em {files} {files === 1 ? 'arquivo' : 'arquivos'}, numa mensagem só para {session.name}.{' '}
+          {busyAgent ? 'O agente está trabalhando: a mensagem entra na Fila e vai quando ele terminar.' : 'Vai agora.'}
+        </p>
+        <ul className="review-list">
+          {comments.map((c) => (
+            <li key={c.id}>
+              <span className="mono review-place">{placeOf(c).replace(/ \(.*\)$/, '')}</span>
+              <span className="review-text">{c.text}</span>
+              <button className="link danger-link" onClick={() => removeComment(session.id, c.id)} aria-label={`Remover o comentário em ${placeOf(c)}`}>Remover</button>
+            </li>
+          ))}
+        </ul>
+        <textarea
+          className="input"
+          rows={3}
+          placeholder="Comentário geral (opcional)"
+          value={general}
+          onChange={(e) => setGeneral(e.target.value)}
+        />
+        {error && <p className="error">{error}</p>}
+        <div className="confirm-actions">
+          {discarding ? (
+            <button className="btn danger" onClick={() => { discardReview(session.id); onClose(); }}>{comments.length === 1 ? 'Apagar o comentário' : `Apagar os ${comments.length} comentários`}</button>
+          ) : (
+            <button className="btn quiet" onClick={() => setDiscarding(true)}>Descartar review</button>
+          )}
+          <span className="spacer" />
+          <button className="btn" onClick={onClose}>Cancelar</button>
+          <button className="btn primary" data-cmd-enter-submit disabled={busy || !comments.length} onClick={send}>{busy ? 'Enviando…' : 'Enviar review'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** In the files list: how the review works, or the pending one and the button to send it. */
+function ReviewNote({ session }: { session: SessionInfo }) {
+  const comments = useReview(session.id);
+  if (!comments.length) return <p className="muted files-sub">Abra um arquivo e clique no + de uma linha para comentar. Os comentários ficam pendentes e vão juntos ao agente.</p>;
+  return (
+    <div className="review-note">
+      <span>Review pendente</span>
+      <span className="spacer" />
+      <ReviewButton session={session} />
+    </div>
+  );
+}
+
+/** Opens the session's folder in the code editor, or one of its changed files at a line. */
+function openInEditor(sessionId: string, path?: string, line?: number) {
+  api.openInEditor(sessionId, path, line).catch((err: Error) => toast(err.message, 'error'));
+}
+
+/** The line to open a file at: its first added line, or the first line of its first change. */
+function firstChange(rows: DiffRow[]): number | undefined {
+  const add = rows.find((r) => r.kind === 'add' && r.new !== null);
+  if (add) return add.new!;
+  const i = rows.findIndex((r) => r.kind === 'del');
+  if (i < 0) return undefined;
+  for (let j = i - 1; j >= 0; j--) if (rows[j]!.new !== null) return rows[j]!.new! + 1;
+  return 1;
+}
+
+function DiffView({ session, file, onClose }: { session: SessionInfo; file: FileChange; onClose: () => void }) {
+  const sessionId = session.id;
+  const reviewable = session.kind === 'agent';
+  const comments = useReview(sessionId).filter((c) => c.path === file.path);
+  /** The lines being commented on, before the comment is added. `anchor` is where a ⇧ click extends from. */
+  const [draft, setDraft] = useState<{ side: 'new' | 'old'; start: number; end: number; anchor: number } | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  useEffect(() => {
+    setDraft(null);
+    setEditing(null);
+  }, [file.path]);
   const [diff, setDiff] = useState<FileDiff | null>(null);
   const [error, setError] = useState('');
   const media = mediaKind(file.path);
@@ -2398,6 +2747,22 @@ function DiffView({ sessionId, file, onClose }: { sessionId: string; file: FileC
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   const rows = diff?.kind === 'diff' ? diffRows(diff.text) : diff?.kind === 'text' ? diff.text.replace(/\n$/, '').split('\n').map((t, i): DiffRow => ({ kind: 'ctx', old: null, new: i + 1, text: t })) : [];
+  const lineOf = (r: DiffRow): { side: 'new' | 'old'; n: number } => (r.kind === 'del' ? { side: 'old', n: r.old! } : { side: 'new', n: r.new! });
+  const inRange = (r: DiffRow, c: { side: 'new' | 'old'; start: number; end: number }) =>
+    c.side === 'new' ? r.kind !== 'del' && r.new !== null && r.new >= c.start && r.new <= c.end : r.kind !== 'add' && r.old !== null && r.old >= c.start && r.old <= c.end;
+  const endsAt = (r: DiffRow, c: { side: 'new' | 'old'; end: number }) => (c.side === 'new' ? r.kind !== 'del' && r.new === c.end : r.kind === 'del' && r.old === c.end);
+  const pick = (r: DiffRow, extend: boolean) => {
+    const { side, n } = lineOf(r);
+    setEditing(null);
+    if (extend && draft && draft.side === side) setDraft({ ...draft, start: Math.min(draft.anchor, n), end: Math.max(draft.anchor, n) });
+    else setDraft({ side, start: n, end: n, anchor: n });
+  };
+  const saveDraft = (text: string) => {
+    if (!draft) return;
+    const quote = rows.filter((r) => (r.kind === 'add' || r.kind === 'del' || r.kind === 'ctx') && inRange(r, draft)).map((r) => r.text);
+    addComment(sessionId, { path: file.path, side: draft.side, start: draft.start, end: draft.end, quote, text });
+    setDraft(null);
+  };
   return (
     <section className="diff-view" aria-label={`Mudanças em ${file.path}`}>
       <header className="diff-head">
@@ -2408,6 +2773,12 @@ function DiffView({ sessionId, file, onClose }: { sessionId: string; file: FileC
         </span>
         <span className="mono muted">{fileMeta(file)}</span>
         <span className="spacer" />
+        {reviewable && <ReviewButton session={session} />}
+        {file.op !== 'deleted' && (
+          <button className="btn" onClick={() => openInEditor(sessionId, file.path, firstChange(rows))} title="Abre o arquivo no seu editor de código, na primeira mudança. Clique no número de uma linha para abrir nela.">
+            Abrir no editor
+          </button>
+        )}
         <button className="btn" onClick={onClose}>Voltar ao terminal</button>
       </header>
       <div className="diff-body">
@@ -2427,14 +2798,59 @@ function DiffView({ sessionId, file, onClose }: { sessionId: string; file: FileC
                     <td colSpan={3}>{r.text}</td>
                   </tr>
                 ) : (
-                  <tr key={i} className={r.kind}>
+                  <Fragment key={i}>
+                  <tr className={r.kind + (draft && inRange(r, draft) ? ' picked' : '') + (comments.some((c) => inRange(r, c)) ? ' commented' : '')}>
                     <td className="ln">{r.old ?? ''}</td>
-                    <td className="ln">{r.new ?? ''}</td>
+                    {r.new !== null && file.op !== 'deleted' ? (
+                      <td className="ln go" title="Abrir no editor nesta linha" onClick={() => openInEditor(sessionId, file.path, r.new!)}>
+                        {r.new}
+                      </td>
+                    ) : (
+                      <td className="ln">{r.new ?? ''}</td>
+                    )}
                     <td className="code">
+                      {reviewable && (
+                        <button
+                          className="add-comment"
+                          title="Comentar esta linha. ⇧ clique em outra estende o trecho."
+                          aria-label={`Comentar a linha ${lineOf(r).n}`}
+                          onClick={(e) => pick(r, e.shiftKey)}
+                        >
+                          +
+                        </button>
+                      )}
                       <span className="sign" aria-hidden="true">{r.kind === 'add' ? '+' : r.kind === 'del' ? '−' : ' '}</span>
                       {r.text}
                     </td>
                   </tr>
+                  {comments.filter((c) => endsAt(r, c)).map((c) => (
+                    <tr key={c.id} className="review-row">
+                      <td colSpan={3}>
+                        {editing === c.id ? (
+                          <CommentBox
+                            initial={c.text}
+                            label="Salvar"
+                            onSave={(text) => {
+                              editComment(sessionId, c.id, text);
+                              setEditing(null);
+                            }}
+                            onCancel={() => setEditing(null)}
+                          />
+                        ) : (
+                          <PendingComment comment={c} onEdit={() => setEditing(c.id)} onRemove={() => removeComment(sessionId, c.id)} />
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {draft && endsAt(r, draft) && (
+                    <tr className="review-row">
+                      <td colSpan={3}>
+                        <p className="review-where muted">{placeOf({ path: file.path, ...draft })}</p>
+                        <CommentBox initial="" label="Adicionar ao review" onSave={saveDraft} onCancel={() => setDraft(null)} />
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ),
               )}
             </tbody>
@@ -2508,6 +2924,7 @@ function QueuePanel({ session }: { session: SessionInfo }) {
           </button>
         </div>
       </form>
+      <QueuePrompts session={session} toast={toast} />
     </aside>
   );
 }
@@ -2538,7 +2955,8 @@ function Timeline({ session }: { session: SessionInfo }) {
             <span className="tl-dot" aria-hidden="true" />
             <span className="tl-text">
               <span className="tl-what">{eventLabel(e)}</span>
-              {e.text && e.kind !== 'created' && <span className="tl-detail">{e.text}</span>}
+              {/* A message's and an exit's text is already in the label. */}
+              {e.text && e.kind !== 'created' && e.kind !== 'message' && e.kind !== 'exited' && <span className="tl-detail">{e.text}</span>}
               {e.kind === 'created' && e.text && <span className="tl-detail mono">{e.text}</span>}
             </span>
           </li>
@@ -2867,11 +3285,6 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
       </form>
     </div>
   );
-}
-
-/** Asking for you, or something happened there that you have not looked at. Plain shells never are. */
-function needsYou(s: SessionInfo): boolean {
-  return s.kind !== 'shell' && (s.state === 'waiting' || s.unseen);
 }
 
 const AGENT_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', aider: 'Aider', opencode: 'opencode', 'cursor-agent': 'Cursor', amp: 'Amp', goose: 'Goose' };

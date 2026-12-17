@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { installClaudeAdapter } from '../src/adapters.ts';
-import { planStatus, quotaPeriod, readLimits } from '../src/plan.ts';
+import { limitResetsAt, planStatus, quotaPeriod, readLimits } from '../src/plan.ts';
 import { contextOf } from '../src/sessions.ts';
 import { cleanSettings } from '../src/settings.ts';
-import { DEFAULT_SETTINGS } from '../../shared/src/protocol.ts';
+import { DEFAULT_SETTINGS, type PlanStatus } from '../../shared/src/protocol.ts';
 
 const HOUR = 3600_000;
 const none = { usd: null, day: 1 };
@@ -107,4 +107,26 @@ test('the status line notes the limits and still runs your own', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('usage limit: when it renews, from its message or the plan', () => {
+  const at = new Date(2026, 11, 16, 14, 20).getTime(); // a Wednesday, 14:20 here
+  const local = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime();
+  assert.equal(limitResetsAt('Claude AI usage limit reached|1797472800', at, null), 1797472800_000);
+  assert.equal(limitResetsAt("You've hit your limit · resets 3pm (America/Sao_Paulo)", at, null), local(16, 15));
+  assert.equal(limitResetsAt('5-hour limit reached ∙ resets 2am', at, null), local(17, 2), 'tomorrow, when the hour has passed');
+  assert.equal(limitResetsAt('limit reached, resets 3:30pm', at, null), local(16, 15, 30));
+  assert.equal(limitResetsAt('limit reached, resets 12am', at, null), local(17, 0));
+  assert.equal(limitResetsAt('Weekly limit reached ∙ resets Mon 9am', at, null), local(21, 9));
+  assert.equal(limitResetsAt('Weekly limit reached ∙ resets Wed 9am', at, null), local(23, 9), 'the same weekday, already past: next week');
+  assert.equal(limitResetsAt('limite atingido, renova 18:45', at, null), null, 'only the words Claude Code uses');
+  const plan = (five: number, week: number) => ({
+    at, spend: null, quota: null,
+    fiveHour: { percent: five, resetsAt: local(16, 17), tokens: 0, cost: 0 },
+    week: { percent: week, resetsAt: local(20, 10), tokens: 0, cost: 0 },
+  }) as unknown as PlanStatus;
+  assert.equal(limitResetsAt('Usage limit reached', at, plan(100, 40)), local(16, 17));
+  assert.equal(limitResetsAt('Usage limit reached', at, plan(100, 100)), local(20, 10), 'both full: the later one');
+  assert.equal(limitResetsAt('Usage limit reached', at, plan(80, 50)), local(16, 17), 'none full: the 5-hour one');
+  assert.equal(limitResetsAt('Usage limit reached', at, null), null);
 });

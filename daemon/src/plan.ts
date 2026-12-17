@@ -77,3 +77,37 @@ export function planStatus(
     quota: q,
   };
 }
+
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+/**
+ * When a usage limit Claude Code hit renews: the time its message gives ("…limit reached|1767225600",
+ * "resets 3pm", "resets Mon 9:30am", "resets 15:00"), read in this Mac's time zone, else the end of the
+ * plan's window that is full (or of the 5-hour one). Null when nothing says.
+ */
+export function limitResetsAt(text: string, at: number, plan: PlanStatus | null): number | null {
+  const epoch = /\|(\d{10})\b/.exec(text);
+  if (epoch) return Number(epoch[1]) * 1000;
+  const m = /resets?\s+(?:at\s+)?(?:(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?,?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i.exec(text);
+  if (m) {
+    let hour = Number(m[2]);
+    const minute = Number(m[3] ?? 0);
+    const half = m[4]?.toLowerCase();
+    if (half === 'pm' && hour < 12) hour += 12;
+    if (half === 'am' && hour === 12) hour = 0;
+    if (hour < 24 && minute < 60) {
+      const d = new Date(at);
+      d.setHours(hour, minute, 0, 0);
+      if (m[1]) {
+        const want = WEEKDAYS.indexOf(m[1].toLowerCase());
+        d.setDate(d.getDate() + ((want - d.getDay() + 7) % 7));
+        if (d.getTime() <= at) d.setDate(d.getDate() + 7);
+      } else if (d.getTime() <= at) d.setDate(d.getDate() + 1);
+      return d.getTime();
+    }
+  }
+  const windows = [plan?.fiveHour, plan?.week].filter((w): w is PlanWindow => !!w && w.resetsAt !== null);
+  const full = windows.filter((w) => w.percent >= 100).map((w) => w.resetsAt!);
+  if (full.length) return Math.max(...full);
+  return plan?.fiveHour?.resetsAt ?? null;
+}

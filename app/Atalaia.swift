@@ -993,6 +993,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             .separator(),
             act("Buscar no terminal", "f", "{kind:'find'}", id: "find"),
             act("Limpar terminal", "k", "{kind:'clear'}", mods: [.command, .shift], id: "clear"),
+            .separator(),
+            act("Prompts salvos…", "p", "{kind:'prompts'}", id: "prompts"),
         ])
         var goItems = [act("Visão geral", "0", "{kind:'goto',index:0}", id: "overview"), act("Buscar sessão…", "k", "{kind:'search'}", id: "search"), .separator()]
         for i in 1...9 { goItems.append(act("Sessão \(i)", "\(i)", "{kind:'goto',index:\(i)}")) }
