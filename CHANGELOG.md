@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.13.0 — 2026-12-17
 
 - **Juntar abas numa tela só**: arraste uma aba de sessão até o terminal de outra (segurar sobre a aba de destino abre ela). Perto de uma borda, os terminais entram daquele lado, até 4 na tela.
 - **Reordenar abas mais fácil**: arrastar uma aba mostra uma linha azul onde ela vai cair, e o arraste pega também em cima do nome da aba.
