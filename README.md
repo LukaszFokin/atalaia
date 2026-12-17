@@ -23,13 +23,13 @@ Com três ou quatro agentes trabalhando ao mesmo tempo, o difícil é saber qual
 
 ## Destaques
 
-- **Precisa de você.** Sessões esperando resposta, que terminaram ou falharam sobem para o topo. As opções da pergunta viram botões, e dá para responder sem abrir o terminal, até pelo aviso do Mac.
-- **Feito para o Claude Code.** O Atalaia sabe quando o Claude está trabalhando, quando pediu permissão e quando é sua vez. Mostra o contexto ocupado, os limites do plano, o que ele tem rodando em segundo plano e retoma a conversa de onde parou.
+- **Precisa de você.** Sessões esperando resposta, que terminaram ou falharam sobem para o topo, com o que você pediu e o que o agente respondeu. As opções da pergunta viram botões, e dá para responder sem abrir o terminal, até pelo aviso do Mac.
+- **Feito para o Claude Code.** O Atalaia sabe quando o Claude está trabalhando, quando pediu permissão e quando é sua vez. Mostra o contexto ocupado, os limites do plano, o que ele tem rodando em segundo plano, retoma a conversa de onde parou e continua sozinho quando o limite de uso renova.
 - **Sessões que não caem.** Tudo mora num tmux só do Atalaia. Reiniciar o daemon, atualizar ou fechar o app não derruba nada.
 - **Workspaces.** Agrupe as sessões por projeto, com nome e cor, e arraste para reorganizar.
 - **Worktrees e pull requests.** Abra uma sessão isolada num branch novo ou a partir de um PR. O Atalaia acompanha os PRs que as sessões abriram, com review e CI.
-- **Arquivos alterados.** Veja o que cada sessão mudou desde que começou, com diff, imagens lado a lado, áudio e vídeo.
-- **Terminal de uso diário.** Tela dividida em até 4 painéis, busca, links clicáveis, fila de mensagens para o agente e atalhos que você muda como quiser.
+- **Arquivos alterados e review.** Veja o que cada sessão mudou desde que começou, com diff, imagens lado a lado, áudio e vídeo. Comente nas linhas como num review do GitHub e mande tudo ao agente de uma vez, ou abra o arquivo no seu editor na linha certa.
+- **Terminal de uso diário.** Tela dividida em até 4 painéis, busca, links clicáveis, fila de mensagens para o agente, prompts salvos (⌘P) e atalhos que você muda como quiser.
 - **App nativo.** Janela própria, ícone na barra de menu com o número de pendências, avisos do macOS e atualização com um clique.
 
 ![Dois terminais lado a lado: um servidor local e testes em watch](docs/assets/terminals.png)
