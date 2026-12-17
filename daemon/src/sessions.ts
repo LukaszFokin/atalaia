@@ -1445,7 +1445,9 @@ export class SessionManager extends EventEmitter {
    */
   private async foregroundAgent(live: Live, current: string, tty: string, now: number): Promise<string | null> {
     const name = current.replace(/^-/, '');
-    if (!name || SHELLS.has(name) || !tty.startsWith('/dev/')) {
+    // Only a runner (node, env, python…) or a binary named by its version can hide an agent: anything
+    // else (sleep, vim, git…) is what it says, and needs no `ps`.
+    if (!name || SHELLS.has(name) || !(RUNNERS.test(name) || /^\d+(\.\d+)+$/.test(name)) || !tty.startsWith('/dev/')) {
       live.fg = null;
       return null;
     }
@@ -1528,6 +1530,8 @@ export class SessionManager extends EventEmitter {
           live.info.exitCode = code === '' || code === undefined ? null : Number(code);
           live.exitedAt = Number(deadTime) ? Number(deadTime) * 1000 : now;
           this.store?.setEnded(live.info.id, live.exitedAt, live.info.exitCode);
+          // Into the timeline now, before this poll waits on anything: whoever sees it ended finds the end there.
+          this.record(live);
           for (const sub of live.subs.keys()) sub.sendMessage({ t: 'exited', code: live.info.exitCode });
           // A plain shell that ended was closed by you (exit, Ctrl-D): it goes, like a terminal tab.
           // Worktree shells stay, so you choose what happens to the folder.
