@@ -814,8 +814,7 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 
 .main { min-width: 0; }
 .tabbar { display: flex; align-items: flex-end; gap: 2px; height: 32px; flex: none; padding: 0 6px 0 4px; background: var(--bg-side); border-bottom: 1px solid var(--line); }
-.tabbar > .icon-btn, .tabbar-lead, .tabbar-actions { align-self: center; }
-.tabbar-lead { display: flex; margin-right: 2px; }
+.tabbar > .icon-btn, .tabbar-actions { align-self: center; }
 .tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; overflow: hidden; }
 .tab { display: flex; align-items: center; height: 26px; min-width: 64px; max-width: 200px; flex: 0 1 auto; margin-bottom: -1px; border: 1px solid transparent; border-bottom: 0; border-radius: 6px 6px 0 0; color: var(--muted); }
 .tab:hover { background: var(--hover); color: var(--text-2); }
@@ -898,3 +897,12 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 .file-body { flex: 1; overflow: auto; padding: 6px 0; font-family: 'SF Mono', Menlo, monospace; }
 .file-msg { margin: 16px; font-size: 12px; }
 .project-title .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The sidebar folded away (⌘B) */
+.rail { width: 52px; flex: none; background: var(--bg-side); border-right: 1px solid var(--line); padding: 12px 0; display: flex; flex-direction: column; align-items: center; gap: 4px; overflow-y: auto; }
+.rail-group { display: flex; flex-direction: column; gap: 2px; padding: 6px 0 0; margin-top: 4px; border-top: 1px solid var(--line); }
+.rail-btn { position: relative; width: 34px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--text-2); cursor: pointer; }
+.rail-group .rail-btn { box-shadow: inset 2px 0 0 color-mix(in srgb, var(--ws, var(--line-3)) 70%, transparent); }
+.rail-btn:hover { background: var(--hover); }
+.rail-btn.active { background: var(--raised); }
+.rail-badge { position: absolute; top: 0; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--wait); color: var(--on-wait); font-size: 9px; font-weight: 700; line-height: 14px; }
+.rail { padding-top: 4px; }

@@ -73,7 +73,7 @@ Tudo o que o Atalaia faz, em detalhe. Para começar, veja o [README](../README.m
   - Copiar a seleção com ⌘C e colar com ⌘V.
   - Links abrem com um clique: endereços `http(s)://` no texto e os links que o programa marca (o Claude marca os dele). No app abrem no seu navegador.
   - **⇧Enter** manda uma quebra de linha (Ctrl-J), que o Claude Code entende como "nova linha" em vez de enviar.
-  - **⌘B** (⌥B no navegador) esconde a barra lateral; um ícone no começo da barra de abas mostra ela de novo. ⌥⇧[ e ⌥⇧] trocam de aba.
+  - **⌘B** (⌥B no navegador) esconde a barra lateral; fica uma faixa estreita com um ponto por sessão. ⌥⇧[ e ⌥⇧] trocam de aba.
   - ⌥/ ou "Atalhos" mostra a lista. No navegador ⌘T, ⌘W e ⌘1–9 são do navegador e a página não consegue pegar, por isso lá os atalhos usam ⌥ (Option). No app eles usam ⌘ (e ⌥ continua valendo).
 
 ## App do Mac

@@ -353,6 +353,20 @@ export function App() {
 
   return (
     <div className="app">
+      {!sideOpen && (
+        <Rail
+          groups={groupSessions(all, workspaces)}
+          needs={needs.length}
+          overview={effective.kind === 'overview'}
+          pullsView={effective.kind === 'pulls'}
+          pullsWaiting={pullsWaiting}
+          onPulls={() => setView({ kind: 'pulls' })}
+          focus={effective.kind === 'session' ? layout.focus : null}
+          onExpand={() => setSideOpen(true)}
+          onOverview={() => setView({ kind: 'overview' })}
+          onOpen={(id) => open(id)}
+        />
+      )}
       <nav className="sidebar" aria-label="Navegação" hidden={!sideOpen} style={{ width: sideWidth }}>
         <div className="side-top">
           <span className="brand">Atalaia</span>
@@ -460,7 +474,6 @@ export function App() {
           onClose={(id) => setTabs((t) => closeTab(t, id))}
           onMove={(id, before) => setTabs((t) => moveTab(t, id, before))}
           onNew={() => newTab(tabProject?.id ?? null)}
-          lead={!sideOpen && <IconButton icon="sidebar" label={`Mostrar a barra lateral (${IN_APP ? '⌘B' : '⌘B ou ⌥B'})`} onClick={() => setSideOpen(true)} />}
           actions={
             <>
               {effective.kind === 'session' && current && (
@@ -1397,6 +1410,43 @@ function convLabel(state: SessionInfo['state']): string {
 }
 
 /** The sidebar folded away (⌘B): a thin strip with the overview and one mark per session. */
+function Rail({ groups, needs, overview, pullsView, pullsWaiting, onPulls, focus, onExpand, onOverview, onOpen }: {
+  groups: { ws: Workspace | null; items: SessionInfo[] }[];
+  needs: number;
+  overview: boolean;
+  pullsView: boolean;
+  pullsWaiting: number;
+  onPulls: () => void;
+  focus: string | null;
+  onExpand: () => void;
+  onOverview: () => void;
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <nav className="rail" aria-label="Navegação">
+      <button className="rail-btn" onClick={onExpand} title={`Mostrar a barra lateral (${IN_APP ? '⌘B' : '⌘B ou ⌥B'})`} aria-label="Mostrar a barra lateral">
+        ›
+      </button>
+      <button className={'rail-btn' + (overview ? ' active' : '')} onClick={onOverview} title="Visão geral" aria-label="Visão geral">
+        ▦{needs > 0 && <span className="rail-badge">{needs}</span>}
+      </button>
+      <button className={'rail-btn rail-pr' + (pullsView ? ' active' : '')} onClick={onPulls} title="Pull requests" aria-label="Pull requests">
+        PR{pullsWaiting > 0 && <span className="rail-badge review">{pullsWaiting}</span>}
+      </button>
+      {groups.map((g) => (
+        <div key={g.ws?.id ?? 'none'} className="rail-group" style={g.ws ? ({ '--ws': g.ws.color } as CSSProperties) : undefined}>
+          {g.items.map((s) => (
+            <button key={s.id} className={'rail-btn' + (focus === s.id ? ' active' : '')} onClick={() => onOpen(s.id)} title={`${s.name}${s.kind !== 'shell' ? ' · ' + stateLabel(s) : ''}`} aria-label={s.name}>
+              <KindMark s={s} />
+            </button>
+          ))}
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+
 /**
  * A click anywhere on a row or card opens it, except on or around its own controls (buttons, the
  * reply box, the inline confirm, so a near miss doesn't navigate away) and
@@ -3403,7 +3453,7 @@ function tabInfo(t: Tab, byId: Map<string, SessionInfo>, wsById: Map<string, Wor
 }
 
 /** The tabs across the top, with the active tab's actions on the right. Drag to reorder; middle click closes. */
-function TabBar({ tabs, byId, wsById, renaming, setRenaming, onPick, onClose, onMove, onNew, lead, actions }: {
+function TabBar({ tabs, byId, wsById, renaming, setRenaming, onPick, onClose, onMove, onNew, actions }: {
   tabs: Tabs;
   byId: Map<string, SessionInfo>;
   wsById: Map<string, Workspace>;
@@ -3413,14 +3463,12 @@ function TabBar({ tabs, byId, wsById, renaming, setRenaming, onPick, onClose, on
   onClose: (id: string) => void;
   onMove: (id: string, before: string | null) => void;
   onNew: () => void;
-  lead: ReactNode;
   actions: ReactNode;
 }) {
   const [drag, setDrag] = useState<string | null>(null);
   const ids = tabs.list.map((t) => t.id);
   return (
     <div className="tabbar">
-      {lead && <div className="tabbar-lead">{lead}</div>}
       <div className="tabs" role="tablist" aria-label="Abas">
         {tabs.list.map((t) => {
           const info = tabInfo(t, byId, wsById);
