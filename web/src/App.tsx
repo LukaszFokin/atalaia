@@ -2138,7 +2138,39 @@ function WorkspacePicker({ session, workspace, workspaces }: { session: SessionI
   );
 }
 
-/** Opens the Mac's folder dialog (the window shows up on this Mac, maybe behind the browser). */
+function commonPrefix(list: string[]): string {
+  let p = list[0] ?? '';
+  for (const s of list) while (!s.startsWith(p)) p = p.slice(0, -1);
+  return p;
+}
+
+type PickerWindow = {
+  atalaiaPicker?: boolean;
+  __atalaiaPicked?: (id: string, path: string | null) => void;
+  webkit?: { messageHandlers?: { atalaia?: { postMessage: (m: unknown) => void } } };
+};
+const picks = new Map<string, (path: string | null) => void>();
+
+/**
+ * In the app, its own folder panel: it opens at once, over the window. Null in a browser (or an
+ * older app), where the daemon opens the Mac's dialog instead.
+ */
+function appPickFolder(start: string): Promise<string | null> | null {
+  const w = window as PickerWindow;
+  const app = w.webkit?.messageHandlers?.atalaia;
+  if (!w.atalaiaPicker || !app) return null;
+  w.__atalaiaPicked ??= (id, path) => {
+    picks.get(id)?.(path);
+    picks.delete(id);
+  };
+  return new Promise((resolve) => {
+    const id = 'p' + Date.now().toString(36);
+    picks.set(id, resolve);
+    app.postMessage({ t: 'pickFolder', id, start });
+  });
+}
+
+/** Opens a folder dialog: the app's own, or the Mac's through the daemon (maybe behind the browser). */
 function PickFolderButton({ start, onPicked }: { start: string; onPicked: (path: string) => void }) {
   const [busy, setBusy] = useState(false);
   return (
@@ -2149,8 +2181,7 @@ function PickFolderButton({ start, onPicked }: { start: string; onPicked: (path:
       title="Abre o seletor de pastas do Mac"
       onClick={() => {
         setBusy(true);
-        api
-          .pickFolder(start)
+        (appPickFolder(start) ?? api.pickFolder(start))
           .then((p) => p && onPicked(p), (err: Error) => toast(err.message, 'error'))
           .finally(() => setBusy(false));
       }}
@@ -3096,6 +3127,22 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
     };
   }, [cwd]);
 
+  // Subfolders that complete what is typed, for the list under the field and for Tab.
+  const [suggested, setSuggested] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    const t = window.setTimeout(() => {
+      api.folders(cwd).then(
+        (f) => live && setSuggested(f),
+        () => live && setSuggested([]),
+      );
+    }, 120);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [cwd]);
+
   const canIsolate = !!folder?.repo;
   const repoRoot = folder?.repo?.root ?? null;
 
@@ -3190,7 +3237,29 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
           <div className="field">
             <label className="label" htmlFor="cwd">Pasta</label>
             <div className="input-row">
-              <input id="cwd" className="input mono" value={cwd} onChange={(e) => setCwd(e.target.value)} required />
+              <input
+                id="cwd"
+                className="input mono"
+                value={cwd}
+                list="cwd-list"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => setCwd(e.target.value)}
+                onKeyDown={(e) => {
+                  // Tab completes, like a shell: the one folder that fits, or as far as they all agree.
+                  if (e.key !== 'Tab' || e.shiftKey || !suggested.length) return;
+                  const next = suggested.length === 1 ? suggested[0]! + '/' : commonPrefix(suggested);
+                  if (next.length <= cwd.length) return;
+                  e.preventDefault();
+                  setCwd(next);
+                }}
+                required
+              />
+              <datalist id="cwd-list">
+                {suggested.map((f) => (
+                  <option key={f} value={f} />
+                ))}
+              </datalist>
               <PickFolderButton start={cwd} onPicked={(p) => setCwd(shortPath(p))} />
             </div>
             {folder && !folder.exists && <span className="hint warn">Pasta não encontrada.</span>}

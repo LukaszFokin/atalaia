@@ -445,6 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func bridgeScript(permission: String) -> String {
         """
         window.atalaiaApp = true;
+        window.atalaiaPicker = true;
         window.addEventListener('error', function (e) { window.webkit.messageHandlers.atalaia.postMessage({ t: 'log', text: 'error: ' + e.message + ' @' + e.filename + ':' + e.lineno }); });
         window.addEventListener('unhandledrejection', function (e) { window.webkit.messageHandlers.atalaia.postMessage({ t: 'log', text: 'rejection: ' + String(e.reason) }); });
         (function () {
@@ -696,12 +697,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             startFailed = false
             updating = false
             loadHome()
+        case "pickFolder":
+            guard let id = body["id"] as? String else { return }
+            pickFolder(id: id, start: body["start"] as? String ?? "")
         case "openLog":
             if FileManager.default.fileExists(atPath: daemon.logPath) {
                 NSWorkspace.shared.open(URL(fileURLWithPath: daemon.logPath))
             }
         default:
             break
+        }
+    }
+
+    /// "Escolher…" in Nova sessão: the folder panel as a sheet on the window, at once. The daemon's
+    /// way (osascript) starts a process and can open behind the window.
+    func pickFolder(id: String, start: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Escolher"
+        panel.message = "Escolha a pasta"
+        let path = (start as NSString).expandingTildeInPath
+        var isDir: ObjCBool = false
+        if !start.isEmpty, FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
+            panel.directoryURL = URL(fileURLWithPath: path)
+        }
+        let safeId = id.filter { $0.isLetter || $0.isNumber }
+        panel.beginSheetModal(for: window) { response in
+            let picked = response == .OK ? panel.url?.path : nil
+            let arg = (try? JSONSerialization.data(withJSONObject: [picked as Any? ?? NSNull()])).flatMap { String(data: $0, encoding: .utf8) } ?? "[null]"
+            self.web.evaluateJavaScript("window.__atalaiaPicked && window.__atalaiaPicked('\(safeId)', \(arg)[0])", completionHandler: nil)
         }
     }
 

@@ -804,6 +804,13 @@ test('rename and move a session; a renamed shell keeps its name after cd', async
   await api('DELETE', `/api/workspaces/${ws.id}`);
 });
 
+test('folders suggests the subfolders that complete a typed path', async () => {
+  const repo = gitRepo();
+  const r = await api<{ folders: string[] }>('GET', `/api/folders?path=${encodeURIComponent(repo + '/s')}`);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.folders, [join(repo, 'src')]);
+});
+
 test('pick-folder asks the picker on this machine and returns its answer; cancel is null', async () => {
   pickerAnswer = '/tmp/escolhida';
   const r = await api<{ path: string | null }>('POST', '/api/pick-folder', { start: '~/Documents' });

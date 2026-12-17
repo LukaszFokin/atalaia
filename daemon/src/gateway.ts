@@ -2,6 +2,7 @@ import type { SettingsStore } from './settings.ts';
 import { chooseEditor, editorArgs, findEditors, openInEditor } from './editor.ts';
 import { findPaths, openPath } from './links.ts';
 import { BrowseError, listDir, readText } from './browse.ts';
+import { suggestFolders } from './folders.ts';
 import { DEFAULT_SETTINGS, type PlanStatus, type Settings } from '../../shared/src/protocol.ts';
 import type { Updates } from './updates.ts';
 import { createReadStream } from 'node:fs';
@@ -273,6 +274,9 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     if (url.pathname === '/api/branches' && req.method === 'GET') {
       const path = expandHome(String(url.searchParams.get('path') ?? '').trim() || '~');
       return sendJson(res, 200, await sessions.branchesOf(path));
+    }
+    if (url.pathname === '/api/folders' && req.method === 'GET') {
+      return sendJson(res, 200, { folders: await suggestFolders(String(url.searchParams.get('path') ?? '')) });
     }
     if (url.pathname === '/api/folder' && req.method === 'GET') {
       const path = expandHome(String(url.searchParams.get('path') ?? '').trim() || '~');
