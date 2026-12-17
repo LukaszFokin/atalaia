@@ -405,8 +405,10 @@ export function App() {
           needs={needs.length}
           overview={effective.kind === 'overview'}
           pullsView={effective.kind === 'pulls'}
+          usageView={effective.kind === 'usage'}
           pullsWaiting={pullsWaiting}
           onPulls={() => setView({ kind: 'pulls' })}
+          onUsage={() => setView({ kind: 'usage' })}
           focus={effective.kind === 'session' ? layout.focus : null}
           onExpand={() => setSideOpen(true)}
           onOverview={() => setView({ kind: 'overview' })}
@@ -1632,13 +1634,15 @@ function convLabel(state: SessionInfo['state']): string {
 }
 
 /** The sidebar folded away (⌘B): a thin strip with the overview and one mark per session. */
-function Rail({ groups, needs, overview, pullsView, pullsWaiting, onPulls, focus, onExpand, onOverview, onOpen }: {
+function Rail({ groups, needs, overview, pullsView, usageView, pullsWaiting, onPulls, onUsage, focus, onExpand, onOverview, onOpen }: {
   groups: { ws: Workspace | null; items: SessionInfo[] }[];
   needs: number;
   overview: boolean;
   pullsView: boolean;
+  usageView: boolean;
   pullsWaiting: number;
   onPulls: () => void;
+  onUsage: () => void;
   focus: string | null;
   onExpand: () => void;
   onOverview: () => void;
@@ -1647,13 +1651,18 @@ function Rail({ groups, needs, overview, pullsView, pullsWaiting, onPulls, focus
   return (
     <nav className="rail" aria-label="Navegação">
       <button className="rail-btn" onClick={onExpand} title={`Mostrar a barra lateral (${IN_APP ? '⌘B' : '⌘B ou ⌥B'})`} aria-label="Mostrar a barra lateral">
-        ›
+        <Icon name="sidebar" />
       </button>
       <button className={'rail-btn' + (overview ? ' active' : '')} onClick={onOverview} title="Visão geral" aria-label="Visão geral">
-        ▦{needs > 0 && <span className="rail-badge">{needs}</span>}
+        <Icon name="overview" />
+        {needs > 0 && <span className="rail-badge">{needs}</span>}
       </button>
-      <button className={'rail-btn rail-pr' + (pullsView ? ' active' : '')} onClick={onPulls} title="Pull requests" aria-label="Pull requests">
-        PR{pullsWaiting > 0 && <span className="rail-badge review">{pullsWaiting}</span>}
+      <button className={'rail-btn' + (pullsView ? ' active' : '')} onClick={onPulls} title="Pull requests" aria-label="Pull requests">
+        <Icon name="pr" />
+        {pullsWaiting > 0 && <span className="rail-badge review">{pullsWaiting}</span>}
+      </button>
+      <button className={'rail-btn' + (usageView ? ' active' : '')} onClick={onUsage} title="Uso" aria-label="Uso">
+        <Icon name="usage" />
       </button>
       {groups.map((g) => (
         <div key={g.ws?.id ?? 'none'} className="rail-group" style={g.ws ? ({ '--ws': g.ws.color } as CSSProperties) : undefined}>
