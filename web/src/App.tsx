@@ -11,7 +11,7 @@ import { PromptPicker, QueuePrompts } from './Prompts.tsx';
 import { byUrgency, needsYou, searchPast, searchSessions } from './search.ts';
 import { addComment, discardReview, editComment, placeOf, removeComment, reviewMessage, useReview, type ReviewComment } from './review.ts';
 import { leaves, MAX_PANES, movePane, neighbour, rects, spotAt, type Dir, type Layout, type Spot } from './layout.ts';
-import { activeTab, closePane, closeTab, loadTabs, moveTab, openFile, openPage, openProject, openSession, prune, saveTabs, withLayout, type FileTab, type Page, type Tab, type Tabs } from './tabs.ts';
+import { activeTab, closePane, closeTab, dropSession, loadTabs, moveTab, openFile, openPage, openProject, openSession, prune, saveTabs, withLayout, type FileTab, type Page, type Tab, type Tabs } from './tabs.ts';
 import { Icon, type IconName } from './Icons.tsx';
 import { FileTree, FileView, marksOf } from './FileTree.tsx';
 
@@ -158,9 +158,12 @@ export function App() {
     };
     save().catch((err: Error) => toast(err.message, 'error'));
   };
+  /** A session from the sidebar is over a page that is not a terminal: dropping opens it. */
+  const [dropOpen, setDropOpen] = useState(false);
   const dragEnd = () => {
     setDragging(null);
     setDropAt(null);
+    setDropOpen(false);
   };
   /** A session moved with ⌥↑↓ keeps the keyboard, even when it lands in another workspace's list. */
   const keepFocus = useRef<{ id: string; until: number } | null>(null);
@@ -492,7 +495,26 @@ export function App() {
           }
         />
         <div className="work-area">
-          <div className="content">
+          <div
+            className={'content' + (dragging && effective.kind !== 'session' && dropOpen ? ' drop-open' : '')}
+            {...(dragging && effective.kind !== 'session'
+              ? {
+                  onDragOver: (e: React.DragEvent) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    setDropOpen(true);
+                  },
+                  onDragLeave: (e: React.DragEvent) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropOpen(false);
+                  },
+                  onDrop: (e: React.DragEvent) => {
+                    e.preventDefault();
+                    open(dragging);
+                    dragEnd();
+                  },
+                }
+              : {})}
+          >
             {effective.kind === 'overview' && (
               <Overview
                 sessions={sessions}
@@ -553,6 +575,11 @@ export function App() {
                 }}
                 onClosePane={(id) => tab && setTabs((t) => closePane(t, tab.id, id))}
                 onMovePane={(id, target, spot) => setLayout((l) => movePane(l, id, target, spot))}
+                incoming={dragging}
+                onDropSession={(id, target, spot) => {
+                  if (tab) setTabs((t) => dropSession(t, tab.id, id, target, spot));
+                  dragEnd();
+                }}
               />
             )}
             {effective.kind === 'none' && (
@@ -1914,7 +1941,10 @@ function RemoveButton({ session, label = 'Remover', className = 'btn quiet', onR
   );
 }
 
-function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePane, onMovePane }: {
+function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePane, onMovePane, incoming, onDropSession }: {
+  /** A session being dragged from the sidebar: it can land on a terminal, beside it or in its place. */
+  incoming: string | null;
+  onDropSession: (id: string, target: string, spot: Spot) => void;
   /** A pane dragged by its title bar onto another: they trade places, or it goes to that side. */
   onMovePane: (id: string, target: string, spot: Spot) => void;
   /** The pane filling the screen, if any. */
@@ -1936,6 +1966,15 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
     setPaneDrag(null);
     setOver(null);
   };
+  // A title bar dragged here, or a session from the sidebar.
+  const dragged = paneDrag ?? incoming;
+  // From the sidebar and not on screen yet: it opens here. With the screen full, only in a place.
+  const bringing = !paneDrag && !!incoming && !panes.some((p) => p.id === incoming);
+  const spotOf = (spot: Spot): Spot => (bringing && panes.length >= MAX_PANES ? 'swap' : spot);
+  // The sidebar's drag ended somewhere else: no hint left behind.
+  useEffect(() => {
+    if (!incoming) setOver(null);
+  }, [incoming]);
   return (
     <div className="session-view">
       <div className="session-body">
@@ -1996,7 +2035,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
                     </button>
                   </div>
                 )}
-                {paneDrag && paneDrag !== s.id && (
+                {dragged && dragged !== s.id && (
                   // Over the terminal while a pane is dragged, so the drop lands here and not in xterm.
                   <div
                     className="pane-drop"
@@ -2004,7 +2043,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'move';
                       const r = e.currentTarget.getBoundingClientRect();
-                      const spot = spotAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height);
+                      const spot = spotOf(spotAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height));
                       if (over?.id !== s.id || over.spot !== spot) setOver({ id: s.id, spot });
                     }}
                     onDragLeave={(e) => {
@@ -2013,11 +2052,17 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
                     onDrop={(e) => {
                       e.preventDefault();
                       const r = e.currentTarget.getBoundingClientRect();
-                      onMovePane(paneDrag, s.id, spotAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height));
+                      const spot = spotOf(spotAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height));
+                      if (paneDrag) onMovePane(paneDrag, s.id, spot);
+                      else if (incoming) onDropSession(incoming, s.id, spot);
                       endPaneDrag();
                     }}
                   >
-                    {over?.id === s.id && <div className={'pane-drop-hint ' + over.spot}>{over.spot === 'swap' ? 'Trocar de lugar' : 'Pôr deste lado'}</div>}
+                    {over?.id === s.id && (
+                      <div className={'pane-drop-hint ' + over.spot}>
+                        {over.spot !== 'swap' ? (bringing ? 'Abrir deste lado' : 'Pôr deste lado') : bringing ? 'Abrir no lugar' : 'Trocar de lugar'}
+                      </div>
+                    )}
                   </div>
                 )}
                 <div className="term-wrap">

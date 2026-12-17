@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { leaves, movePane, neighbour, parseLayout, place, rects, spotAt, unplace, type Layout } from '../src/layout.ts';
+import { insertPane, leaves, movePane, neighbour, parseLayout, place, rects, spotAt, unplace, type Layout } from '../src/layout.ts';
 
 const empty: Layout = { root: null, focus: null };
 
@@ -89,4 +89,17 @@ test('the spot under the pointer: a quarter in from an edge, else the middle', (
   assert.equal(spotAt(50, 5, 100, 100), 'top');
   assert.equal(spotAt(50, 90, 100, 100), 'bottom');
   assert.equal(spotAt(50, 50, 100, 100), 'swap');
+});
+
+test('a session brought in from outside splits the pane it lands on; with the screen full it takes the place', () => {
+  let l: Layout = { root: { t: 'pane', id: 'a' }, focus: 'a' };
+  l = insertPane(l, 'b', 'a', 'right');
+  assert.deepEqual(leaves(l.root), ['a', 'b']);
+  assert.equal(l.focus, 'b');
+  l = insertPane(l, 'c', 'a', 'top');
+  l = insertPane(l, 'd', 'b', 'bottom');
+  assert.deepEqual(leaves(l.root), ['c', 'a', 'b', 'd']);
+  l = insertPane(l, 'e', 'a', 'left');
+  assert.deepEqual(leaves(l.root), ['c', 'e', 'b', 'd'], 'full: it replaces a');
+  assert.equal(insertPane(l, 'b', 'c', 'left'), l, 'already on screen: unchanged');
 });

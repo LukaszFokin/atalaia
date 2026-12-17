@@ -2,7 +2,7 @@
 // the others show one screen each: the overview, a project, a file, pull requests, usage, the launcher.
 // Kept in localStorage across reloads.
 
-import { leaves, parseLayout, place, unplace, type Dir, type Layout } from './layout.ts';
+import { insertPane, leaves, movePane, parseLayout, place, unplace, type Dir, type Layout, type Spot } from './layout.ts';
 
 export type Page = 'overview' | 'pulls' | 'usage' | 'new';
 
@@ -83,6 +83,19 @@ export function openSession(t: Tabs, session: string, split: Dir | null = null):
   let id = 't:' + session;
   while (t.list.some((x) => x.id === id)) id += '+';
   return add(t, { id, kind: 'session', layout: { root: { t: 'pane', id: session }, focus: session } });
+}
+
+/**
+ * A session dragged from the sidebar onto a pane of session tab `tabId`. On screen there already:
+ * it moves, as if dragged by its title bar. In another tab: it leaves that one.
+ */
+export function dropSession(t: Tabs, tabId: string, session: string, target: string, spot: Spot): Tabs {
+  const tab = t.list.find((x) => x.id === tabId);
+  if (tab?.kind !== 'session' || session === target) return t;
+  if (leaves(tab.layout.root).includes(session)) return { ...withLayout(t, tabId, (l) => movePane(l, session, target, spot)), active: tabId };
+  const old = tabOf(t, session);
+  const base = old ? closePane(t, old.id, session) : t;
+  return { ...withLayout(base, tabId, (l) => insertPane(l, session, target, spot)), active: tabId };
 }
 
 /** Close a tab; the one to its right (or left) becomes active. */
