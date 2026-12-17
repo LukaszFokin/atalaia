@@ -7,7 +7,7 @@ import { Terminal, termCommand } from './Terminal.tsx';
 import { SettingsDialog, type Section } from './Settings.tsx';
 import { useSettings } from './prefs.ts';
 import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
-import { searchPast, searchSessions } from './search.ts';
+import { byUrgency, needsYou, searchPast, searchSessions } from './search.ts';
 import { leaves, loadLayout, MAX_PANES, movePane, neighbour, place, rects, saveLayout, spotAt, unplace, type Dir, type Layout, type Spot } from './layout.ts';
 
 type View = { kind: 'overview' } | { kind: 'session' } | { kind: 'new' } | { kind: 'pulls' } | { kind: 'usage' };
@@ -601,9 +601,7 @@ interface OverviewProps {
 const PAST_SHOWN = 5;
 
 function Overview({ sessions, now, onOpen, onNew, permission, askPermission, workspaces, filter, setFilter, past, onRestore, onSearch }: OverviewProps) {
-  // Most urgent first: asking for you, then failures, then the rest; newest change first within each.
-  const rank = (s: SessionInfo) => (s.state === 'waiting' ? 0 : s.state === 'failed' ? 1 : 2);
-  const needs = sessions.filter(needsYou).sort((a, b) => rank(a) - rank(b) || b.stateSince - a.stateSince);
+  const needs = sessions.filter(needsYou).sort(byUrgency);
   const rest = sessions.filter((s) => !needsYou(s));
   const wsOf = (s: SessionInfo) => workspaces.find((w) => w.id === s.workspaceId) ?? null;
   const pastSection = past.length > 0 && <PastSection past={past} now={now} workspaces={filter ? [] : workspaces} onRestore={onRestore} onSearch={onSearch} />;
@@ -2136,7 +2134,14 @@ function SessionSearch({ sessions, past, workspaces, onOpen, onRestore, onClose 
                         <span className="search-name">{h.s.name}</span>
                         <span className="search-where muted">{where(h.s)}</span>
                         {ws && <WsTag ws={ws} />}
-                        <span className="search-state muted">{h.s.kind === 'shell' ? '' : stateLabel(h.s)}</span>
+                        {needsYou(h.s) ? (
+                          <span className="search-state">
+                            <span className={'pill ' + h.s.state}>{stateLabel(h.s)}</span>
+                            <span className="muted time">{ago(now, h.s.stateSince)}</span>
+                          </span>
+                        ) : (
+                          <span className="search-state muted">{h.s.kind === 'shell' ? '' : stateLabel(h.s)}</span>
+                        )}
                       </>
                     )}
                   </li>
@@ -2867,11 +2872,6 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
       </form>
     </div>
   );
-}
-
-/** Asking for you, or something happened there that you have not looked at. Plain shells never are. */
-function needsYou(s: SessionInfo): boolean {
-  return s.kind !== 'shell' && (s.state === 'waiting' || s.unseen);
 }
 
 const AGENT_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', aider: 'Aider', opencode: 'opencode', 'cursor-agent': 'Cursor', amp: 'Amp', goose: 'Goose' };

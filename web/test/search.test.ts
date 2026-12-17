@@ -50,3 +50,16 @@ test('sessões anteriores: mesmos campos e mesma ordem', () => {
   assert.deepEqual(pids('pagamentos build'), ['p2']);
   assert.deepEqual(pids('claude'), ['p1']);
 });
+
+test('sem termos, quem precisa de você vem primeiro, a mais urgente antes', () => {
+  const live = [
+    session('calma', { kind: 'agent', state: 'working', unseen: false, stateSince: 1 }),
+    session('falhou', { kind: 'command', state: 'failed', unseen: true, stateSince: 5 }),
+    session('shell', { kind: 'shell', state: 'waiting', unseen: true, stateSince: 9 }), // shell nunca precisa de você
+    session('pergunta', { kind: 'agent', state: 'waiting', unseen: false, stateSince: 2 }),
+    session('terminou', { kind: 'agent', state: 'idle', unseen: true, stateSince: 8 }),
+  ];
+  assert.deepEqual(searchSessions(live, ws, '').map((s) => s.id), ['pergunta', 'falhou', 'terminou', 'calma', 'shell']);
+  // Com termos, vale a relevância da busca, não a urgência.
+  assert.deepEqual(searchSessions(live, ws, 'eu').map((s) => s.id), ['calma', 'falhou', 'shell', 'pergunta', 'terminou']);
+});

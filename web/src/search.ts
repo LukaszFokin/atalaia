@@ -34,8 +34,24 @@ function search<T extends { name: string; workspaceId: string | null }>(items: T
   return hits.sort((a, b) => a.rank - b.rank || a.at - b.at).map((h) => h.item);
 }
 
+/** Asking for you, or something happened there that you have not looked at. Plain shells never are. */
+export function needsYou(s: SessionInfo): boolean {
+  return s.kind !== 'shell' && (s.state === 'waiting' || s.unseen);
+}
+
+/** Most urgent first: asking for you, then failures, then the rest; newest change first within each. */
+export function byUrgency(a: SessionInfo, b: SessionInfo): number {
+  const rank = (s: SessionInfo) => (s.state === 'waiting' ? 0 : s.state === 'failed' ? 1 : 2);
+  return rank(a) - rank(b) || b.stateSince - a.stateSince;
+}
+
+/**
+ * Sessões que batem com a busca. Sem termos, as que precisam de você vêm primeiro (a mais urgente antes),
+ * e o resto segue na ordem recebida: ⌘K e Enter levam direto a quem está esperando.
+ */
 export function searchSessions(sessions: SessionInfo[], workspaces: Workspace[], query: string): SessionInfo[] {
-  return search(sessions, sessionText, workspaces, query);
+  if (fold(query).trim()) return search(sessions, sessionText, workspaces, query);
+  return [...sessions.filter(needsYou).sort(byUrgency), ...sessions.filter((s) => !needsYou(s))];
 }
 
 /** Sessões que você removeu, pelo nome, pasta, comando, branch ou workspace. */
