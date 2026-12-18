@@ -3,6 +3,14 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- **Terminais divididos por igual, com divisor de arrastar**: três lado a lado ficam com um terço cada. Arraste a linha entre dois terminais para mudar o tamanho; duplo clique volta ao igual.
+- **O terminal em uso se destaca**: na tela dividida, os outros ficam esmaecidos.
+- **⌃⌘ + setas sem bipe** no app ao trocar de terminal.
+- **Logos dos agentes**: sessões do Claude, Codex, Antigravity e Gemini mostram o logo de cada um, com o estado num pontinho no canto.
+- **Antigravity**: o `agy` (Antigravity CLI) é reconhecido como agente e tem atalho no lançador.
+
 ## 0.13.0 — 2026-12-17
 
 - **Juntar abas numa tela só**: arraste uma aba de sessão até o terminal de outra (segurar sobre a aba de destino abre ela). Perto de uma borda, os terminais entram daquele lado, até 4 na tela.

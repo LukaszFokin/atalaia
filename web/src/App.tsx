@@ -10,9 +10,10 @@ import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
 import { PromptPicker, QueuePrompts } from './Prompts.tsx';
 import { byUrgency, needsYou, searchPast, searchSessions } from './search.ts';
 import { addComment, discardReview, editComment, placeOf, removeComment, reviewMessage, useReview, type ReviewComment } from './review.ts';
-import { leaves, MAX_PANES, movePane, neighbour, rects, sideAt, spotAt, type Dir, type Layout, type Spot } from './layout.ts';
+import { dividers, leaves, MAX_PANES, movePane, neighbour, rects, setRatio, sideAt, spotAt, type Dir, type Divider, type Layout, type Spot } from './layout.ts';
 import { activeTab, canMerge, closePane, closeTab, dropSession, loadTabs, mergeTab, moveTab, openFile, openPage, openProject, openSession, prune, saveTabs, withLayout, type FileTab, type Page, type Tab, type Tabs } from './tabs.ts';
 import { Icon, type IconName } from './Icons.tsx';
+import { AgentLogo, hasLogo } from './AgentLogo.tsx';
 import { FileTree, FileView, marksOf } from './FileTree.tsx';
 
 /** What the right panel shows. */
@@ -39,6 +40,7 @@ function rememberCommand(command: string): void {
 const PRESETS = [
   { label: 'Claude Code', command: 'claude' },
   { label: 'Codex', command: 'codex' },
+  { label: 'Antigravity', command: 'agy' },
   { label: 'Shell', command: '' },
 ];
 
@@ -620,6 +622,8 @@ export function App() {
                 session={current}
                 onFocus={(id) => setLayout((l) => (l.focus === id ? l : { ...l, focus: id }))}
                 rects={rects(layout.root)}
+                splits={dividers(layout.root)}
+                onRatio={(path, r) => setLayout((l) => setRatio(l, path, r))}
                 zoomed={zoom}
                 onZoom={(id) => {
                   setLayout((l) => ({ ...l, focus: id }));
@@ -2154,7 +2158,44 @@ function RemoveButton({ session, label = 'Remover', className = 'btn quiet', onR
   );
 }
 
-function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePane, onMovePane, incoming, onDropSession, incomingTab, onDropTab }: {
+/** The line between two halves of a split: drag it to give one more room; double click evens them out. */
+function PaneDivider({ d, onRatio }: { d: Divider; onRatio: (path: string, r: number | null) => void }) {
+  const [moving, setMoving] = useState(false);
+  const v = d.dir === 'v';
+  const style: CSSProperties = v
+    ? { left: `${d.area.x + d.area.w * d.at}%`, top: `${d.area.y}%`, height: `${d.area.h}%` }
+    : { top: `${d.area.y + d.area.h * d.at}%`, left: `${d.area.x}%`, width: `${d.area.w}%` };
+  const at = (e: React.PointerEvent<HTMLDivElement>): number => {
+    const box = e.currentTarget.parentElement!.getBoundingClientRect();
+    return v
+      ? ((e.clientX - box.left) / box.width * 100 - d.area.x) / d.area.w
+      : ((e.clientY - box.top) / box.height * 100 - d.area.y) / d.area.h;
+  };
+  return (
+    <div
+      className={'pane-divider ' + d.dir + (moving ? ' moving' : '')}
+      style={style}
+      role="separator"
+      aria-orientation={v ? 'vertical' : 'horizontal'}
+      title="Arraste para mudar o tamanho; duplo clique deixa iguais"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setMoving(true);
+      }}
+      onPointerMove={(e) => moving && onRatio(d.path, at(e))}
+      onPointerUp={(e) => {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+        setMoving(false);
+      }}
+      onPointerCancel={() => setMoving(false)}
+      onDoubleClick={() => onRatio(d.path, null)}
+    />
+  );
+}
+
+function SessionView({ panes, rects, splits, onRatio, zoomed, onZoom, session, onFocus, onClosePane, onMovePane, incoming, onDropSession, incomingTab, onDropTab }: {
   /** A session being dragged from the sidebar: it can land on a terminal, beside it or in its place. */
   incoming: string | null;
   onDropSession: (id: string, target: string, spot: Spot) => void;
@@ -2169,6 +2210,9 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
   panes: SessionInfo[];
   /** Where each pane goes, in percent. */
   rects: Map<string, { x: number; y: number; w: number; h: number }>;
+  /** The lines between panes: drag to resize, double click to even out. */
+  splits: Divider[];
+  onRatio: (path: string, r: number | null) => void;
   /** The focused session. */
   session: SessionInfo;
   onFocus: (id: string) => void;
@@ -2215,7 +2259,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
                 style={{ left: `${r.x}%`, top: `${r.y}%`, width: `${r.w}%`, height: `${r.h}%` }}
               >
               <section
-                className={'pane' + (focused && split ? ' focused' : '')}
+                className={'pane' + (focused && split ? ' focused' : '') + (!focused && split && !zoomed ? ' dim' : '')}
                 aria-label={`Terminal de ${s.name}`}
                 onMouseDown={() => onFocus(s.id)}
               >
@@ -2295,6 +2339,7 @@ function SessionView({ panes, rects, zoomed, onZoom, session, onFocus, onClosePa
               </div>
             );
           })}
+          {split && !zoomed && splits.map((d) => <PaneDivider key={d.path} d={d} onRatio={onRatio} />)}
         </div>
       </div>
     </div>
@@ -3678,7 +3723,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
   );
 }
 
-const AGENT_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', aider: 'Aider', opencode: 'opencode', 'cursor-agent': 'Cursor', amp: 'Amp', goose: 'Goose' };
+const AGENT_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity', gemini: 'Gemini', aider: 'Aider', opencode: 'opencode', 'cursor-agent': 'Cursor', amp: 'Amp', goose: 'Goose' };
 
 function stateLabel(s: SessionInfo): string {
   switch (s.state) {
@@ -3715,6 +3760,15 @@ function KindMark({ s }: { s: SessionInfo }) {
     return (
       <span className="kind-shell" aria-hidden="true">
         ›_
+      </span>
+    );
+  }
+  // A known agent shows its mark, with its state as a small dot on the corner.
+  if (s.kind === 'agent' && hasLogo(s.agent)) {
+    return (
+      <span className="agent-mark" aria-hidden="true">
+        <AgentLogo agent={s.agent!} />
+        <span className={'dot ' + s.state} />
       </span>
     );
   }

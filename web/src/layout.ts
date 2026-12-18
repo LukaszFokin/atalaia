@@ -3,7 +3,8 @@
 // Kept in localStorage across reloads.
 
 export type Dir = 'v' | 'h';
-export type Node = { t: 'pane'; id: string } | { t: 'split'; dir: Dir; a: Node; b: Node };
+/** `r`: the share of `a`, when you set it by dragging the divider; without it, every pane in a row gets the same. */
+export type Node = { t: 'pane'; id: string } | { t: 'split'; dir: Dir; a: Node; b: Node; r?: number };
 export interface Layout {
   root: Node | null;
   /** The session whose pane has the keyboard. */
@@ -25,6 +26,18 @@ export function leaves(n: Node | null): string[] {
   return n.t === 'pane' ? [n.id] : [...leaves(n.a), ...leaves(n.b)];
 }
 
+/** How many panes a node puts side by side in that direction (so a row of three splits in thirds). */
+function weight(n: Node, dir: Dir): number {
+  return n.t === 'split' && n.dir === dir ? weight(n.a, dir) + weight(n.b, dir) : 1;
+}
+
+/** The share of a split that goes to its first half. */
+export function ratio(n: Extract<Node, { t: 'split' }>): number {
+  if (n.r !== undefined) return n.r;
+  const a = weight(n.a, n.dir);
+  return a / (a + weight(n.b, n.dir));
+}
+
 /** Where each pane goes, in percent of the whole area. */
 export function rects(n: Node | null, r: Rect = { x: 0, y: 0, w: 100, h: 100 }, out = new Map<string, Rect>()): Map<string, Rect> {
   if (!n) return out;
@@ -32,14 +45,53 @@ export function rects(n: Node | null, r: Rect = { x: 0, y: 0, w: 100, h: 100 }, 
     out.set(n.id, r);
     return out;
   }
+  const f = ratio(n);
   if (n.dir === 'v') {
-    rects(n.a, { ...r, w: r.w / 2 }, out);
-    rects(n.b, { ...r, x: r.x + r.w / 2, w: r.w / 2 }, out);
+    rects(n.a, { ...r, w: r.w * f }, out);
+    rects(n.b, { ...r, x: r.x + r.w * f, w: r.w * (1 - f) }, out);
   } else {
-    rects(n.a, { ...r, h: r.h / 2 }, out);
-    rects(n.b, { ...r, y: r.y + r.h / 2, h: r.h / 2 }, out);
+    rects(n.a, { ...r, h: r.h * f }, out);
+    rects(n.b, { ...r, y: r.y + r.h * f, h: r.h * (1 - f) }, out);
   }
   return out;
+}
+
+/** A divider between the two halves of a split: `path` finds the split ('a'/'b' from the top), `area` is all of it. */
+export interface Divider {
+  path: string;
+  dir: Dir;
+  area: Rect;
+  /** Where the line is, as a share of the area. */
+  at: number;
+}
+
+export function dividers(n: Node | null, r: Rect = { x: 0, y: 0, w: 100, h: 100 }, path = '', out: Divider[] = []): Divider[] {
+  if (!n || n.t === 'pane') return out;
+  const f = ratio(n);
+  out.push({ path, dir: n.dir, area: r, at: f });
+  if (n.dir === 'v') {
+    dividers(n.a, { ...r, w: r.w * f }, path + 'a', out);
+    dividers(n.b, { ...r, x: r.x + r.w * f, w: r.w * (1 - f) }, path + 'b', out);
+  } else {
+    dividers(n.a, { ...r, h: r.h * f }, path + 'a', out);
+    dividers(n.b, { ...r, y: r.y + r.h * f, h: r.h * (1 - f) }, path + 'b', out);
+  }
+  return out;
+}
+
+export const MIN_RATIO = 0.15;
+
+/** Move the divider of the split at `path` (null: back to equal shares). Kept between 15% and 85%. */
+export function setRatio(l: Layout, path: string, r: number | null): Layout {
+  const go = (n: Node, p: string): Node => {
+    if (n.t === 'pane') return n;
+    if (p === '') {
+      const { r: _old, ...rest } = n;
+      return r === null ? rest : { ...rest, r: Math.min(1 - MIN_RATIO, Math.max(MIN_RATIO, r)) };
+    }
+    return p[0] === 'a' ? { ...n, a: go(n.a, p.slice(1)) } : { ...n, b: go(n.b, p.slice(1)) };
+  };
+  return l.root ? { ...l, root: go(l.root, path) } : l;
 }
 
 function map(n: Node, f: (leaf: { t: 'pane'; id: string }) => Node): Node {
@@ -145,7 +197,8 @@ function valid(n: unknown, depth = 0): n is Node {
   if (!n || typeof n !== 'object' || depth > MAX_PANES) return false;
   const x = n as Record<string, unknown>;
   if (x.t === 'pane') return typeof x.id === 'string';
-  return x.t === 'split' && (x.dir === 'v' || x.dir === 'h') && valid(x.a, depth + 1) && valid(x.b, depth + 1);
+  const r = x.r === undefined || (typeof x.r === 'number' && x.r > 0 && x.r < 1);
+  return x.t === 'split' && (x.dir === 'v' || x.dir === 'h') && r && valid(x.a, depth + 1) && valid(x.b, depth + 1);
 }
 
 /** A saved layout; the older flat list of panes becomes side-by-side splits. */

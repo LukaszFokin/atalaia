@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { insertPane, insertTree, leaves, sideAt, movePane, neighbour, parseLayout, place, rects, spotAt, unplace, type Layout } from '../src/layout.ts';
+import { dividers, insertPane, insertTree, leaves, setRatio, sideAt, movePane, neighbour, parseLayout, place, rects, spotAt, unplace, type Layout } from '../src/layout.ts';
 
 const empty: Layout = { root: null, focus: null };
 
@@ -74,11 +74,12 @@ test('dragging a pane: onto the middle of another they trade places, onto an edg
   assert.deepEqual(rects(swapped.root).get('a'), { x: 50, y: 50, w: 50, h: 50 });
   const below = movePane(l, 'a', 'c', 'bottom'); // b over (c over a)
   assert.deepEqual(leaves(below.root), ['b', 'c', 'a']);
-  assert.deepEqual(rects(below.root).get('b'), { x: 0, y: 0, w: 100, h: 50 });
-  assert.deepEqual(rects(below.root).get('a'), { x: 0, y: 75, w: 100, h: 25 });
+  // Three rows, a third each.
+  assert.equal(Math.round(rects(below.root).get('b')!.h), 33);
+  assert.equal(Math.round(rects(below.root).get('a')!.y), 67);
   const left = movePane(l, 'c', 'a', 'left'); // (c | a) | b
   assert.deepEqual(leaves(left.root), ['c', 'a', 'b']);
-  assert.deepEqual(rects(left.root).get('b'), { x: 50, y: 0, w: 50, h: 100 });
+  assert.equal(Math.round(rects(left.root).get('b')!.x), 67, 'three columns, a third each');
   assert.equal(movePane(l, 'a', 'a', 'left'), l);
   assert.equal(movePane(l, 'a', 'zz', 'swap'), l);
 });
@@ -117,4 +118,21 @@ test('a whole split goes beside a pane; never past the limit; the side is the ne
   assert.equal(sideAt(5, 50, 100, 100), 'left');
   assert.equal(sideAt(50, 49, 100, 100), 'top');
   assert.equal(sideAt(60, 50, 100, 100), 'right');
+});
+
+test('panes in a row share it equally; a dragged divider keeps its place, double click evens it again', () => {
+  const row: Layout = { root: { t: 'split', dir: 'v', a: { t: 'pane', id: 'a' }, b: { t: 'split', dir: 'v', a: { t: 'pane', id: 'b' }, b: { t: 'pane', id: 'c' } } }, focus: 'a' };
+  const w = (l: Layout) => [...rects(l.root).values()].map((r) => Math.round(r.w * 10) / 10);
+  assert.deepEqual(w(row), [33.3, 33.3, 33.3]);
+  // A split the other way counts as one column.
+  const mixed: Layout = { root: { t: 'split', dir: 'v', a: { t: 'pane', id: 'a' }, b: { t: 'split', dir: 'h', a: { t: 'pane', id: 'b' }, b: { t: 'pane', id: 'c' } } }, focus: 'a' };
+  assert.deepEqual(w(mixed), [50, 50, 50]);
+  assert.deepEqual(dividers(row.root).map((d) => [d.path, d.dir, Math.round(d.at * 100)]), [['', 'v', 33], ['b', 'v', 50]]);
+  const moved = setRatio(row, 'b', 0.7);
+  assert.deepEqual(w(moved), [33.3, 46.7, 20]);
+  assert.deepEqual(w(setRatio(moved, 'b', 0.99)).at(-1), 10, 'never thinner than 15% of its split');
+  assert.deepEqual(setRatio(moved, 'b', null), row);
+  // Kept across a reload.
+  assert.deepEqual(parseLayout(JSON.stringify(moved)), moved);
+  assert.equal(parseLayout(JSON.stringify({ root: { t: 'split', dir: 'v', a: { t: 'pane', id: 'a' }, b: { t: 'pane', id: 'b' }, r: 3 } })).root, null);
 });
