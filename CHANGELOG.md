@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.14.0 — 2026-12-17
 
 - **Terminais divididos por igual, com divisor de arrastar**: três lado a lado ficam com um terço cada. Arraste a linha entre dois terminais para mudar o tamanho; duplo clique volta ao igual.
 - **O terminal em uso se destaca**: na tela dividida, os outros ficam esmaecidos.
