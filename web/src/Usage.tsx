@@ -47,6 +47,17 @@ export function ContextChip({ session }: { session: SessionInfo }) {
   );
 }
 
+/** Context as a bare bar, for a split pane's title: the number is in the tooltip. */
+export function ContextMeter({ session }: { session: SessionInfo }) {
+  const c = session.context;
+  if (!c) return null;
+  return (
+    <span className={'context-chip bare' + level(c.percent)} title={`Contexto do Claude: ${Math.round(c.percent)}%`}>
+      <span className="context-meter" aria-hidden="true"><span style={{ width: `${Math.min(100, c.percent)}%` }} /></span>
+    </span>
+  );
+}
+
 const level = (percent: number) => (percent >= 90 ? ' high' : percent >= 70 ? ' mid' : '');
 
 /** "18:40", or "seg., 21/12, 09:00" when not today. */

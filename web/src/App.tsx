@@ -6,7 +6,7 @@ import { actionFor, IN_APP, shortcuts, type Action } from './keys.ts';
 import { Terminal, termCommand } from './Terminal.tsx';
 import { SettingsDialog, type Section } from './Settings.tsx';
 import { getSettings, useSettings } from './prefs.ts';
-import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
+import { ContextChip, ContextMeter, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
 import { NO_TRAIL, step as trailStep, visit, type Place, type Trail } from './history.ts';
 import { PromptPicker, QueuePrompts } from './Prompts.tsx';
 import { byUrgency, needsYou, searchPast, searchSessions } from './search.ts';
@@ -2105,6 +2105,29 @@ function LimitNote({ s, compact = false }: { s: SessionInfo; compact?: boolean }
   );
 }
 
+/**
+ * The line under a session tab's terminals: how full the focused session's context is, what it has
+ * cost, and the plan's limits. A usage limit turns it into a notice with its button.
+ */
+function StatusStrip({ session }: { session: SessionInfo }) {
+  const has = session.context || session.usage || session.limit;
+  return (
+    <div className={'status-strip' + (session.limit ? ' limit' : '')} aria-label={`Uso de ${session.name}`}>
+      {session.limit ? (
+        <LimitNote s={session} compact />
+      ) : (
+        <>
+          <ContextChip session={session} />
+          <UsageChip session={session} />
+          {!has && <span className="muted mono">{programLabel(session)}</span>}
+        </>
+      )}
+      <span className="spacer" />
+      <PlanBrief />
+    </div>
+  );
+}
+
 /** Claude writes Markdown; on a card, the words matter more than the marks. */
 function plainReply(md: string): string {
   return md
@@ -2303,6 +2326,7 @@ function SessionView({ panes, rects, splits, onRatio, zoomed, onZoom, session, o
                     <span className="pane-name">{s.name}</span>
                     {s.kind !== 'shell' && <span className={'session-state ' + s.state}>{stateLabel(s)}</span>}
                     <span className="muted pane-path">{shortPath(s.folder)}</span>
+                    <ContextMeter session={s} />
                     <button
                       className={'btn quiet small' + (s.id === zoomed ? ' on' : '')}
                       title={s.id === zoomed ? 'Voltar à divisão (⌘Enter)' : 'Maximizar (⌘Enter)'}
@@ -2366,6 +2390,7 @@ function SessionView({ panes, rects, splits, onRatio, zoomed, onZoom, session, o
           {split && !zoomed && splits.map((d) => <PaneDivider key={d.path} d={d} onRatio={onRatio} />)}
         </div>
       </div>
+      <StatusStrip session={session} />
     </div>
   );
 }

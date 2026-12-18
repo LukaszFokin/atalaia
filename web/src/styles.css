@@ -965,3 +965,11 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 .rail { padding-top: 4px; }
 .rail > .rail-btn { color: var(--muted); }
 .rail > .rail-btn:hover, .rail > .rail-btn.active { color: var(--text); }
+
+/* The line under a session's terminals: context, cost and the plan, for the focused session. */
+.status-strip { flex: none; display: flex; align-items: center; gap: 10px; height: 24px; padding: 0 10px; border-top: 1px solid var(--line); background: var(--bg-panel); font-size: 12px; color: var(--text-2); min-width: 0; white-space: nowrap; overflow: hidden; }
+.status-strip .usage-chip { background: none; padding: 0; }
+.status-strip .plan-brief { margin-left: 0; font-size: 12px; }
+.status-strip.limit { background: var(--wait-bg); border-top-color: var(--wait-line); }
+.context-chip.bare { padding: 0; background: none; }
+.pane-head .context-chip.bare .context-meter { width: 22px; }
