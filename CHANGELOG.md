@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.16.0 — 2026-12-18
 
 - **Contexto, custo e plano à vista**: uma linha embaixo dos terminais mostra quanto do contexto do Claude está ocupado, o custo estimado da sessão e o uso do plano. Na tela dividida, cada terminal tem a sua barrinha de contexto. Quando o Claude bate o limite, a linha vira o aviso com o botão para continuar.
 - **⌘[ volta e ⌘] avança** para onde você estava: aba e terminal. Trocar de painel passa para ⌥⌘[ e ⌥⌘].
