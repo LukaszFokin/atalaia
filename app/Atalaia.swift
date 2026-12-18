@@ -435,6 +435,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         NSApp.activate(ignoringOtherApps: true)
         installBridge()
         // The page loads once refresh() has seen the daemon prove itself.
+        // ⌃⌘ arrows move between panes. Taken here, before WebKit: left to it, the page moves the
+        // focus but macOS still beeps, as it finds no text action for the key.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self, e.window === self.window else { return e }
+            let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad, .capsLock])
+            let dirs: [UInt16: String] = [123: "left", 124: "right", 125: "down", 126: "up"]
+            guard mods == [.control, .command], let dir = dirs[e.keyCode] else { return e }
+            self.run("{kind:'paneDir',dir:'\(dir)'}")
+            return nil
+        }
     }
 
     /** Before the page runs: say it is inside the app, and give it a Notification that the app shows. */
