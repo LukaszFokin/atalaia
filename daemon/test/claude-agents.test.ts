@@ -40,6 +40,7 @@ test('claude agents: states', () => {
 test('agents and their titles', () => {
   assert.equal(agentOf('claude --resume'), 'claude');
   assert.equal(agentOf('/opt/homebrew/bin/codex'), 'codex');
+  assert.equal(agentOf('agy'), 'agy', 'Antigravity CLI');
   assert.equal(agentOf('npm test'), null);
   assert.equal(agentOf(''), null);
   assert.equal(agentTitle('✳ Corrigir o login', 'claude'), 'Corrigir o login');

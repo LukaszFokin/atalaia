@@ -106,7 +106,7 @@ interface Live {
 export const COLORS = ['#8b7cf6', '#38bdf8', '#fb7185', '#f59e0b', '#34d399', '#e879f9', '#a3e635', '#94a3b8'];
 
 /** Programs that are AI agents: a session running one of them is followed (state, notices). */
-const AGENTS = ['claude', 'codex', 'gemini', 'aider', 'opencode', 'cursor-agent', 'amp', 'goose'];
+const AGENTS = ['claude', 'codex', 'agy', 'gemini', 'aider', 'opencode', 'cursor-agent', 'amp', 'goose'];
 
 /** The agent a command line starts, if any. */
 export function agentOf(command: string): string | null {
