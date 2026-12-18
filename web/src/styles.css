@@ -886,7 +886,6 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 .panes.split .pane.focused { border: 0; box-shadow: none; }
 /* The panes without the keyboard fade back, so the one you type in stands out. */
 .pane.dim > .term-wrap, .pane.dim > .pane-head { opacity: .5; transition: opacity .12s; }
-.pane.dim:hover > .term-wrap, .pane.dim:hover > .pane-head { opacity: .75; }
 .pane-divider { position: absolute; z-index: 5; touch-action: none; }
 .pane-divider.v { width: 9px; margin-left: -4px; cursor: col-resize; }
 .pane-divider.h { height: 9px; margin-top: -4px; cursor: row-resize; }
