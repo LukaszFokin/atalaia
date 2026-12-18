@@ -7,6 +7,7 @@ import { Terminal, termCommand } from './Terminal.tsx';
 import { SettingsDialog, type Section } from './Settings.tsx';
 import { getSettings, useSettings } from './prefs.ts';
 import { ContextChip, PlanBrief, UsageChip, UsageView } from './Usage.tsx';
+import { NO_TRAIL, step as trailStep, visit, type Place, type Trail } from './history.ts';
 import { PromptPicker, QueuePrompts } from './Prompts.tsx';
 import { byUrgency, needsYou, searchPast, searchSessions } from './search.ts';
 import { addComment, discardReview, editComment, placeOf, removeComment, reviewMessage, useReview, type ReviewComment } from './review.ts';
@@ -118,6 +119,26 @@ export function App() {
   const current = layout.focus ? byId.get(layout.focus) : undefined;
   const effective: { kind: Tab['kind'] | 'none' } = !tab || (tab.kind === 'session' && !current && connection === 'open') ? { kind: 'none' } : { kind: tab.kind };
   const onScreen = new Set(effective.kind === 'session' ? paneIds : []);
+
+  // Where you have been, for ⌘[ and ⌘]: each tab, and the terminal with the keyboard in a session tab.
+  const trail = useRef<Trail>(NO_TRAIL);
+  useEffect(() => {
+    if (tabs.active) trail.current = visit(trail.current, { tab: tabs.active, pane: tab?.kind === 'session' ? tab.layout.focus : null });
+  }, [tabs.active, layout.focus]); // eslint-disable-line react-hooks/exhaustive-deps
+  const goTrail = (dir: -1 | 1) => {
+    const exists = (p: Place) => {
+      const t = tabs.list.find((x) => x.id === p.tab);
+      return !!t && (t.kind !== 'session' || !p.pane || leaves(t.layout.root).includes(p.pane));
+    };
+    const next = trailStep(trail.current, dir, exists);
+    if (!next) return;
+    trail.current = next.trail;
+    setZoomed(null);
+    setTabs((t) => {
+      const moved = { ...t, active: next.place.tab };
+      return next.place.pane ? withLayout(moved, next.place.tab, (l) => ({ ...l, focus: next.place.pane })) : moved;
+    });
+  };
 
   // Any change to the panes (split, close, another session) shows the split again.
   const shape = paneIds.join(' ');
@@ -327,6 +348,9 @@ export function App() {
         setTabs((t) => ({ ...t, active: next.id }));
         return true;
       }
+      case 'history':
+        goTrail(a.step);
+        return true;
       case 'update':
         window.dispatchEvent(new Event(OPEN_UPDATE));
         return true;

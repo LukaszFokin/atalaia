@@ -21,6 +21,7 @@ export type Action =
   | { kind: 'sidebar' } // hide or show the sidebar (⌘B)
   | { kind: 'panel' } // hide or show the project panel on the right (⌘E)
   | { kind: 'tab'; step: 1 | -1 } // the next or previous tab
+  | { kind: 'history'; step: 1 | -1 } // back or forward to where you were (⌘[ ⌘])
   | { kind: 'update' } // show the new version's notes (the app's menu)
   | { kind: 'settings' };
 
@@ -48,8 +49,10 @@ export const KEY_DEFS: KeyDef[] = [
   { id: 'split-v', label: 'Dividir lado a lado', action: { kind: 'split', dir: 'v' }, app: 'meta+KeyD', web: 'alt+KeyD' },
   { id: 'split-h', label: 'Dividir em cima e embaixo', action: { kind: 'split', dir: 'h' }, app: 'shift+meta+KeyD', web: 'alt+shift+KeyD' },
   { id: 'close', label: 'Fechar o terminal (pergunta antes) ou a aba', action: { kind: 'closePane' }, app: 'meta+KeyW', web: 'alt+KeyW' },
-  { id: 'pane-prev', label: 'Painel anterior', action: { kind: 'pane', step: -1 }, app: 'meta+BracketLeft', web: 'alt+BracketLeft' },
-  { id: 'pane-next', label: 'Próximo painel', action: { kind: 'pane', step: 1 }, app: 'meta+BracketRight', web: 'alt+BracketRight' },
+  { id: 'back', label: 'Voltar para onde você estava', action: { kind: 'history', step: -1 }, app: 'meta+BracketLeft', web: 'alt+BracketLeft' },
+  { id: 'forward', label: 'Avançar', action: { kind: 'history', step: 1 }, app: 'meta+BracketRight', web: 'alt+BracketRight' },
+  { id: 'pane-prev', label: 'Painel anterior', action: { kind: 'pane', step: -1 }, app: 'alt+meta+BracketLeft', web: 'ctrl+alt+BracketLeft' },
+  { id: 'pane-next', label: 'Próximo painel', action: { kind: 'pane', step: 1 }, app: 'alt+meta+BracketRight', web: 'ctrl+alt+BracketRight' },
   { id: 'zoom', label: 'Maximizar o painel / voltar à divisão', action: { kind: 'zoom' }, app: 'meta+Enter', web: 'meta+Enter', also: ['meta+NumpadEnter'] },
   { id: 'tab-prev', label: 'Aba anterior', action: { kind: 'tab', step: -1 }, app: 'shift+meta+BracketLeft', web: 'alt+shift+BracketLeft' },
   { id: 'tab-next', label: 'Próxima aba', action: { kind: 'tab', step: 1 }, app: 'shift+meta+BracketRight', web: 'alt+shift+BracketRight' },

@@ -1046,7 +1046,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             .separator(),
             act("Prompts salvos…", "p", "{kind:'prompts'}", id: "prompts"),
         ])
-        var goItems = [act("Visão geral", "0", "{kind:'goto',index:0}", id: "overview"), act("Buscar sessão…", "k", "{kind:'search'}", id: "search"), .separator()]
+        var goItems = [
+            act("Voltar", "[", "{kind:'history',step:-1}", id: "back"),
+            act("Avançar", "]", "{kind:'history',step:1}", id: "forward"),
+            .separator(),
+            act("Visão geral", "0", "{kind:'goto',index:0}", id: "overview"), act("Buscar sessão…", "k", "{kind:'search'}", id: "search"), .separator(),
+        ]
         for i in 1...9 { goItems.append(act("Sessão \(i)", "\(i)", "{kind:'goto',index:\(i)}")) }
         func arrow(_ c: Int) -> String { String(Character(UnicodeScalar(c)!)) }
         goItems += [
@@ -1055,8 +1060,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             act("Painel à direita", arrow(NSRightArrowFunctionKey), "{kind:'paneDir',dir:'right'}", mods: [.command, .control]),
             act("Painel acima", arrow(NSUpArrowFunctionKey), "{kind:'paneDir',dir:'up'}", mods: [.command, .control]),
             act("Painel abaixo", arrow(NSDownArrowFunctionKey), "{kind:'paneDir',dir:'down'}", mods: [.command, .control]),
-            act("Painel anterior", "[", "{kind:'pane',step:-1}", id: "pane-prev"),
-            act("Próximo painel", "]", "{kind:'pane',step:1}", id: "pane-next"),
+            act("Painel anterior", "[", "{kind:'pane',step:-1}", mods: [.command, .option], id: "pane-prev"),
+            act("Próximo painel", "]", "{kind:'pane',step:1}", mods: [.command, .option], id: "pane-next"),
             .separator(),
             act("Aba anterior", "[", "{kind:'tab',step:-1}", mods: [.command, .shift], id: "tab-prev"),
             act("Próxima aba", "]", "{kind:'tab',step:1}", mods: [.command, .shift], id: "tab-next"),
