@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Activity, findPrompt, lastMeaningfulLine, SignalScanner, type ActivityTiming } from '../src/activity.ts';
+import { Activity, drawsText, findPrompt, lastMeaningfulLine, SignalScanner, type ActivityTiming } from '../src/activity.ts';
 
 const b = (s: string) => Buffer.from(s, 'utf8');
 const T: ActivityTiming = { quietMs: 1000, minWorkMs: 3000, echoMs: 200, settleMs: 500 };
@@ -205,4 +205,16 @@ test('a menu missing mid-redraw does not end waiting; a still screen without it 
   assert.equal(a.state, 'waiting', 'screen still moving');
   a.screen(null, 1500);
   assert.equal(a.state, 'idle', 'still for settleMs and the menu is gone');
+});
+
+test('escapes that draw nothing are not work (Antigravity resets its modes every 2 s while idle)', () => {
+  assert.equal(drawsText(b('\x1b[?2004h\x1b[>4;2m')), false);
+  assert.equal(drawsText(b('\x1b[?25l\x1b[3;1H\x1b[0m\r\n')), false);
+  assert.equal(drawsText(b('\x1b]0;titulo\x07')), false);
+  assert.equal(drawsText(b('\x1b[32m⠋\x1b[0m Pensando')), true);
+  const a = new Activity(0, T);
+  for (let t = 0; t <= 10_000; t += 2000) a.output(b('\x1b[?2004h\x1b[>4;2m'), t);
+  assert.equal(a.state, 'idle');
+  a.output(b('Lendo arquivos'), 11_000);
+  assert.equal(a.state, 'working');
 });

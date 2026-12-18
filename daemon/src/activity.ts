@@ -79,6 +79,14 @@ export class SignalScanner {
   }
 }
 
+// eslint-disable-next-line no-control-regex
+const ESCAPES = /\x1b(?:\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x20-\x2f]*[\x30-\x7e])|[\x00-\x1f\x7f]/g;
+
+/** True when output puts characters on the screen, not only escapes (modes, colors, cursor moves). */
+export function drawsText(bytes: Uint8Array): boolean {
+  return Buffer.from(bytes).toString('latin1').replace(ESCAPES, '').length > 0;
+}
+
 function clean(s: string): string {
   // eslint-disable-next-line no-control-regex
   return s.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200);
@@ -153,6 +161,8 @@ export class Activity {
       if (fresh) this.since = now;
       return fresh ? { kind: 'waiting', text } : null;
     }
+    // Escapes alone draw nothing: Antigravity sets its terminal modes again every 2 s while idle.
+    if (!drawsText(bytes)) return null;
     // The last redraw after a bell is part of asking; output well after it means it moved on.
     if (this.state === 'waiting' && now - this.waitingAt < 2000) return null;
     // A hook said it waits; status-line redraws do not change that, only you or its next hook do.
