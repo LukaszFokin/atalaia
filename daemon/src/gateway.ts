@@ -1,7 +1,7 @@
 import type { SettingsStore } from './settings.ts';
 import { chooseEditor, editorArgs, findEditors, openInEditor } from './editor.ts';
 import { findPaths, openPath } from './links.ts';
-import { BrowseError, listDir, readText } from './browse.ts';
+import { BrowseError, listDir, MAX_SAVE, readText, writeText } from './browse.ts';
 import { suggestFolders } from './folders.ts';
 import { DEFAULT_SETTINGS, type PlanStatus, type Settings } from '../../shared/src/protocol.ts';
 import type { Updates } from './updates.ts';
@@ -10,7 +10,7 @@ import { stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { extname, join, normalize, sep } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { ReorderSessionsRequest, CreateSessionRequest, CreateWorkspaceRequest, UpdateSessionRequest, UpdateWorkspaceRequest, EventsClientMessage, FolderInfo, ReplyRequest, EventsServerMessage, Notice, TermClientMessage, TermServerMessage, UpdateInfo } from '../../shared/src/protocol.ts';
+import type { ReorderSessionsRequest, SaveFileRequest, CreateSessionRequest, CreateWorkspaceRequest, UpdateSessionRequest, UpdateWorkspaceRequest, EventsClientMessage, FolderInfo, ReplyRequest, EventsServerMessage, Notice, TermClientMessage, TermServerMessage, UpdateInfo } from '../../shared/src/protocol.ts';
 import { LOGIN_TTL_MS, type Auth } from './auth.ts';
 import type { Media } from './changes.ts';
 import type { Config } from './config.ts';
@@ -77,7 +77,8 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
 
   const server = createServer((req, res) => {
     void handle(req, res).catch((err) => {
-      if (err instanceof UserError || err instanceof BrowseError) return sendJson(res, 400, { error: err.message });
+      if (err instanceof BrowseError) return sendJson(res, err.status, { error: err.message });
+      if (err instanceof UserError) return sendJson(res, 400, { error: err.message });
       console.error('[atalaia] request failed:', err);
       sendJson(res, 500, { error: 'Erro interno' });
     });
@@ -165,6 +166,12 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       const root = await sessions.treeRoot(br[1] === 'sessions' ? { session: br[2]! } : { workspace: br[2]! });
       const path = url.searchParams.get('path') ?? '';
       return sendJson(res, 200, br[3] === 'tree' ? await listDir(root, path) : await readText(root, path));
+    }
+    if (br && br[3] === 'file' && req.method === 'PUT') {
+      const root = await sessions.treeRoot(br[1] === 'sessions' ? { session: br[2]! } : { workspace: br[2]! });
+      const body = (await readJson(req, MAX_SAVE * 2 + 4096)) as Partial<SaveFileRequest>;
+      if (typeof body.path !== 'string' || typeof body.text !== 'string' || typeof body.version !== 'string') throw new UserError('Faltam path, text e version');
+      return sendJson(res, 200, await writeText(root, body.path, body.text, body.version));
     }
     const ct = /^\/api\/sessions\/([a-z0-9]+)\/continue$/.exec(url.pathname);
     if (ct && req.method === 'POST') {
@@ -485,13 +492,13 @@ function sendText(res: ServerResponse, status: number, body: string): void {
   res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' }).end(body);
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readJson(req: IncomingMessage, max = MAX_BODY): Promise<unknown> {
   if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) throw new UserError('Envie JSON');
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY) throw new UserError('Corpo grande demais');
+    if (size > max) throw new UserError('Corpo grande demais');
     chunks.push(chunk as Buffer);
   }
   try {

@@ -2,7 +2,8 @@
 // Paths are relative to the project's root and never leave it: no '..', no absolute paths, and no
 // symbolic links on the way (one could point anywhere). Git's and Atalaia's own folders stay hidden.
 
-import { lstat, open, readdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, open, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DirEntry, DirListing, FileText } from '../../shared/src/protocol.ts';
 
@@ -13,8 +14,16 @@ const SKIP_FILES = new Set(['.DS_Store']);
 const MAX_ENTRIES = 2000;
 /** How much of a file is shown. */
 const MAX_SHOW = 512 * 1024;
+/** The biggest text saved from the page. */
+export const MAX_SAVE = 1024 * 1024;
 
-export class BrowseError extends Error {}
+export class BrowseError extends Error {
+  /** 409 when the file changed on disk since it was read. */
+  status = 400;
+}
+
+/** What a file's content was when the page read it: saving checks it has not changed since. */
+const versionOf = (data: Buffer): string => createHash('sha1').update(data).digest('hex');
 
 /** The parts of a relative path, checked: each one a plain name. */
 function parts(path: string): string[] {
@@ -65,15 +74,39 @@ export async function readText(root: string, path: string): Promise<FileText> {
   if (!rel) throw new BrowseError('Não é um arquivo');
   const st = await lstat(abs);
   if (!st.isFile()) throw new BrowseError('Não é um arquivo');
-  if (st.size === 0) return { path: rel, kind: 'empty', text: '', truncated: false };
+  if (st.size === 0) return { path: rel, kind: 'empty', text: '', truncated: false, version: versionOf(Buffer.alloc(0)) };
   const fh = await open(abs, 'r');
   try {
     const buf = Buffer.alloc(Math.min(st.size, MAX_SHOW));
     const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
     const data = buf.subarray(0, bytesRead);
-    if (data.subarray(0, 8000).includes(0)) return { path: rel, kind: 'binary', text: '', truncated: false };
-    return { path: rel, kind: 'text', text: data.toString('utf8'), truncated: st.size > MAX_SHOW };
+    const truncated = st.size > MAX_SHOW;
+    // Only a whole file can be edited, so only a whole file gets a version.
+    const version = truncated ? null : versionOf(data);
+    if (data.subarray(0, 8000).includes(0)) return { path: rel, kind: 'binary', text: '', truncated: false, version: null };
+    return { path: rel, kind: 'text', text: data.toString('utf8'), truncated, version };
   } finally {
     await fh.close();
   }
+}
+
+/**
+ * Save a file edited in the page. `version` is what it was when read: if the file changed on disk
+ * since (an agent wrote it), nothing is written. Only existing text files are written, never created.
+ */
+export async function writeText(root: string, path: string, text: string, version: string): Promise<FileText> {
+  const { abs, rel } = await resolveInside(root, path);
+  if (!rel) throw new BrowseError('Não é um arquivo');
+  const st = await lstat(abs);
+  if (!st.isFile()) throw new BrowseError('Não é um arquivo');
+  if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_SAVE) throw new BrowseError('Arquivo grande demais para salvar aqui');
+  const now = await readFile(abs);
+  if (now.subarray(0, 8000).includes(0)) throw new BrowseError('Arquivo binário');
+  if (versionOf(now) !== version) {
+    const err = new BrowseError('O arquivo mudou no disco depois que você abriu');
+    err.status = 409;
+    throw err;
+  }
+  await writeFile(abs, text, 'utf8');
+  return readText(root, rel);
 }

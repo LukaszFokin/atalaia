@@ -27,7 +27,7 @@ Com três ou quatro agentes trabalhando ao mesmo tempo, o difícil é saber qual
 - **Feito para o Claude Code.** O Atalaia sabe quando o Claude está trabalhando, quando pediu permissão e quando é sua vez. Mostra o contexto ocupado, os limites do plano, o que ele tem rodando em segundo plano, retoma a conversa de onde parou e continua sozinho quando o limite de uso renova.
 - **Sessões que não caem.** Tudo mora num tmux só do Atalaia. Reiniciar o daemon, atualizar ou fechar o app não derruba nada.
 - **Abas e projetos.** Sessões, arquivos e projetos abrem em abas. As sessões ficam agrupadas por projeto, com nome e cor, e você arrasta para reorganizar.
-- **Arquivos do projeto.** O painel à direita mostra a árvore de pastas do projeto, com o que a sessão mudou marcado. Clique num arquivo para ler numa aba e troque para ver só as alterações.
+- **Arquivos do projeto.** O painel à direita mostra a árvore de pastas do projeto, com o que a sessão mudou marcado. Clique num arquivo para abrir numa aba, com cores de sintaxe, editar e salvar com ⌘S, ou troque para ver só as alterações.
 - **Worktrees e pull requests.** Abra uma sessão isolada num branch novo ou a partir de um PR. O Atalaia acompanha os PRs que as sessões abriram, com review e CI.
 - **Arquivos alterados e review.** Veja o que cada sessão mudou desde que começou, com diff, imagens lado a lado, áudio e vídeo. Comente nas linhas como num review do GitHub e mande tudo ao agente de uma vez, ou abra o arquivo no seu editor na linha certa.
 - **Terminal de uso diário.** Tela dividida em até 4 painéis, busca, links clicáveis, fila de mensagens para o agente, prompts salvos (⌘P) e atalhos que você muda como quiser.

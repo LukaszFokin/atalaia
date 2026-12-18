@@ -222,6 +222,16 @@ export interface FileDiff {
   text: string;
   /** Cut to the first part because it is big. */
   truncated: boolean;
+  /** What the whole file was when read, to save it back; null when it cannot be edited here. */
+  version?: string | null;
+}
+
+/** Saving a file edited in the page. */
+export interface SaveFileRequest {
+  path: string;
+  text: string;
+  /** The version it was read at: the save fails (409) if the file changed since. */
+  version: string;
 }
 
 /** One entry of a project folder, for the file tree. */
@@ -246,6 +256,16 @@ export interface FileText {
   text: string;
   /** Cut to the first part because it is big. */
   truncated: boolean;
+  /** What the whole file was when read, to save it back; null when it cannot be edited here. */
+  version?: string | null;
+}
+
+/** Saving a file edited in the page. */
+export interface SaveFileRequest {
+  path: string;
+  text: string;
+  /** The version it was read at: the save fails (409) if the file changed since. */
+  version: string;
 }
 
 /** Answer to "is this folder in a git repository?", for the launcher's worktree option. */

@@ -566,6 +566,10 @@ test('tree: the folders and files, for a session and for a workspace, never outs
     assert.deepEqual(src.data.entries, [{ name: 'app.ts', dir: false }]);
     const file = await api<FileText>('GET', `/api/sessions/${id}/file?path=src/app.ts`);
     assert.equal(file.data.text, 'export {};\n');
+    const saved = await api<FileText>('PUT', `/api/sessions/${id}/file`, { path: 'src/app.ts', text: 'export const b = 1;\n', version: file.data.version });
+    assert.equal(saved.status, 200);
+    assert.equal(readFileSync(join(folder, 'src', 'app.ts'), 'utf8'), 'export const b = 1;\n');
+    assert.equal((await api('PUT', `/api/sessions/${id}/file`, { path: 'src/app.ts', text: 'x', version: file.data.version })).status, 409, 'stale version');
     assert.equal((await api('GET', `/api/sessions/${id}/file?path=${encodeURIComponent('../token')}`)).status, 400);
 
     const ws = (await api<{ workspace: Workspace }>('POST', '/api/workspaces', { name: 'Árvore', root: folder })).data.workspace;

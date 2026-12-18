@@ -60,6 +60,17 @@
   --diff-del-bg: rgba(248, 113, 113, .09);
   --swatch-ring: rgb(255 255 255 / 0.12);
   color-scheme: dark;
+  --syn-keyword: #c49bd6;
+  --syn-string: #9cc58a;
+  --syn-number: #d9a66b;
+  --syn-comment: #6c727b;
+  --syn-function: #82a7d6;
+  --syn-type: #6fc1b8;
+  --syn-tag: #d68a8a;
+  --syn-property: #b9c3d0;
+  --syn-meta: #8f96a0;
+  --syn-selection: #2c3a52;
+  --syn-match: #262c36;
 }
 
 * { box-sizing: border-box; }
@@ -719,6 +730,17 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
   --diff-del-bg: rgba(207, 47, 47, .08);
   --swatch-ring: rgb(0 0 0 / 0.14);
   color-scheme: light;
+  --syn-keyword: #8a3fa8;
+  --syn-string: #2f7a28;
+  --syn-number: #a85d12;
+  --syn-comment: #8b919a;
+  --syn-function: #2b5ea7;
+  --syn-type: #17787a;
+  --syn-tag: #b33a3a;
+  --syn-property: #3b4a5e;
+  --syn-meta: #6b7280;
+  --syn-selection: #cfdcf2;
+  --syn-match: #eef1f5;
 }
 
 /* Plan: limits and when they renew, the month's quota, the context of a session */
@@ -922,7 +944,14 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 
 .file-tab { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-term); }
 .file-tab .diff-view { position: static; inset: auto; flex: 1; min-height: 0; border: 0; border-radius: 0; }
-.file-body { flex: 1; overflow: auto; padding: 6px 0; font-family: 'SF Mono', Menlo, monospace; }
+.file-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.code-editor { flex: 1; min-height: 0; }
+.code-editor .cm-editor { height: 100%; }
+.file-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--line); background: var(--bg-panel); font-size: 12px; }
+.file-bar-text { flex: 1; color: var(--text-2); }
+.file-bar.conflict { background: var(--wait-bg); }
+.file-bar.conflict .file-bar-text { color: var(--wait); }
+.kbd-hint { opacity: .7; font-weight: 400; margin-left: 4px; }
 .file-msg { margin: 16px; font-size: 12px; }
 .project-title .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The sidebar folded away (⌘B) */

@@ -1,9 +1,11 @@
 // The project's files beside the terminal: a tree read one folder at a time, and a file's text in a tab.
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DirEntry, FileText } from '../../shared/src/protocol.ts';
 import { api, type TreeSource } from './api.ts';
 import { Icon } from './Icons.tsx';
+
+const CodeEditor = lazy(() => import('./CodeEditor.tsx'));
 
 const keyOf = (src: TreeSource) => ('session' in src ? 's' + src.session : 'p' + src.project);
 
@@ -122,41 +124,128 @@ export function FileTree({ src, marks, selected, onOpen }: { src: TreeSource; ma
   );
 }
 
-/** A project file in a tab: its text with line numbers, read only. */
+/**
+ * Edits not saved yet, by file, kept while the page is open so switching tabs keeps them; `base` is
+ * the version the edit started from, so a change on disk meanwhile is caught even after a tab switch.
+ */
+const drafts = new Map<string, { text: string; base: string | null }>();
+
+/** Whether a file has edits not saved yet (for the tab's dot). */
+export const hasDraft = (src: TreeSource, path: string): boolean => drafts.has(keyOf(src) + ':' + path);
+
+/** A project file in a tab: its text colored by language, editable; ⌘S saves. */
 export function FileView({ src, path }: { src: TreeSource; path: string }) {
   const [file, setFile] = useState<FileText | null>(null);
   const [error, setError] = useState('');
   const key = keyOf(src) + ':' + path;
+  const [draft, setDraftState] = useState<string | null>(() => drafts.get(key)?.text ?? null);
+  /** The file changed on disk while you were editing it. */
+  const [conflict, setConflict] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const setDraft = (d: string | null) => {
+    if (d === null) drafts.delete(key);
+    else drafts.set(key, { text: d, base: drafts.get(key)?.base ?? fileRef.current?.version ?? null });
+    setDraftState(d);
+  };
+  const fileRef = useRef(file);
+  fileRef.current = file;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
   useEffect(() => {
     let live = true;
     setFile(null);
     setError('');
-    api.readFile(src, path).then(
-      (f) => live && setFile(f),
-      (err: Error) => live && setError(err.message),
-    );
+    setConflict(false);
+    setSaveError('');
+    setDraftState(drafts.get(key)?.text ?? null);
+    const load = (first: boolean) =>
+      api.readFile(src, path).then(
+        (f) => {
+          if (!live) return;
+          const cur = fileRef.current;
+          const editing = drafts.get(key);
+          // Changed on disk (an agent wrote it) since your edit began: say so, and keep your text.
+          if (editing) {
+            if (first) setFile(f);
+            if (f.version !== editing.base) setConflict(true);
+            return;
+          }
+          // Not editing: follow the disk.
+          if (first || !cur || f.version !== cur.version) setFile(f);
+        },
+        (err: Error) => live && first && setError(err.message),
+      );
+    void load(true);
+    const t = setInterval(() => void load(false), 3000);
     return () => {
       live = false;
+      clearInterval(t);
     };
   }, [key]);
+
+  const save = async (overwrite = false) => {
+    const f = fileRef.current;
+    const text = draftRef.current;
+    if (!f?.version || text === null || saving) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      const version = overwrite ? (await api.readFile(src, path)).version ?? '' : drafts.get(key)?.base ?? f.version;
+      const saved = await api.saveFile(src, path, text, version);
+      setFile(saved);
+      setDraft(null);
+      setConflict(false);
+    } catch (err) {
+      if ((err as { status?: number }).status === 409) setConflict(true);
+      else setSaveError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const discard = async () => {
+    setDraft(null);
+    setConflict(false);
+    setSaveError('');
+    setFile(await api.readFile(src, path).catch(() => fileRef.current));
+  };
+
   if (error) return <p className="error file-msg">{error}</p>;
   if (!file) return <p className="muted file-msg">Carregando…</p>;
   if (file.kind === 'binary') return <p className="muted file-msg">Arquivo binário: sem prévia.</p>;
-  if (file.kind === 'empty') return <p className="muted file-msg">Arquivo vazio.</p>;
-  const lines = file.text.replace(/\n$/, '').split('\n');
+  const editable = !!file.version && !file.truncated;
+  const dirty = draft !== null && draft !== file.text;
   return (
     <div className="file-body">
-      <table className="diff-table file-table">
-        <tbody>
-          {lines.map((t, i) => (
-            <tr key={i}>
-              <td className="ln">{i + 1}</td>
-              <td className="code">{t || ' '}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {file.truncated && <p className="muted file-msg">Arquivo grande: mostrando só o começo.</p>}
+      {(dirty || conflict || saveError) && (
+        <div className={'file-bar' + (conflict ? ' conflict' : '')} role="status">
+          <span className="file-bar-text">
+            {conflict ? 'O arquivo mudou no disco enquanto você editava.' : saveError || 'Alterado, não salvo.'}
+          </span>
+          {conflict ? (
+            <>
+              <button className="btn small" onClick={() => void discard()}>Descartar minhas mudanças</button>
+              <button className="btn small primary" disabled={saving} onClick={() => void save(true)}>Salvar por cima</button>
+            </>
+          ) : (
+            <>
+              <button className="btn small" onClick={() => void discard()}>Descartar</button>
+              <button className="btn small primary" disabled={saving} onClick={() => void save()}>{saving ? 'Salvando…' : 'Salvar'} <span className="kbd-hint">⌘S</span></button>
+            </>
+          )}
+        </div>
+      )}
+      <Suspense fallback={<p className="muted file-msg">Carregando…</p>}>
+        <CodeEditor
+          path={path}
+          text={draft ?? file.text}
+          readOnly={!editable}
+          onChange={(t) => setDraft(t === file.text ? null : t)}
+          onSave={() => void save()}
+        />
+      </Suspense>
+      {file.truncated && <p className="muted file-msg">Arquivo grande: mostrando só o começo, sem edição.</p>}
     </div>
   );
 }

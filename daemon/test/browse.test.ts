@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { BrowseError, listDir, readText } from '../src/browse.ts';
+import { BrowseError, listDir, readText, writeText } from '../src/browse.ts';
 
 function project(): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'torre-browse-')));
@@ -30,7 +30,9 @@ test('a folder lists subfolders first, then files, hiding .git and .DS_Store', a
 
 test('a file reads as text; empty and binary files say so', async () => {
   const root = project();
-  assert.deepEqual(await readText(root, 'src/app.ts'), { path: 'src/app.ts', kind: 'text', text: 'export const a = 1;\n', truncated: false });
+  const app = await readText(root, 'src/app.ts');
+  assert.deepEqual({ ...app, version: undefined }, { path: 'src/app.ts', kind: 'text', text: 'export const a = 1;\n', truncated: false, version: undefined });
+  assert.match(app.version ?? '', /^[0-9a-f]{40}$/);
   assert.equal((await readText(root, 'a.txt')).kind, 'empty');
   const bin = await readText(root, 'img.bin');
   assert.equal(bin.kind, 'binary');
@@ -51,4 +53,22 @@ test('nothing outside the root: no .., no hidden folders, no symbolic links', as
   assert.ok(!top.entries.some((e) => e.name === 'atalho'), 'links are not listed');
   await assert.rejects(readText(root, 'src'), BrowseError, 'a folder is not a file');
   await assert.rejects(listDir(root, 'README.md'), BrowseError, 'a file is not a folder');
+});
+
+test('saving an edited file: only over the version it was read at, never outside the root', async () => {
+  const root = project();
+  const read = await readText(root, 'src/app.ts');
+  const saved = await writeText(root, 'src/app.ts', 'export const a = 2;\n', read.version!);
+  assert.equal(saved.text, 'export const a = 2;\n');
+  assert.equal(readFileSync(join(root, 'src/app.ts'), 'utf8'), 'export const a = 2;\n');
+  assert.notEqual(saved.version, read.version);
+  // Someone else wrote it meanwhile: the old version no longer saves, and the file stays theirs.
+  writeFileSync(join(root, 'src/app.ts'), 'export const a = 3;\n');
+  const err = await writeText(root, 'src/app.ts', 'mine', saved.version!).catch((e: BrowseError) => e);
+  assert.ok(err instanceof BrowseError);
+  assert.equal(err.status, 409);
+  assert.equal(readFileSync(join(root, 'src/app.ts'), 'utf8'), 'export const a = 3;\n');
+  await assert.rejects(writeText(root, '../x', 'a', 'v'), BrowseError);
+  await assert.rejects(writeText(root, 'novo.txt', 'a', 'v'), BrowseError, 'files are not created');
+  await assert.rejects(writeText(root, 'img.bin', 'a', (await readText(root, 'img.bin')).version ?? ''), BrowseError, 'binary files are not written');
 });

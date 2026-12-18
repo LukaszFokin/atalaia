@@ -47,7 +47,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   });
   if (res.status === 204) return undefined as T;
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
-  if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Erro ${res.status}`), { status: res.status });
   return data;
 }
 
@@ -79,6 +79,8 @@ export const api = {
   /** A project's folder or file, read through a session (its folder) or a project (its root). */
   tree: (src: TreeSource, path: string) => call<DirListing>('GET', `${treeBase(src)}/tree?path=${encodeURIComponent(path)}`),
   readFile: (src: TreeSource, path: string) => call<FileText>('GET', `${treeBase(src)}/file?path=${encodeURIComponent(path)}`),
+  /** Save an edited file; fails with status 409 if it changed on disk since `version`. */
+  saveFile: (src: TreeSource, path: string, text: string, version: string) => call<FileText>('PUT', `${treeBase(src)}/file`, { path, text, version }),
   timeline: (id: string) => call<{ events: TimelineEvent[] }>('GET', `/api/sessions/${id}/timeline`).then((r) => r.events),
   folder: (path: string) => call<FolderInfo>('GET', `/api/folder?path=${encodeURIComponent(path)}`),
   folders: (path: string) => call<{ folders: string[] }>('GET', `/api/folders?path=${encodeURIComponent(path)}`).then((r) => r.folders),
