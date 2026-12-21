@@ -187,6 +187,11 @@ const UUID = /^[0-9a-f-]{36}$/i;
 const RESUME_FLAGS = /(^|\s)(--resume|-r|--continue|-c|--session-id)(\s|=|$)/;
 const INPUT_CHUNK = 512;
 
+/** A command that reopens this Claude conversation: the same command (its model, its flags), or claude for one run in a shell. */
+function resumeCommand(command: string, resumeId: string): string {
+  return `${agentOf(command) === 'claude' && !RESUME_FLAGS.test(command) ? command : 'claude'} --resume ${resumeId}`;
+}
+
 /**
  * Owns the sessions in Torre's tmux server.
  * Events: 'changed' (the list or a state changed), 'notice' (Notice: something worth interrupting
@@ -406,6 +411,7 @@ export class SessionManager extends EventEmitter {
         if (typeof rec.position === 'number') live.position = rec.position;
       }
     }
+    await this.reopenLost();
     await this.poll();
     this.loaded = true;
     this.timer = setInterval(() => {
@@ -525,6 +531,58 @@ export class SessionManager extends EventEmitter {
     return this.sessions.has(id);
   }
 
+  /** Start a session's pane in our tmux server, with what a later run needs to pick it up again. */
+  private async spawn(id: string, cwd: string, run: string[], o: { name: string; command: string; createdAt: number; autoName: boolean }): Promise<void> {
+    await tmux(this.tmuxOpts, [
+      'new-session', '-d', '-s', id, '-c', cwd, '-x', '120', '-y', '32', '--', ...run,
+      ';', 'set-option', '-t', '=' + id + ':', '@torre_name', o.name,
+      ';', 'set-option', '-t', '=' + id + ':', '@torre_cwd', cwd,
+      ';', 'set-option', '-t', '=' + id + ':', '@torre_cmd', o.command,
+      ';', 'set-option', '-t', '=' + id + ':', '@torre_created', String(o.createdAt),
+      ';', 'set-option', '-t', '=' + id + ':', '@torre_autoname', o.autoName ? '1' : '0',
+    ]);
+  }
+
+  /**
+   * Sessions that were open when the Mac restarted: the tmux server that ran them went with it, but
+   * the database still has them. Each opens again in its folder, a Claude one back in its conversation,
+   * with the same id, so its name, project, place in the list and history stay. One whose command had
+   * already ended, or whose folder is gone, goes to "Anteriores" instead.
+   */
+  private async reopenLost(): Promise<void> {
+    if (!this.store) return;
+    const positions: { id: string; position: number }[] = [];
+    for (const r of this.store.open()) {
+      if (this.sessions.has(r.id)) continue;
+      const resumeId = r.resumeId && UUID.test(r.resumeId) ? r.resumeId : null;
+      const st = await stat(r.cwd).catch(() => null);
+      if (r.ended || !st?.isDirectory()) {
+        this.store.setRemoved(r.id, Date.now(), { name: r.name, autoName: r.autoName, agent: r.agent ?? agentOf(r.command), resumeId });
+        continue;
+      }
+      const full = resumeId ? resumeCommand(r.command, resumeId) : r.command;
+      const shell = this.tmuxOpts.env.SHELL || '/bin/zsh';
+      const run = full ? [shell, '-l', '-i', '-c', commandToRun(full, this.claudeSettings)] : [shell, '-l', '-i'];
+      const createdAt = Date.now(); // when its process started, which is what finding its claude goes by
+      try {
+        await this.spawn(r.id, r.cwd, run, { name: r.name, command: r.command, createdAt, autoName: r.autoName });
+      } catch (err) {
+        this.emit('error', err);
+        continue;
+      }
+      const live = this.track({ id: r.id, name: r.name, cwd: r.cwd, folder: r.cwd, command: r.command, createdAt, status: 'running', exitCode: null });
+      live.autoName = r.autoName;
+      live.unseen = r.unseen;
+      live.meta = { workspaceId: r.workspaceId, worktree: r.worktree, worktreeRoot: r.worktreeRoot, branch: r.branch };
+      // Same place in the list as before, kept for later runs (they would otherwise sort it by the new start).
+      live.position = typeof r.position === 'number' ? r.position : r.createdAt;
+      positions.push({ id: r.id, position: live.position });
+      if (resumeId) this.setResumeId(live, resumeId);
+      this.store.addEvent(r.id, createdAt, 'message', resumeId ? 'Reaberta depois de um reinício, na mesma conversa do Claude' : 'Reaberta depois de um reinício');
+    }
+    if (positions.length) this.store.setPositions(positions);
+  }
+
   /**
    * `restore` is for bringing back a removed session (see restore): the Claude conversation to reopen,
    * and the worktree it ran in, which already exists.
@@ -569,7 +627,7 @@ export class SessionManager extends EventEmitter {
     const agent = /^\s*(claude|codex)(\s|$)/.test(command);
     const resumeId = restore?.resumeId ?? null;
     // Brought back with its conversation: the same command (its model, its flags), or claude for one run in a shell.
-    const base = resumeId ? `${agentOf(command) === 'claude' && !RESUME_FLAGS.test(command) ? command : 'claude'} --resume ${resumeId}` : command;
+    const base = resumeId ? resumeCommand(command, resumeId) : command;
     const full = base && message && agent ? `${base} ${shellQuote(message)}` : base;
     const shell = this.tmuxOpts.env.SHELL || '/bin/zsh';
     const run = full ? [shell, '-l', '-i', '-c', commandToRun(full, this.claudeSettings)] : [shell, '-l', '-i'];
@@ -581,14 +639,7 @@ export class SessionManager extends EventEmitter {
           return null;
         })
       : null;
-    await tmux(this.tmuxOpts, [
-      'new-session', '-d', '-s', id, '-c', cwd, '-x', '120', '-y', '32', '--', ...run,
-      ';', 'set-option', '-t', '=' + id + ':', '@torre_name', name,
-      ';', 'set-option', '-t', '=' + id + ':', '@torre_cwd', cwd,
-      ';', 'set-option', '-t', '=' + id + ':', '@torre_cmd', command,
-      ';', 'set-option', '-t', '=' + id + ':', '@torre_created', String(createdAt),
-      ';', 'set-option', '-t', '=' + id + ':', '@torre_autoname', autoName ? '1' : '0',
-    ]);
+    await this.spawn(id, cwd, run, { name, command, createdAt, autoName });
     const live = this.track({ id, name, cwd, folder: cwd, command, createdAt, status: 'running', exitCode: null });
     live.meta = meta;
     live.autoName = autoName;
@@ -597,7 +648,7 @@ export class SessionManager extends EventEmitter {
       live.changes = new Changes(baseline);
       this.store?.saveBaseline(id, baseline);
     }
-    this.store?.saveSession({ id, name, cwd, command, createdAt, ...meta, unseen: false });
+    this.store?.saveSession({ id, name, cwd, command, createdAt, ...meta, unseen: false, autoName });
     this.store?.addEvent(id, createdAt, 'created', meta.worktree ? `${command || 'shell'} (worktree ${meta.branch})` : command || 'shell');
     if (resumeId) this.store?.addEvent(id, createdAt, 'message', 'Conversa do Claude retomada');
     if (message && full !== base) this.store?.addEvent(id, createdAt, 'message', 'Primeira mensagem enviada');
@@ -665,7 +716,7 @@ export class SessionManager extends EventEmitter {
     for (let i = 0; i < opts.length; i += 2) {
       await tmux(this.tmuxOpts, ['set-option', '-t', '=' + id + ':', opts[i]!, opts[i + 1]!]).catch(() => {});
     }
-    this.store?.updateSession(id, { name: live.info.name, workspaceId: live.meta.workspaceId });
+    this.store?.updateSession(id, { name: live.info.name, workspaceId: live.meta.workspaceId, autoName: live.autoName });
     this.emit('changed');
     return this.view(live);
   }
@@ -1355,6 +1406,7 @@ export class SessionManager extends EventEmitter {
   private setResumeId(live: Live, id: string): void {
     if (live.resumeId === id) return;
     live.resumeId = id;
+    if (UUID.test(id)) this.store?.setResumeId(live.info.id, id);
     void tmux(this.tmuxOpts, ['set-option', '-t', '=' + live.info.id + ':', '@torre_resume', id]).catch(() => {});
   }
 

@@ -996,6 +996,62 @@ test('a removed session can be brought back: same folder and command, its Claude
   }
 });
 
+test('after the Mac restarts (tmux gone), open sessions come back with the same id, Claude in its conversation', async () => {
+  // Its own tmux server and database, so the "restart" leaves the other tests' sessions alone.
+  const opts = { ...cfg.tmux, socket: cfg.tmux.socket + '-reboot' };
+  const db = join(home, 'reboot.db');
+  const cid = '7e57c0de-0000-4000-8000-00000000b007';
+  const dir = join(home, 'bin-reboot');
+  mkdirSync(dir, { recursive: true });
+  const runs = join(home, 'reboot-runs');
+  writeFileSync(
+    join(dir, 'claude'),
+    `#!/bin/sh\nif [ -f '${runs}' ]; then echo "$@" >> '${runs}'; sleep 30; exit 0; fi\n` +
+      `echo started > '${runs}'\necho '{"hook_event_name":"Stop","session_id":"${cid}"}' | node '${hookScript}'\nsleep 30\n`,
+    { mode: 0o755 },
+  );
+  const claudeSettings = installClaudeAdapter(home, execFileSync('/bin/sh', ['-c', 'command -v tmux'], { encoding: 'utf8' }).trim());
+  const firstStore = new Store(db);
+  let first: SessionManager | null = new SessionManager(opts, { claudeSettings, store: firstStore, gh: null });
+  let second: SessionManager | null = null;
+  try {
+    await first.start(200);
+    const ws = await first.addWorkspace('Fábrica', home);
+    const agent = await first.create({ cwd: home, command: join(dir, 'claude') + ' --model sonnet', name: 'Roteiro', workspaceId: ws.id });
+    const shell = await first.create({ cwd: home, command: '' });
+    const done = await first.create({ cwd: home, command: 'true' });
+    await waitFor(() => existsSync(runs), 'claude started');
+    // The conversation is kept in the database as soon as the hook says it, not only when the session goes.
+    await waitFor(() => firstStore.open().find((r) => r.id === agent.id)?.resumeId === cid, 'conversation kept');
+    await waitFor(() => first!.list().find((s) => s.id === done.id)?.status === 'exited', 'true ended');
+    await new Promise((r) => setTimeout(r, 300)); // its end is written on the next poll
+    first.stop();
+    first = null;
+    execFileSync('tmux', ['-L', opts.socket, 'kill-server'], { stdio: 'ignore' });
+
+    second = new SessionManager(opts, { claudeSettings, store: new Store(db), gh: null });
+    await second.start(200);
+    const list = second.list();
+    assert.deepEqual(list.map((s) => s.id), [agent.id, shell.id], 'the open ones, in their order; the ended one is not started again');
+    const back = list[0]!;
+    assert.equal(back.name, 'Roteiro');
+    assert.equal(back.workspaceId, ws.id);
+    assert.equal(back.command, join(dir, 'claude') + ' --model sonnet');
+    await waitFor(() => readFileSync(runs, 'utf8').includes('--resume'), 'claude started again');
+    assert.match(readFileSync(runs, 'utf8'), new RegExp(`--model sonnet --resume ${cid}`));
+    assert.ok(second.timeline(agent.id).some((e) => e.text === 'Reaberta depois de um reinício, na mesma conversa do Claude'));
+    assert.ok(second.timeline(agent.id).some((e) => e.kind === 'created'), 'its history stays');
+    assert.ok(second.past().some((p) => p.id === done.id), 'the ended one goes to Anteriores');
+  } finally {
+    first?.stop();
+    second?.stop();
+    firstStore.close();
+    try {
+      execFileSync('tmux', ['-L', opts.socket, 'kill-server'], { stdio: 'ignore' });
+    } catch {}
+  }
+});
+
 test('o modelo escolhido vai para o agente como --model e fica no comando da sessão', async () => {
   const dir = join(home, 'bin-model');
   mkdirSync(dir, { recursive: true });

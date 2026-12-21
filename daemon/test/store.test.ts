@@ -57,3 +57,26 @@ test('removed sessions: newest first, plain shells only with a conversation, gon
   assert.deepEqual(st.removed().map((r) => r.id), ['d', 'c']);
   st.close();
 });
+
+test('open sessions: what was not removed, in list order, with its conversation and whether it had ended', () => {
+  const st = new Store(':memory:');
+  const base = { cwd: '/x', workspaceId: null, worktree: null, worktreeRoot: null, branch: null, unseen: false };
+  st.saveSession({ ...base, id: 'a', name: 'claude', command: 'claude', createdAt: 1, autoName: true });
+  st.saveSession({ ...base, id: 'b', name: 'Servidor', command: 'npm run dev', createdAt: 2, autoName: false });
+  st.saveSession({ ...base, id: 'c', name: 'claude', command: 'claude', createdAt: 3 }); // from before auto_name was kept
+  st.saveSession({ ...base, id: 'd', name: 'x', command: '', createdAt: 4, autoName: true });
+  st.setRemoved('d', 10);
+  st.setPositions([{ id: 'a', position: 5 }]);
+  st.setResumeId('a', 'r1');
+  st.setEnded('b', 9, 0);
+  st.updateSession('c', { name: 'Meu nome', workspaceId: null, autoName: false });
+  const open = st.open();
+  assert.deepEqual(open.map((r) => r.id), ['b', 'c', 'a']);
+  assert.equal(open[2]!.resumeId, 'r1');
+  assert.equal(open[2]!.autoName, true);
+  assert.equal(open[0]!.ended, true);
+  assert.equal(open[0]!.autoName, false);
+  assert.equal(open[1]!.name, 'Meu nome');
+  assert.equal(open[1]!.autoName, false);
+  st.close();
+});
