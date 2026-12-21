@@ -16,6 +16,7 @@ import { activeTab, canMerge, closePane, closeTab, dropSession, loadTabs, mergeT
 import { Icon, type IconName } from './Icons.tsx';
 import { AgentLogo, hasLogo } from './AgentLogo.tsx';
 import { FileTree, FileView, marksOf } from './FileTree.tsx';
+import { lang, m as tx, num } from '../../shared/src/i18n/index.ts';
 
 /** What the right panel shows. */
 type PanelMode = 'tree' | 'changes' | 'timeline' | 'queue';
@@ -261,7 +262,7 @@ export function App() {
         newShell(null);
         return true;
       case 'split':
-        if (inSession && paneIds.length >= MAX_PANES) toast(`No máximo ${MAX_PANES} terminais na tela.`);
+        if (inSession && paneIds.length >= MAX_PANES) toast(tx.app.maxPanes(MAX_PANES));
         else newShell(a.dir);
         return true;
       case 'closePane':
@@ -417,9 +418,9 @@ export function App() {
   if (connection === 'unauthorized') {
     return (
       <div className="center-note">
-        <h1>Sem acesso</h1>
+        <h1>{tx.app.noAccess}</h1>
         <p>
-          Abra o app Atalaia, ou rode <code>npm run open</code> na pasta dele. Isso abre um link de login que vale uma vez.
+          {tx.app.noAccessBefore} <code>npm run open</code> {tx.app.noAccessAfter}
         </p>
       </div>
     );
@@ -443,31 +444,31 @@ export function App() {
           onOpen={(id) => open(id)}
         />
       )}
-      <nav className="sidebar" aria-label="Navegação" hidden={!sideOpen} style={{ width: sideWidth }}>
+      <nav className="sidebar" aria-label={tx.app.navigation} hidden={!sideOpen} style={{ width: sideWidth }}>
         <div className="side-top">
           <span className="brand">Atalaia</span>
-          <IconButton icon="search" label={`Buscar sessão (${MOD}K)`} onClick={() => setSearching(true)} />
-          <IconButton icon="plus" label={`Nova sessão (${MOD}N)`} onClick={() => newTab(null)} />
-          <IconButton icon="sidebar" label={`Esconder a barra lateral (${IN_APP ? '⌘B' : '⌘B ou ⌥B'})`} onClick={() => setSideOpen(false)} />
+          <IconButton icon="search" label={tx.app.findSession(`${MOD}K`)} onClick={() => setSearching(true)} />
+          <IconButton icon="plus" label={tx.app.newSession(`${MOD}N`)} onClick={() => newTab(null)} />
+          <IconButton icon="sidebar" label={tx.app.hideSidebar(IN_APP ? '⌘B' : tx.app.or('⌘B', '⌥B'))} onClick={() => setSideOpen(false)} />
         </div>
         <button className={'nav-item' + (effective.kind === 'overview' ? ' active' : '')} onClick={() => setView({ kind: 'overview' })}>
           <Icon name="overview" />
-          <span className="grow">Visão geral</span>
-          {needs.length > 0 && <span className="badge wait" aria-label={`${needs.length} precisam de você`}>{needs.length}</span>}
+          <span className="grow">{tx.app.overview}</span>
+          {needs.length > 0 && <span className="badge wait" aria-label={tx.app.needYou(needs.length)}>{needs.length}</span>}
         </button>
-        <button className={'nav-item pulls-nav' + (effective.kind === 'pulls' ? ' active' : '')} onClick={() => setView({ kind: 'pulls' })} title="Pull requests abertos pelas suas sessões">
+        <button className={'nav-item pulls-nav' + (effective.kind === 'pulls' ? ' active' : '')} onClick={() => setView({ kind: 'pulls' })} title={tx.app.pullsTitle}>
           <Icon name="pr" />
-          <span className="grow">Pull requests</span>
-          {pullsWaiting > 0 && <span className="badge review" aria-label={`${pullsWaiting} aguardando review`}>{pullsWaiting}</span>}
+          <span className="grow">{tx.app.pulls}</span>
+          {pullsWaiting > 0 && <span className="badge review" aria-label={tx.app.awaitingReview(pullsWaiting)}>{pullsWaiting}</span>}
         </button>
-        <button className={'nav-item' + (effective.kind === 'usage' ? ' active' : '')} onClick={() => setView({ kind: 'usage' })} title="Tokens e custo estimado das conversas do Claude">
+        <button className={'nav-item' + (effective.kind === 'usage' ? ' active' : '')} onClick={() => setView({ kind: 'usage' })} title={tx.app.usageTitle}>
           <Icon name="usage" />
-          <span className="grow">Uso</span>
+          <span className="grow">{tx.app.usage}</span>
           <PlanBrief />
         </button>
         <div className="side-section">
-          <span>Projetos</span>
-          <IconButton icon="plus" label="Novo projeto" onClick={() => setCreatingProject((c) => !c)} />
+          <span>{tx.app.projects}</span>
+          <IconButton icon="plus" label={tx.app.newProject} onClick={() => setCreatingProject((c) => !c)} />
           {creatingProject && <NewProject start={tabProject?.root ?? current?.folder ?? recentFolders[0] ?? '~'} onClose={() => setCreatingProject(false)} />}
         </div>
         {groupSessions(all, workspaces, !!dragging).map((g, gi, groups) => {
@@ -482,7 +483,7 @@ export function App() {
           >
             <WorkspaceHead
               ws={g.ws}
-              label={workspaces.length ? 'Sem projeto' : 'Sessões'}
+              label={workspaces.length ? tx.app.noProject : tx.app.sessions}
               count={g.items.length}
               active={tab?.kind === 'project' && !!g.ws && tab.project === g.ws.id}
               onPick={() => {
@@ -497,7 +498,7 @@ export function App() {
                   key={s.id}
                   session={s}
                   className={(effective.kind === 'session' && layout.focus === s.id ? ' active' : onScreen.has(s.id) ? ' shown' : '') + (s.unseen && s.kind !== 'shell' ? ' unseen' : '')}
-                  hint={(order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ` : '') + '⇧ clique abre ao lado · duplo clique renomeia · arraste ou ⌥↑↓ para mudar de lugar · clique direito move para um projeto'}
+                  hint={(order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ` : '') + tx.app.itemHint}
                   workspaces={workspaces}
                   onMoveTo={(ws) => moveSession(s.id, ws, null)}
                   onOpen={(beside) => open(s.id, beside ? 'v' : null)}
@@ -532,11 +533,11 @@ export function App() {
         })}
         {/* The empty space below the lists: dropping there takes a session out of its project. */}
         <div className="sidebar-rest" {...groupDrop('')} />
-        {connection !== 'open' && <div className="conn-note">{connection === 'closed' ? 'Sem conexão com o daemon. Tentando de novo…' : 'Conectando…'}</div>}
+        {connection !== 'open' && <div className="conn-note">{connection === 'closed' ? tx.app.offline : tx.app.connecting}</div>}
         <div className="sidebar-foot">
-          <IconButton icon="gear" label="Configurações: tema, fonte, avisos e atalhos" onClick={() => setSettingsAt('look')} />
-          <IconButton icon="keys" label={`Atalhos (${MOD}/)`} onClick={() => setHelp(true)} />
-          {!IN_APP && <IconButton icon="logout" label="Sair deste navegador" onClick={() => void api.logout().then(() => location.reload())} />}
+          <IconButton icon="gear" label={tx.app.settingsButton} onClick={() => setSettingsAt('look')} />
+          <IconButton icon="keys" label={tx.app.shortcuts(`${MOD}/`)} onClick={() => setHelp(true)} />
+          {!IN_APP && <IconButton icon="logout" label={tx.app.logout} onClick={() => void api.logout().then(() => location.reload())} />}
           <UpdateButton info={update} setInfo={setUpdate} />
         </div>
       </nav>
@@ -568,7 +569,7 @@ export function App() {
                 />
               )}
               {tab?.kind === 'file' && <FileActions tab={tab} changes={changes} onDiff={(diff) => setTabs((t) => openFile(t, { ...tab, diff }))} />}
-              {!panelOpen && <IconButton icon="panel" label={`Mostrar o painel do projeto (${MOD}E)`} onClick={() => setPanelOpen(true)} />}
+              {!panelOpen && <IconButton icon="panel" label={tx.app.showPanel(`${MOD}E`)} onClick={() => setPanelOpen(true)} />}
             </>
           }
         />
@@ -626,7 +627,7 @@ export function App() {
                 onSearch={() => setSearching(true)}
               />
             )}
-            {effective.kind === 'project' && !tabProject && <div className="center-note"><h1>Carregando o projeto…</h1></div>}
+            {effective.kind === 'project' && !tabProject && <div className="center-note"><h1>{tx.app.loadingProject}</h1></div>}
             {effective.kind === 'pulls' && <PullsView sessions={all} workspaces={workspaces} now={now} onOpen={open} />}
             {effective.kind === 'usage' && <UsageView onOpen={open} onSettings={() => setSettingsAt('plan')} />}
             {effective.kind === 'new' && (
@@ -669,8 +670,8 @@ export function App() {
             )}
             {effective.kind === 'none' && (
               <div className="center-note">
-                <h1>Nenhuma aba aberta</h1>
-                <p>Abra uma sessão na barra lateral, ou comece uma com {MOD}N.</p>
+                <h1>{tx.app.noTabs}</h1>
+                <p>{tx.app.noTabsHint(`${MOD}N`)}</p>
               </div>
             )}
           </div>
@@ -766,8 +767,8 @@ function Toasts() {
       {list.map((t) => (
         <div key={t.id} className={'toast ' + t.kind}>
           <span>{t.text}</span>
-          <button className="btn quiet" aria-label="Fechar aviso" onClick={() => setList((l) => l.filter((x) => x.id !== t.id))}>
-            Fechar
+          <button className="btn quiet" aria-label={tx.app.closeToast} onClick={() => setList((l) => l.filter((x) => x.id !== t.id))}>
+            {tx.common.close}
           </button>
         </div>
       ))}
@@ -799,7 +800,7 @@ function AskButton({ label, className, question, actions, ariaLabel }: {
       await a.run();
       setOpen(false);
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Não deu certo', 'error');
+      toast(err instanceof Error ? err.message : tx.app.failed, 'error');
     } finally {
       setBusy(false);
     }
@@ -810,7 +811,7 @@ function AskButton({ label, className, question, actions, ariaLabel }: {
         <span className="inline-ask" role="group" aria-label={ariaLabel}>
           <span className="ask-text">{question}</span>
           <span className="ask-actions">
-            <button className="btn quiet" disabled={busy} onClick={() => setOpen(false)} autoFocus>Cancelar</button>
+            <button className="btn quiet" disabled={busy} onClick={() => setOpen(false)} autoFocus>{tx.common.cancel}</button>
             {actions.map((a) => (
               <button key={a.label} className={a.className ?? 'btn'} disabled={busy} onClick={() => void run(a)}>
                 {a.label}
@@ -863,12 +864,12 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
             <span className="muted mono">{shortPath(filter.root)}</span>
           </h1>
         ) : (
-          <h1 className="no-shrink">Visão geral</h1>
+          <h1 className="no-shrink">{tx.app.overview}</h1>
         )}
         {!projectTab && workspaces.length > 0 && (
-          <div className="chips" role="group" aria-label="Filtrar por projeto">
+          <div className="chips" role="group" aria-label={tx.app.filterByProject}>
             <button className={'chip' + (!filter ? ' on' : '')} aria-pressed={!filter} onClick={() => setFilter(null)}>
-              Todas
+              {tx.app.all}
             </button>
             {workspaces.map((w) => (
               <button key={w.id} className={'chip' + (filter?.id === w.id ? ' on' : '')} aria-pressed={filter?.id === w.id} onClick={() => setFilter(w.id)}>
@@ -881,25 +882,25 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
         <span className="spacer" />
         {filter && (
           <AskButton
-            label="Apagar projeto"
+            label={tx.app.deleteProject}
             className="btn quiet"
-            ariaLabel={`Apagar o projeto ${filter.name}`}
-            question={<>Apagar o projeto <b>{filter.name}</b>? As sessões dele continuam rodando, só ficam sem projeto. A pasta não é apagada.</>}
-            actions={[{ label: 'Apagar', className: 'btn danger', run: () => api.removeWorkspace(filter.id).then(() => setFilter(null)) }]}
+            ariaLabel={tx.app.deleteProjectNamed(filter.name)}
+            question={<>{tx.app.deleteProjectAsk} <b>{filter.name}</b>{tx.app.deleteProjectNote}</>}
+            actions={[{ label: tx.app.delete, className: 'btn danger', run: () => api.removeWorkspace(filter.id).then(() => setFilter(null)) }]}
           />
         )}
         {permission === 'default' && !IN_APP && (
           <button className="btn" onClick={askPermission}>
-            Avisar pelo navegador
+            {tx.app.notifyBrowser}
           </button>
         )}
         {IN_APP && (permission === 'default' || permission === 'denied') && (
-          <button className="btn warn" onClick={askPermission} title={permission === 'denied' ? 'Os avisos do Atalaia estão desligados nos Ajustes do Mac; abre o lugar onde ligar' : 'Pede ao Mac para o Atalaia mostrar avisos'}>
-            Ligar avisos do Mac
+          <button className="btn warn" onClick={askPermission} title={permission === 'denied' ? tx.app.macNoticesOff : tx.app.macNoticesAsk}>
+            {tx.app.macNoticesOn}
           </button>
         )}
         <button className="btn primary" onClick={onNew}>
-          Nova sessão
+          {tx.app.newSessionButton}
         </button>
       </header>
 
@@ -907,28 +908,28 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
         <div className="filter-note">
           <span className="ws-mark" style={{ background: filter.color }} aria-hidden="true" />
           <span>
-            Só <b>{filter.name}</b>
+            {tx.app.only} <b>{filter.name}</b>
           </span>
           <span className="muted mono">{shortPath(filter.root)}</span>
-          <span className="muted">· {sessions.length} {sessions.length === 1 ? 'sessão' : 'sessões'}</span>
+          <span className="muted">· {tx.app.sessionCount(sessions.length)}</span>
           <button className="link" onClick={() => setFilter(null)}>
-            Ver todas
+            {tx.app.seeAll}
           </button>
         </div>
       )}
       {sessions.length === 0 ? (
         <div className="center-note">
-          <h1>{filter ? `Nada em ${filter.name}` : 'Nenhuma sessão ainda'}</h1>
-          <p>Comece uma com Nova sessão. Ela aparece aqui com o que está fazendo.</p>
+          <h1>{filter ? tx.app.nothingIn(filter.name) : tx.app.noSessions}</h1>
+          <p>{tx.app.noSessionsHint}</p>
         </div>
       ) : (
         <div className="overview-body">
           <section aria-labelledby="sec-needs">
             <h2 id="sec-needs" className="section-title">
-              Precisa de você <span className="count">{needs.length}</span>
+              {tx.app.needsYou} <span className="count">{needs.length}</span>
             </h2>
             {needs.length === 0 ? (
-              <p className="muted empty-line">Nada esperando por você.</p>
+              <p className="muted empty-line">{tx.app.nothingWaiting}</p>
             ) : (
               <ul className="cards">
                 {needs.map((s) => (
@@ -948,7 +949,7 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
                     ) : (
                       <div className="card-actions">
                         <button className="btn primary" onClick={() => onOpen(s.id)}>
-                          Abrir
+                          {tx.app.open}
                         </button>
                         {s.resumable && <ResumeButton session={s} onResumed={() => onOpen(s.id)} />}
                         {s.status === 'exited' && <RemoveButton session={s} />}
@@ -965,7 +966,7 @@ function Overview({ sessions, now, onOpen, onNew, permission, askPermission, wor
           {groupSessions(rest, filter ? [filter] : workspaces)
             .filter((g) => g.items.length)
             .map((g) => (
-              <WorkspaceSection key={g.ws?.id ?? 'none'} ws={g.ws} label={workspaces.length ? 'Sem projeto' : 'Sessões'} items={g.items} now={now} onOpen={onOpen} />
+              <WorkspaceSection key={g.ws?.id ?? 'none'} ws={g.ws} label={workspaces.length ? tx.app.noProject : tx.app.sessions} items={g.items} now={now} onOpen={onOpen} />
             ))}
           {pastSection}
         </div>
@@ -995,11 +996,11 @@ function PastSection({ past, now, workspaces, onRestore, onSearch }: {
   return (
     <section className="past" aria-labelledby="sec-past">
       <h2 id="sec-past" className="section-title">
-        Anteriores <span className="count">{past.length}</span>
+        {tx.app.past} <span className="count">{past.length}</span>
         <span className="spacer" />
         {past.length > PAST_SHOWN && (
           <button className="link" onClick={onSearch} title="⌘K">
-            Buscar entre todas
+            {tx.app.searchAll}
           </button>
         )}
       </h2>
@@ -1011,14 +1012,14 @@ function PastSection({ past, now, workspaces, onRestore, onSearch }: {
               <span className="past-name">{p.name}</span>
               {ws && <WsTag ws={ws} />}
               <span className="muted past-where">{pastWhere(p)}</span>
-              <span className="muted time">removida {ago(now, p.removedAt)}</span>
+              <span className="muted time">{tx.app.removedAgo(ago(now, p.removedAt))}</span>
               <button
                 className="btn"
                 disabled={busy !== null}
                 onClick={() => restore(p.id)}
-                title={p.resumable ? 'Abre de novo na mesma pasta, com a conversa do Claude de onde parou (claude --resume)' : 'Abre de novo na mesma pasta, com o mesmo comando'}
+                title={p.resumable ? tx.app.restoreResume : tx.app.restoreSame}
               >
-                {busy === p.id ? 'Recuperando…' : 'Recuperar'}
+                {busy === p.id ? tx.app.restoring : tx.app.restore}
               </button>
             </li>
           );
@@ -1060,13 +1061,13 @@ function WorkspaceHead({ ws, label, count, active, onPick, onNew, onRemoved }: {
   }
   return (
     <div className="group-head">
-      <button className={'group-pick' + (active ? ' active' : '')} onClick={onPick} title={`Abrir ${ws.name} numa aba (${shortPath(ws.root)})`}>
+      <button className={'group-pick' + (active ? ' active' : '')} onClick={onPick} title={tx.app.openProjectTab(ws.name, shortPath(ws.root))}>
         <span className="ws-mark" style={{ background: ws.color }} aria-hidden="true" />
         <span className="group-name">{ws.name}</span>
       </button>
       <span className="group-count">{count}</span>
-      {onNew && <IconButton icon="plus" label={`Nova sessão em ${ws.name}`} className="group-add" onClick={onNew} />}
-      <button className="group-edit" onClick={() => setEditing((e) => !e)} aria-label={`Editar o projeto ${ws.name}`} aria-expanded={editing} title="Nome e cor">
+      {onNew && <IconButton icon="plus" label={tx.app.newSessionIn(ws.name)} className="group-add" onClick={onNew} />}
+      <button className="group-edit" onClick={() => setEditing((e) => !e)} aria-label={tx.app.editProject(ws.name)} aria-expanded={editing} title={tx.app.nameAndColor}>
         <Icon name="more" />
       </button>
       {editing && <WorkspaceEditor ws={ws} onClose={() => setEditing(false)} onRemoved={onRemoved} />}
@@ -1100,7 +1101,7 @@ function WorkspaceEditor({ ws, onClose, onRemoved }: { ws: Workspace; onClose: (
     if (clean && clean !== ws.name) void save({ name: clean });
   };
   return (
-    <div className="popover" ref={box} role="dialog" aria-label={`Editar o projeto ${ws.name}`}>
+    <div className="popover" ref={box} role="dialog" aria-label={tx.app.editProject(ws.name)}>
       <form
         className="field"
         onSubmit={(e) => {
@@ -1109,18 +1110,18 @@ function WorkspaceEditor({ ws, onClose, onRemoved }: { ws: Workspace; onClose: (
           onClose();
         }}
       >
-        <label className="label" htmlFor={'ws-name-' + ws.id}>Nome</label>
+        <label className="label" htmlFor={'ws-name-' + ws.id}>{tx.app.name}</label>
         <input id={'ws-name-' + ws.id} className="input" value={name} maxLength={60} autoFocus onFocus={(e) => e.target.select()} onChange={(e) => setName(e.target.value)} onBlur={saveName} />
       </form>
       <div className="field">
-        <span className="label" id={'ws-color-' + ws.id}>Cor</span>
+        <span className="label" id={'ws-color-' + ws.id}>{tx.app.color}</span>
         <div className="swatches" role="radiogroup" aria-labelledby={'ws-color-' + ws.id}>
           {WS_COLORS.map((c) => (
             <button
               key={c}
               role="radio"
               aria-checked={c === ws.color}
-              aria-label={`Cor ${c}`}
+              aria-label={tx.app.colorNamed(c)}
               className={'swatch' + (c === ws.color ? ' on' : '')}
               style={{ background: c }}
               onClick={() => void save({ color: c })}
@@ -1130,11 +1131,11 @@ function WorkspaceEditor({ ws, onClose, onRemoved }: { ws: Workspace; onClose: (
       </div>
       <div className="popover-actions">
         <AskButton
-          label="Apagar projeto"
+          label={tx.app.deleteProject}
           className="btn quiet danger-text"
-          ariaLabel={`Apagar o projeto ${ws.name}`}
-          question={<>Apagar o projeto <b>{ws.name}</b>? As sessões dele continuam rodando, só ficam sem projeto. A pasta não é apagada.</>}
-          actions={[{ label: 'Apagar', className: 'btn danger', run: () => api.removeWorkspace(ws.id).then(onRemoved) }]}
+          ariaLabel={tx.app.deleteProjectNamed(ws.name)}
+          question={<>{tx.app.deleteProjectAsk} <b>{ws.name}</b>{tx.app.deleteProjectNote}</>}
+          actions={[{ label: tx.app.delete, className: 'btn danger', run: () => api.removeWorkspace(ws.id).then(onRemoved) }]}
         />
         <span className="spacer" />
         <button
@@ -1144,7 +1145,7 @@ function WorkspaceEditor({ ws, onClose, onRemoved }: { ws: Workspace; onClose: (
             onClose();
           }}
         >
-          Pronto
+          {tx.app.done}
         </button>
       </div>
     </div>
@@ -1178,10 +1179,10 @@ function MoveMenu({ at, label, current, workspaces, onPick, onClose }: {
       document.removeEventListener('keydown', key);
     };
   }, []);
-  const items = [...workspaces.map((w) => ({ id: w.id, name: w.name, color: w.color })), { id: '', name: 'Sem projeto', color: null }];
+  const items = [...workspaces.map((w) => ({ id: w.id, name: w.name, color: w.color })), { id: '', name: tx.app.noProject, color: null }];
   return (
     <div className="menu context" ref={box} role="menu" aria-label={label} style={{ left: Math.min(at.x, window.innerWidth - 230), top: Math.min(at.y, window.innerHeight - 40 - items.length * 28) }}>
-      <div className="menu-info muted">Mover para</div>
+      <div className="menu-info muted">{tx.app.moveTo}</div>
       {items.map((w) => (
         <button
           key={w.id || 'none'}
@@ -1197,7 +1198,7 @@ function MoveMenu({ at, label, current, workspaces, onPick, onClose }: {
             <span className="ws-mark" style={{ background: w.color ?? 'transparent', borderColor: w.color ? 'transparent' : undefined }} aria-hidden="true" />
             {w.name}
           </span>
-          {w.id === current && <span className="menu-key">aqui</span>}
+          {w.id === current && <span className="menu-key">{tx.app.here}</span>}
         </button>
       ))}
     </div>
@@ -1239,7 +1240,7 @@ function NewProject({ start, onClose }: { start: string; onClose: () => void }) 
       className="popover new-project"
       ref={box}
       style={place}
-      aria-label="Novo projeto"
+      aria-label={tx.app.newProject}
       onSubmit={(e) => {
         e.preventDefault();
         if (busy) return;
@@ -1248,7 +1249,7 @@ function NewProject({ start, onClose }: { start: string; onClose: () => void }) 
         const n = name.trim() || folderName;
         api.createWorkspace(n, root).then(
           (w) => {
-            toast(`Projeto ${w.name} criado. Arraste sessões para ele.`);
+            toast(tx.app.projectCreated(w.name));
             onClose();
           },
           (err: Error) => {
@@ -1259,21 +1260,21 @@ function NewProject({ start, onClose }: { start: string; onClose: () => void }) 
       }}
     >
       <div className="field">
-        <label className="label" htmlFor="np-root">Pasta</label>
+        <label className="label" htmlFor="np-root">{tx.app.folder}</label>
         <FolderInput id="np-root" value={root} onChange={setRoot} autoFocus />
       </div>
       <div className="field">
-        <label className="label" htmlFor="np-name">Nome</label>
-        <input id="np-name" className="input" value={name} maxLength={60} placeholder={folderName || 'Ex.: Pagamentos'} onChange={(e) => setName(e.target.value)} />
+        <label className="label" htmlFor="np-name">{tx.app.name}</label>
+        <input id="np-name" className="input" value={name} maxLength={60} placeholder={folderName || tx.app.projectNameExample} onChange={(e) => setName(e.target.value)} />
       </div>
       {error && <span className="hint warn">{error}</span>}
       <div className="popover-actions">
         <span className="spacer" />
         <button type="button" className="btn quiet" onClick={onClose}>
-          Cancelar
+          {tx.common.cancel}
         </button>
         <button className="btn primary" disabled={busy || !root.trim()}>
-          {busy ? 'Criando…' : 'Criar projeto'}
+          {busy ? tx.app.creating : tx.app.createProject}
         </button>
       </div>
     </form>
@@ -1311,12 +1312,12 @@ function SideResizer({ width, onWidth }: { width: number; onWidth: (w: number) =
       className={'side-resize' + (dragging ? ' dragging' : '')}
       role="separator"
       aria-orientation="vertical"
-      aria-label="Largura da barra lateral"
+      aria-label={tx.app.sidebarWidth}
       aria-valuenow={width}
       aria-valuemin={200}
       aria-valuemax={560}
       tabIndex={0}
-      title="Arraste para mudar a largura · duplo clique volta ao normal"
+      title={tx.app.sidebarResize}
       onPointerDown={down}
       onDoubleClick={() => onWidth(SIDE_DEFAULT)}
       onKeyDown={(e) => {
@@ -1384,14 +1385,14 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
           }}
         >
           <KindMark s={s} />
-          <label className="sr-only" htmlFor={'name-' + s.id}>Nome da sessão</label>
+          <label className="sr-only" htmlFor={'name-' + s.id}>{tx.app.sessionName}</label>
           <input
             id={'name-' + s.id}
             className="input side-rename"
             value={value}
             maxLength={80}
             autoFocus
-            placeholder={s.kind === 'agent' ? 'Vazio: nome da conversa' : 'Vazio: nome da pasta'}
+            placeholder={s.kind === 'agent' ? tx.app.emptyConversationName : tx.app.emptyFolderName}
             onFocus={(e) => e.target.select()}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
@@ -1450,7 +1451,7 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
       {menuAt && (
         <MoveMenu
           at={menuAt}
-          label={`Mover ${s.name} para`}
+          label={tx.app.moveNamedTo(s.name)}
           current={s.workspaceId ?? ''}
           workspaces={workspaces}
           onPick={onMoveTo}
@@ -1459,10 +1460,10 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
       )}
       {s.tasks.length > 0 && <TaskList session={s} onOpen={() => onOpen(false)} />}
       {s.pulls.length > 0 && (
-        <ul className="convs pulls" aria-label={`Pull requests de ${s.name}`}>
+        <ul className="convs pulls" aria-label={tx.app.pullsOf(s.name)}>
           {s.pulls.map((p) => (
             <li key={p.url}>
-              <a className="conv" href={p.url} target="_blank" rel="noopener noreferrer" title={`${p.repo} · ${p.branch}\n${p.title}\nAbre no GitHub`}>
+              <a className="conv" href={p.url} target="_blank" rel="noopener noreferrer" title={`${p.repo} · ${p.branch}\n${p.title}\n${tx.app.opensOnGitHub}`}>
                 <span className="pr-num">#{p.number}</span>
                 <span className="conv-name">{p.title}</span>
                 <span className={'pr-review ' + p.review}>{reviewLabel(p.review, true)}</span>
@@ -1472,10 +1473,10 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
         </ul>
       )}
       {s.conversations.length > 0 && (
-        <ul className="convs" aria-label={`Conversas em segundo plano de ${s.name}`}>
+        <ul className="convs" aria-label={tx.app.backgroundConvsOf(s.name)}>
           {s.conversations.map((c) => (
             <li key={c.id}>
-              <button className="conv" onClick={() => onOpen(false)} title="Conversa do Claude em segundo plano (← no Claude Code). Abre a sessão.">
+              <button className="conv" onClick={() => onOpen(false)} title={tx.app.backgroundConvTitle}>
                 <span className={'dot ' + c.state} aria-hidden="true" />
                 <span className="conv-name">{c.name}</span>
                 <span className={'session-state ' + c.state}>{convLabel(c.state)}</span>
@@ -1492,13 +1493,13 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
 function TaskList({ session: s, onOpen }: { session: SessionInfo; onOpen: () => void }) {
   const now = useNow(5000);
   return (
-    <ul className="convs tasks" aria-label={`Em execução em ${s.name}`}>
+    <ul className="convs tasks" aria-label={tx.app.runningIn(s.name)}>
       {s.tasks.map((t) => {
         const since = ago(now, t.startedAt, false);
         const tip =
           t.kind === 'agent'
-            ? `Subagente${t.detail ? ` ${t.detail}` : ''}${t.background ? ', em segundo plano' : ''}, rodando há ${since}\n${t.label}\nAbre a sessão.`
-            : `Comando em segundo plano, rodando há ${since}\n${t.detail}\nAbre a sessão.`;
+            ? tx.app.subagentTip(t.detail, !!t.background, since, t.label)
+            : tx.app.commandTip(since, t.detail);
         return (
           <li key={t.id}>
             <button className="conv task" onClick={onOpen} title={tip}>
@@ -1524,7 +1525,7 @@ function TaskList({ session: s, onOpen }: { session: SessionInfo; onOpen: () => 
 
 /** A subagent's type, short: "general-purpose" says nothing, a named one does. */
 function agentType(type: string): string {
-  if (!type || type === 'general-purpose') return 'agente';
+  if (!type || type === 'general-purpose') return tx.app.agent;
   return type.includes(':') ? type.split(':').pop()! : type;
 }
 
@@ -1535,7 +1536,7 @@ function ResumeButton({ session, className = 'btn', onResumed }: { session: Sess
     <button
       className={className}
       disabled={busy}
-      title="Abre o Claude de novo nesta sessão, na mesma conversa, de onde parou (claude --resume)"
+      title={tx.app.resumeTitle}
       onClick={() => {
         setBusy(true);
         api
@@ -1544,7 +1545,7 @@ function ResumeButton({ session, className = 'btn', onResumed }: { session: Sess
           .finally(() => setBusy(false));
       }}
     >
-      {busy ? 'Retomando…' : 'Retomar'}
+      {busy ? tx.app.resuming : tx.app.resume}
     </button>
   );
 }
@@ -1552,14 +1553,14 @@ function ResumeButton({ session, className = 'btn', onResumed }: { session: Sess
 const REVIEW_ORDER: PullInfo['review'][] = ['waiting', 'changes', 'approved', 'draft'];
 
 function reviewLabel(r: PullInfo['review'], short = false): string {
-  if (r === 'waiting') return short ? 'Review' : 'Aguardando review';
-  if (r === 'changes') return short ? 'Mudanças' : 'Mudanças pedidas';
-  if (r === 'approved') return 'Aprovado';
-  return 'Rascunho';
+  if (r === 'waiting') return short ? tx.app.reviewShort : tx.app.reviewWaiting;
+  if (r === 'changes') return short ? tx.app.changesShort : tx.app.changesRequested;
+  if (r === 'approved') return tx.app.approved;
+  return tx.app.draft;
 }
 
 function checksLabel(c: PullInfo['checks']): string {
-  return c === 'pass' ? 'Checks passando' : c === 'fail' ? 'Checks falhando' : c === 'pending' ? 'Checks rodando' : 'Sem checks';
+  return c === 'pass' ? tx.app.checksPass : c === 'fail' ? tx.app.checksFail : c === 'pending' ? tx.app.checksPending : tx.app.checksNone;
 }
 
 /**
@@ -1584,19 +1585,19 @@ function PullsView({ sessions, workspaces, now, onOpen }: { sessions: SessionInf
   return (
     <div className="overview pulls-view">
       <header className="toolbar">
-        <h1 className="no-shrink">Pull requests</h1>
-        <span className="muted pulls-checked">{status?.checkedAt ? `Visto no GitHub ${ago(now, status.checkedAt)}` : 'Ainda não olhei no GitHub'}</span>
+        <h1 className="no-shrink">{tx.app.pulls}</h1>
+        <span className="muted pulls-checked">{status?.checkedAt ? tx.app.seenOnGitHub(ago(now, status.checkedAt)) : tx.app.notCheckedYet}</span>
         <button className="btn" onClick={refresh} disabled={busy}>
-          {busy ? 'Olhando…' : 'Atualizar'}
+          {busy ? tx.app.checking : tx.app.refresh}
         </button>
       </header>
       <div className="overview-body">
         {status?.error && <p className="pulls-error">{status.error}</p>}
         {rows.length === 0 ? (
           <div className="empty-note">
-            <p>Nenhum pull request aberto pelas suas sessões.</p>
+            <p>{tx.app.noPulls}</p>
             <p className="muted">
-              Aparecem aqui os PRs abertos que o Claude de uma sessão criou ou ligou à conversa (o mesmo link que ele mostra no rodapé), e os dos branches em que a sessão esteve. Cada um com quem foi pedido para revisar, o estado da review e dos checks. O Atalaia usa o seu <code>gh</code> e olha a cada 2 minutos.
+              {tx.app.noPullsBefore} <code>gh</code> {tx.app.noPullsAfter}
             </p>
           </div>
         ) : (
@@ -1615,16 +1616,16 @@ function PullsView({ sessions, workspaces, now, onOpen }: { sessions: SessionInf
                     return (
                       <li key={p.url} className="pr-row">
                         <span className={'pr-checks ' + (p.checks ?? 'none')} title={checksLabel(p.checks)} aria-label={checksLabel(p.checks)} />
-                        <a className="pr-main" href={p.url} target="_blank" rel="noopener noreferrer" title="Abre no GitHub">
+                        <a className="pr-main" href={p.url} target="_blank" rel="noopener noreferrer" title={tx.app.opensOnGitHub}>
                           <span className="pr-title">
                             <span className="pr-num">#{p.number}</span> {p.title}
                           </span>
                           <span className="pr-sub mono">
                             {p.repo} · {p.branch}
-                            {p.reviewers.length > 0 && <span className="pr-reviewers"> · pedido a {p.reviewers.join(', ')}</span>}
+                            {p.reviewers.length > 0 && <span className="pr-reviewers">{tx.app.askedOf(p.reviewers.join(', '))}</span>}
                           </span>
                         </a>
-                        <button className="pr-session" onClick={() => onOpen(s.id)} title="Abrir a sessão que abriu este PR" style={w ? ({ '--ws': w.color } as CSSProperties) : undefined}>
+                        <button className="pr-session" onClick={() => onOpen(s.id)} title={tx.app.openPullSession} style={w ? ({ '--ws': w.color } as CSSProperties) : undefined}>
                           {w && <span className="ws-mark" style={{ background: w.color }} aria-hidden="true" />}
                           {s.name}
                         </button>
@@ -1660,14 +1661,14 @@ function PullWorkButton({ pull, session, onCreated }: { pull: PullInfo; session:
       .finally(() => setBusy(false));
   };
   return (
-    <button className="btn pr-work" onClick={start} disabled={busy} title={`Claude novo numa worktree do branch ${pull.branch}`}>
-      {busy ? 'Abrindo…' : 'Sessão nova'}
+    <button className="btn pr-work" onClick={start} disabled={busy} title={tx.app.pullWorkTitle(pull.branch)}>
+      {busy ? tx.app.opening : tx.app.newSessionShort}
     </button>
   );
 }
 
 function convLabel(state: SessionInfo['state']): string {
-  return state === 'working' ? 'Trabalhando' : state === 'waiting' ? 'Esperando' : state === 'done' ? 'Pronta' : state === 'failed' ? 'Falhou' : 'Parada';
+  return state === 'working' ? tx.app.stateWorking : state === 'waiting' ? tx.app.stateWaiting : state === 'done' ? tx.app.stateDone : state === 'failed' ? tx.app.stateFailed : tx.app.stateIdle;
 }
 
 /** The sidebar folded away (⌘B): a thin strip with the overview and one mark per session. */
@@ -1686,19 +1687,19 @@ function Rail({ groups, needs, overview, pullsView, usageView, pullsWaiting, onP
   onOpen: (id: string) => void;
 }) {
   return (
-    <nav className="rail" aria-label="Navegação">
-      <button className="rail-btn" onClick={onExpand} title={`Mostrar a barra lateral (${IN_APP ? '⌘B' : '⌘B ou ⌥B'})`} aria-label="Mostrar a barra lateral">
+    <nav className="rail" aria-label={tx.app.navigation}>
+      <button className="rail-btn" onClick={onExpand} title={tx.app.showSidebar(IN_APP ? '⌘B' : tx.app.or('⌘B', '⌥B'))} aria-label={tx.app.showSidebarPlain}>
         <Icon name="sidebar" />
       </button>
-      <button className={'rail-btn' + (overview ? ' active' : '')} onClick={onOverview} title="Visão geral" aria-label="Visão geral">
+      <button className={'rail-btn' + (overview ? ' active' : '')} onClick={onOverview} title={tx.app.overview} aria-label={tx.app.overview}>
         <Icon name="overview" />
         {needs > 0 && <span className="rail-badge">{needs}</span>}
       </button>
-      <button className={'rail-btn' + (pullsView ? ' active' : '')} onClick={onPulls} title="Pull requests" aria-label="Pull requests">
+      <button className={'rail-btn' + (pullsView ? ' active' : '')} onClick={onPulls} title={tx.app.pulls} aria-label={tx.app.pulls}>
         <Icon name="pr" />
         {pullsWaiting > 0 && <span className="rail-badge review">{pullsWaiting}</span>}
       </button>
-      <button className={'rail-btn' + (usageView ? ' active' : '')} onClick={onUsage} title="Uso" aria-label="Uso">
+      <button className={'rail-btn' + (usageView ? ' active' : '')} onClick={onUsage} title={tx.app.usage} aria-label={tx.app.usage}>
         <Icon name="usage" />
       </button>
       {groups.map((g) => (
@@ -1742,11 +1743,11 @@ function WorkspaceSection({ ws, label, items, now, onOpen }: { ws: Workspace | n
       <table className="table">
         <thead>
           <tr>
-            <th scope="col">Sessão</th>
-            <th scope="col">Estado</th>
-            <th scope="col">Agora</th>
-            <th scope="col" className="num">Tempo</th>
-            <th scope="col" className="col-act2"><span className="sr-only">Ações</span></th>
+            <th scope="col">{tx.app.colSession}</th>
+            <th scope="col">{tx.app.colState}</th>
+            <th scope="col">{tx.app.colNow}</th>
+            <th scope="col" className="num">{tx.app.colTime}</th>
+            <th scope="col" className="col-act2"><span className="sr-only">{tx.app.colActions}</span></th>
           </tr>
         </thead>
         <tbody>
@@ -1758,11 +1759,11 @@ function WorkspaceSection({ ws, label, items, now, onOpen }: { ws: Workspace | n
                 </span>
                 <span className="cell-sub">{where(s)}</span>
               </th>
-              <td>{s.kind === 'shell' && s.status !== 'exited' ? <span className="muted">Terminal</span> : <span className={'pill ' + s.state}>{stateLabel(s)}</span>}</td>
+              <td>{s.kind === 'shell' && s.status !== 'exited' ? <span className="muted">{tx.app.terminal}</span> : <span className={'pill ' + s.state}>{stateLabel(s)}</span>}</td>
               <td className="mono cell-line" title={s.lastLine}>{s.lastLine}</td>
               <td className="num muted">{s.kind === 'shell' && s.status !== 'exited' ? '' : ago(now, s.stateSince, false)}</td>
               <td className="row-actions">
-                <button className="btn" onClick={() => onOpen(s.id)}>Abrir</button>
+                <button className="btn" onClick={() => onOpen(s.id)}>{tx.app.open}</button>
                 {s.resumable && <ResumeButton session={s} onResumed={() => onOpen(s.id)} />}
                 {s.status === 'exited' && <RemoveButton session={s} />}
               </td>
@@ -1803,8 +1804,8 @@ function UpdateButton({ info, setInfo }: { info: UpdateInfo | null; setInfo: (i:
   if (info?.latest) {
     return (
       <>
-        <button className="update-pill" onClick={() => setOpen(true)} title={`Você está na v${info.current}`}>
-          v{info.latest} disponível
+        <button className="update-pill" onClick={() => setOpen(true)} title={tx.app.youAreOn(info.current)}>
+          {tx.app.available(info.latest)}
         </button>
         {open && <UpdateDialog info={info} onClose={() => setOpen(false)} />}
       </>
@@ -1812,8 +1813,8 @@ function UpdateButton({ info, setInfo }: { info: UpdateInfo | null; setInfo: (i:
   }
   return (
     <>
-      <button className="version muted" onClick={check} disabled={checking} title="Versão do Atalaia. Clique para procurar uma nova.">
-        {checking ? 'Procurando…' : `v${__VERSION__}`}
+      <button className="version muted" onClick={check} disabled={checking} title={tx.app.versionTitle}>
+        {checking ? tx.app.searching : `v${__VERSION__}`}
       </button>
       {open && info && <UpdateDialog info={info} onClose={() => setOpen(false)} />}
     </>
@@ -1839,7 +1840,7 @@ function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () => void
         {info.latest ? (
           <>
             <h2 id="upd-title">Atalaia {info.latest}</h2>
-            <p className="muted">Você está na {info.current}. As sessões continuam rodando durante a atualização.</p>
+            <p className="muted">{tx.app.updateYouAreOn(info.current)}</p>
             <div className="notes">
               {info.notes.length ? (
                 info.notes.map((n) => (
@@ -1851,25 +1852,25 @@ function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () => void
                   </section>
                 ))
               ) : (
-                <p className="muted">Esta versão não trouxe notas.</p>
+                <p className="muted">{tx.app.noNotes}</p>
               )}
             </div>
             <div className="actions">
-              <button className="btn" onClick={onClose}>Agora não</button>
+              <button className="btn" onClick={onClose}>{tx.app.notNow}</button>
               {IN_APP ? (
                 <button className="btn primary" autoFocus onClick={update}>
-                  Atualizar agora
+                  {tx.app.updateNow}
                 </button>
               ) : (
                 <span className="update-cmd">
-                  No Terminal, na pasta do Atalaia: <code>npm run update</code>
+                  {tx.app.updateInTerminal} <code>npm run update</code>
                 </span>
               )}
             </div>
           </>
         ) : (
           <>
-            <h2 id="upd-title">Você está na versão mais nova</h2>
+            <h2 id="upd-title">{tx.app.upToDate}</h2>
             <p className="muted">{info.error ?? `Atalaia ${info.current}.`}</p>
             <div className="actions">
               <button className="btn primary" autoFocus onClick={onClose}>OK</button>
@@ -1921,7 +1922,7 @@ function QuickReply({ session, onOpen }: { session: SessionInfo; onOpen: () => v
       await api.reply(session.id, req);
       setText('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao responder');
+      setError(err instanceof Error ? err.message : tx.app.replyFailed);
     } finally {
       setBusy(false);
     }
@@ -1930,7 +1931,7 @@ function QuickReply({ session, onOpen }: { session: SessionInfo; onOpen: () => v
   return (
     <div className="quick">
       {options.length > 0 ? (
-        <div className="card-actions" role="group" aria-label="Respostas">
+        <div className="card-actions" role="group" aria-label={tx.app.answers}>
           {options.map((o, i) => (
             <button key={i} className={'btn' + (i === 0 ? ' primary' : '')} disabled={busy} onClick={() => send({ option: i, label: o.label })}>
               {o.label}
@@ -1938,7 +1939,7 @@ function QuickReply({ session, onOpen }: { session: SessionInfo; onOpen: () => v
           ))}
           <span className="spacer" />
           <DismissButton session={session} />
-          <button className="btn quiet" onClick={onOpen}>Abrir</button>
+          <button className="btn quiet" onClick={onOpen}>{tx.app.open}</button>
         </div>
       ) : (
         <form
@@ -1948,17 +1949,17 @@ function QuickReply({ session, onOpen }: { session: SessionInfo; onOpen: () => v
             if (text.trim()) void send({ text });
           }}
         >
-          <label className="sr-only" htmlFor={'reply-' + session.id}>Responder a {session.name}</label>
+          <label className="sr-only" htmlFor={'reply-' + session.id}>{tx.app.replyTo(session.name)}</label>
           <input
             id={'reply-' + session.id}
             className="input reply-input"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={session.waitReason === 'turn' ? 'Próxima instrução…' : 'Responder…'}
+            placeholder={session.waitReason === 'turn' ? tx.app.nextInstruction : tx.app.replyPlaceholder}
             disabled={busy}
           />
-          <button type="submit" className="btn primary" disabled={!text.trim()}>Enviar</button>
-          <button type="button" className="btn" onClick={onOpen}>Abrir</button>
+          <button type="submit" className="btn primary" disabled={!text.trim()}>{tx.app.send}</button>
+          <button type="button" className="btn" onClick={onOpen}>{tx.app.open}</button>
           <DismissButton session={session} />
         </form>
       )}
@@ -1978,8 +1979,8 @@ function DismissButton({ session }: { session: SessionInfo }) {
       .finally(() => setBusy(false));
   };
   return (
-    <button type="button" className="btn quiet" disabled={busy} onClick={dismiss} title="Não precisa de você: sai daqui até a sessão avisar algo novo">
-      Dispensar
+    <button type="button" className="btn quiet" disabled={busy} onClick={dismiss} title={tx.app.dismissTitle}>
+      {tx.app.dismiss}
     </button>
   );
 }
@@ -2016,13 +2017,13 @@ function AwaySummary({ s }: { s: SessionInfo }) {
         <div className="away">
           {s.said?.ask && (
             <p className="away-ask" title={s.said.ask.text}>
-              <span className="muted">Você pediu:</span> {s.said.ask.text.replace(/\s+/g, ' ')}
+              <span className="muted">{tx.app.youAsked}</span> {s.said.ask.text.replace(/\s+/g, ' ')}
             </p>
           )}
           <p className={'away-reply' + (long && !whole ? ' clamped' : '')}>{reply}</p>
           {long && (
             <button className="link away-more" onClick={() => setWhole(!whole)}>
-              {whole ? 'Ver menos' : 'Ver a resposta toda'}
+              {whole ? tx.app.seeLess : tx.app.seeWhole}
             </button>
           )}
         </div>
@@ -2033,7 +2034,7 @@ function AwaySummary({ s }: { s: SessionInfo }) {
         <p className="away-facts muted">
           {!!files?.n && (
             <span>
-              {files.n} {files.n === 1 ? 'arquivo alterado' : 'arquivos alterados'}
+              {tx.app.filesChanged(files.n)}
               {(files.added > 0 || files.removed > 0) && (
                 <>
                   {' '}
@@ -2043,7 +2044,7 @@ function AwaySummary({ s }: { s: SessionInfo }) {
             </span>
           )}
           {s.pulls.map((p) => (
-            <a key={p.url} className="away-pr" href={p.url} target="_blank" rel="noopener noreferrer" title={`${p.repo} · ${p.branch}\nAbre no GitHub`}>
+            <a key={p.url} className="away-pr" href={p.url} target="_blank" rel="noopener noreferrer" title={`${p.repo} · ${p.branch}\n${tx.app.opensOnGitHub}`}>
               <span className="pr-num">#{p.number}</span> {p.title} <span className={'pr-review ' + p.review}>{reviewLabel(p.review, true)}</span>
             </a>
           ))}
@@ -2056,11 +2057,11 @@ function AwaySummary({ s }: { s: SessionInfo }) {
 /** When, said in a sentence: "às 15:01", "amanhã às 02:00", "seg. às 09:00". */
 function atLabel(at: number, now = Date.now()): string {
   const d = new Date(at);
-  const time = `às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+  const time = tx.time.at(d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }));
   const day = (t: number) => new Date(t).toDateString();
   if (day(at) === day(now)) return time;
-  if (day(at) === day(now + 86_400_000)) return `amanhã ${time}`;
-  return `${d.toLocaleDateString('pt-BR', { weekday: 'short' })} ${time}`;
+  if (day(at) === day(now + 86_400_000)) return tx.app.tomorrow(time);
+  return `${d.toLocaleDateString(lang, { weekday: 'short' })} ${time}`;
 }
 
 /**
@@ -2080,14 +2081,14 @@ function LimitNote({ s, compact = false }: { s: SessionInfo; compact?: boolean }
   };
   const renews = limit.resetsAt ? atLabel(limit.resetsAt) : null;
   const text = limit.continueAt
-    ? `Continua sozinho ${atLabel(limit.continueAt)}`
+    ? tx.app.continuesAt(atLabel(limit.continueAt))
     : renews
-      ? `Limite renova ${renews}`
-      : 'Limite de uso atingido';
+      ? tx.app.limitRenews(renews)
+      : tx.app.limitHit;
   const button = limit.continueAt ? (
-    <button className="link" disabled={busy} onClick={() => set(false)}>Não continuar</button>
+    <button className="link" disabled={busy} onClick={() => set(false)}>{tx.app.dontContinue}</button>
   ) : (
-    <button className="link" disabled={busy} onClick={() => set(true)}>{limit.resetsAt && limit.resetsAt > Date.now() ? 'Continuar quando renovar' : 'Continuar agora'}</button>
+    <button className="link" disabled={busy} onClick={() => set(true)}>{limit.resetsAt && limit.resetsAt > Date.now() ? tx.app.continueWhenRenews : tx.app.continueNow}</button>
   );
   if (compact) {
     return (
@@ -2098,8 +2099,8 @@ function LimitNote({ s, compact = false }: { s: SessionInfo; compact?: boolean }
   }
   return (
     <p className="limit-note" title={limit.text}>
-      <span className="pill waiting">Limite de uso</span>
-      <span>{limit.continueAt ? `Renova ${renews ?? 'em breve'}. ${text}.` : renews ? `${text}.` : 'O Claude não disse quando renova.'}</span>
+      <span className="pill waiting">{tx.app.usageLimit}</span>
+      <span>{limit.continueAt ? tx.app.renewsThen(renews ?? tx.app.renewsSoon, text) : renews ? `${text}.` : tx.app.noRenewal}</span>
       {button}
     </p>
   );
@@ -2112,7 +2113,7 @@ function LimitNote({ s, compact = false }: { s: SessionInfo; compact?: boolean }
 function StatusStrip({ session }: { session: SessionInfo }) {
   const has = session.context || session.usage || session.limit;
   return (
-    <div className={'status-strip' + (session.limit ? ' limit' : '')} aria-label={`Uso de ${session.name}`}>
+    <div className={'status-strip' + (session.limit ? ' limit' : '')} aria-label={tx.app.usageOf(session.name)}>
       {session.limit ? (
         <LimitNote s={session} compact />
       ) : (
@@ -2148,7 +2149,7 @@ function cardText(s: SessionInfo): string {
  * Removes a session. A running one is ended, so it asks first; one in a worktree also asks whether
  * the folder goes too. An ended session with no worktree is removed at once.
  */
-function RemoveButton({ session, label = 'Remover', className = 'btn quiet', onRemoved }: {
+function RemoveButton({ session, label = tx.common.remove, className = 'btn quiet', onRemoved }: {
   session: SessionInfo;
   label?: string;
   className?: string;
@@ -2169,7 +2170,7 @@ function RemoveButton({ session, label = 'Remover', className = 'btn quiet', onR
         onClick={() => {
           setBusy(true);
           remove(false).catch((err: Error) => {
-            toast(err.message || 'Falha ao remover', 'error');
+            toast(err.message || tx.app.removeFailed, 'error');
             setBusy(false);
           });
         }}
@@ -2178,16 +2179,16 @@ function RemoveButton({ session, label = 'Remover', className = 'btn quiet', onR
       </button>
     );
   }
-  const ending = running ? <>Encerrar <b>{session.name}</b>? O processo é finalizado. </> : null;
+  const ending = running ? <>{tx.app.endAsk} <b>{session.name}</b>{tx.app.endNote}</> : null;
   return (
     <AskButton
       label={label}
       className={className}
-      ariaLabel={`${running ? 'Encerrar' : 'Remover'} ${session.name}`}
+      ariaLabel={`${running ? tx.app.end : tx.common.remove} ${session.name}`}
       question={
         session.worktree ? (
           <>
-            {ending}A pasta da worktree <span className="mono">{session.worktree.branch}</span> também sai? Com mudança não commitada, ela fica.
+            {ending}{tx.app.worktreeAskBefore} <span className="mono">{session.worktree.branch}</span> {tx.app.worktreeAskAfter}
           </>
         ) : (
           ending
@@ -2196,10 +2197,10 @@ function RemoveButton({ session, label = 'Remover', className = 'btn quiet', onR
       actions={
         session.worktree
           ? [
-              { label: 'Manter pasta', run: () => remove(false) },
-              { label: 'Apagar pasta', className: 'btn danger', run: () => remove(true) },
+              { label: tx.app.keepFolder, run: () => remove(false) },
+              { label: tx.app.deleteFolder, className: 'btn danger', run: () => remove(true) },
             ]
-          : [{ label: 'Encerrar', className: 'btn danger', run: () => remove(false) }]
+          : [{ label: tx.app.end, className: 'btn danger', run: () => remove(false) }]
       }
     />
   );
@@ -2224,7 +2225,7 @@ function PaneDivider({ d, onRatio }: { d: Divider; onRatio: (path: string, r: nu
       style={style}
       role="separator"
       aria-orientation={v ? 'vertical' : 'horizontal'}
-      title="Arraste para mudar o tamanho; duplo clique deixa iguais"
+      title={tx.app.dividerTitle}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         e.preventDefault();
@@ -2307,14 +2308,14 @@ function SessionView({ panes, rects, splits, onRatio, zoomed, onZoom, session, o
               >
               <section
                 className={'pane' + (focused && split ? ' focused' : '') + (!focused && split && !zoomed ? ' dim' : '')}
-                aria-label={`Terminal de ${s.name}`}
+                aria-label={tx.app.terminalOf(s.name)}
                 onMouseDown={() => onFocus(s.id)}
               >
                 {split && (
                   <div
                     className={'pane-head' + (paneDrag === s.id ? ' dragging' : '')}
                     draggable={!zoomed}
-                    title={zoomed ? undefined : 'Arraste para outro terminal: no meio, eles trocam de lugar; perto de uma borda, vai para aquele lado'}
+                    title={zoomed ? undefined : tx.app.paneHeadTitle}
                     onDragStart={(e) => {
                       e.dataTransfer.effectAllowed = 'move';
                       e.dataTransfer.setData('text/plain', s.name);
@@ -2329,8 +2330,8 @@ function SessionView({ panes, rects, splits, onRatio, zoomed, onZoom, session, o
                     <ContextMeter session={s} />
                     <button
                       className={'btn quiet small' + (s.id === zoomed ? ' on' : '')}
-                      title={s.id === zoomed ? 'Voltar à divisão (⌘Enter)' : 'Maximizar (⌘Enter)'}
-                      aria-label={s.id === zoomed ? `Voltar ${s.name} à divisão` : `Maximizar ${s.name}`}
+                      title={s.id === zoomed ? tx.app.unzoom : tx.app.zoom}
+                      aria-label={s.id === zoomed ? tx.app.unzoomNamed(s.name) : tx.app.zoomNamed(s.name)}
                       aria-pressed={s.id === zoomed}
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={() => onZoom(s.id)}
@@ -2339,8 +2340,8 @@ function SessionView({ panes, rects, splits, onRatio, zoomed, onZoom, session, o
                     </button>
                     <button
                       className="btn quiet small"
-                      title={`Tirar da tela (${MOD}W). A sessão continua rodando.`}
-                      aria-label={`Tirar ${s.name} da tela`}
+                      title={tx.app.hidePane(`${MOD}W`)}
+                      aria-label={tx.app.hidePaneNamed(s.name)}
                       onMouseDown={(e) => e.stopPropagation()}
                       onClick={() => onClosePane(s.id)}
                     >
@@ -2373,8 +2374,8 @@ function SessionView({ panes, rects, splits, onRatio, zoomed, onZoom, session, o
                     {over?.id === s.id && (
                       <div className={'pane-drop-hint ' + over.spot + (incomingTab && !paneDrag && !incomingTab.fits ? ' full' : '')}>
                         {incomingTab && !paneDrag
-                          ? incomingTab.fits ? 'Juntar deste lado' : `No máximo ${MAX_PANES} terminais na tela`
-                          : over.spot !== 'swap' ? (bringing ? 'Abrir deste lado' : 'Pôr deste lado') : bringing ? 'Abrir no lugar' : 'Trocar de lugar'}
+                          ? incomingTab.fits ? tx.app.joinHere : tx.app.maxPanesShort(MAX_PANES)
+                          : over.spot !== 'swap' ? (bringing ? tx.app.openHere : tx.app.putHere) : bringing ? tx.app.openInPlace : tx.app.swap}
                       </div>
                     )}
                   </div>
@@ -2406,8 +2407,8 @@ function SessionName({ session }: { session: SessionInfo }) {
       <h1>
         <button
           className="name-button"
-          title="Renomear"
-          aria-label={`${session.name} (renomear)`}
+          title={tx.app.rename}
+          aria-label={tx.app.renameNamed(session.name)}
           onClick={() => {
             setValue(session.autoName ? '' : session.name);
             cancelled.current = false;
@@ -2441,14 +2442,14 @@ function SessionName({ session }: { session: SessionInfo }) {
         save();
       }}
     >
-      <label className="sr-only" htmlFor="rename">Nome da sessão</label>
+      <label className="sr-only" htmlFor="rename">{tx.app.sessionName}</label>
       <input
         id="rename"
         className="input"
         value={value}
         maxLength={80}
         autoFocus
-        placeholder={session.kind === 'agent' ? 'Vazio: nome da conversa' : 'Vazio: nome da pasta'}
+        placeholder={session.kind === 'agent' ? tx.app.emptyConversationName : tx.app.emptyFolderName}
         disabled={saving}
         onFocus={(e) => e.target.select()}
         onChange={(e) => setValue(e.target.value)}
@@ -2471,9 +2472,9 @@ function SessionName({ session }: { session: SessionInfo }) {
 function WorkspacePicker({ session, workspace, workspaces }: { session: SessionInfo; workspace: Workspace | null; workspaces: Workspace[] }) {
   if (!workspaces.length) return null;
   return (
-    <label className="ws-picker" title="Mover para outro projeto">
+    <label className="ws-picker" title={tx.app.moveToProject}>
       <span className="ws-mark" style={{ background: workspace?.color ?? 'transparent', borderColor: workspace ? 'transparent' : undefined }} aria-hidden="true" />
-      <span className="sr-only">Projeto</span>
+      <span className="sr-only">{tx.app.project}</span>
       <select
         value={session.workspaceId ?? ''}
         onChange={(e) => {
@@ -2481,14 +2482,14 @@ function WorkspacePicker({ session, workspace, workspaces }: { session: SessionI
           const to = workspaces.find((w) => w.id === id);
           api.update(session.id, { workspaceId: id }).then(
             () => {
-              toast(to ? `${session.name} foi para ${to.name}.` : `${session.name} ficou sem projeto.`);
+              toast(to ? tx.app.movedTo(session.name, to.name) : tx.app.movedOut(session.name));
               termCommand('focus');
             },
             (err: Error) => toast(err.message, 'error'),
           );
         }}
       >
-        <option value="">Sem projeto</option>
+        <option value="">{tx.app.noProject}</option>
         {workspaces.map((w) => (
           <option key={w.id} value={w.id}>
             {w.name}
@@ -2589,7 +2590,7 @@ function PickFolderButton({ start, onPicked }: { start: string; onPicked: (path:
       type="button"
       className="btn"
       disabled={busy}
-      title="Abre o seletor de pastas do Mac"
+      title={tx.app.pickFolderTitle}
       onClick={() => {
         setBusy(true);
         (appPickFolder(start) ?? api.pickFolder(start))
@@ -2597,7 +2598,7 @@ function PickFolderButton({ start, onPicked }: { start: string; onPicked: (path:
           .finally(() => setBusy(false));
       }}
     >
-      {busy ? 'Escolhendo…' : 'Escolher…'}
+      {busy ? tx.app.picking : tx.app.pick}
     </button>
   );
 }
@@ -2642,34 +2643,34 @@ function CloseTerminal({ session, onScreen, onHide, onClose }: {
         onClose();
       })
       .catch((err: Error) => {
-        toast(err.message || 'Falha ao encerrar', 'error');
+        toast(err.message || tx.app.endFailed, 'error');
         setBusy(false);
       });
   };
   return (
     <div className="overlay" onMouseDown={onClose}>
       <div className="confirm" role="alertdialog" aria-modal="true" aria-labelledby="close-title" aria-describedby="close-text" onMouseDown={(e) => e.stopPropagation()}>
-        <h2 id="close-title">Fechar {session.name}?</h2>
+        <h2 id="close-title">{tx.app.closeAsk(session.name)}</h2>
         <p id="close-text" className="muted">
           {running
-            ? <>Encerrar finaliza o que está rodando nele{session.command ? <> (<span className="mono">{session.command}</span>)</> : null}.</>
-            : 'A sessão já terminou; fechar tira ela da lista.'}
-          {' '}Para deixar rodando, use “Só tirar da tela”.
+            ? <>{tx.app.closeEnds}{session.command ? <> (<span className="mono">{session.command}</span>)</> : null}.</>
+            : tx.app.closeEnded}
+          {' '}{tx.app.closeKeep}
         </p>
         <div className="confirm-actions">
-          <button className="btn quiet" onClick={onClose}>Cancelar</button>
+          <button className="btn quiet" onClick={onClose}>{tx.common.cancel}</button>
           <button
             className="btn"
             onClick={() => {
               onHide();
               onClose();
             }}
-            title={onScreen > 1 ? 'O painel sai; a sessão continua na barra lateral.' : 'Volta para a visão geral; a sessão continua na barra lateral.'}
+            title={onScreen > 1 ? tx.app.hidePaneOnly : tx.app.hideToOverview}
           >
-            Só tirar da tela
+            {tx.app.justHide}
           </button>
           <button ref={primary} className="btn danger" disabled={busy} onClick={end}>
-            {running ? 'Encerrar' : 'Fechar'}
+            {running ? tx.app.end : tx.common.close}
           </button>
         </div>
       </div>
@@ -2677,7 +2678,7 @@ function CloseTerminal({ session, onScreen, onHide, onClose }: {
   );
 }
 
-/** Busca de sessão (⌘K): as abertas e as que você removeu. Enter abre, ou recupera uma anterior. */
+/** Session search (⌘K): the open ones and the ones you removed. Enter opens one, or brings back a past one. */
 function SessionSearch({ sessions, past, workspaces, onOpen, onRestore, onClose }: {
   sessions: SessionInfo[];
   past: PastSession[];
@@ -2750,7 +2751,7 @@ function SessionSearch({ sessions, past, workspaces, onOpen, onRestore, onClose 
   };
   return (
     <div className="overlay search-overlay" onMouseDown={onClose}>
-      <div className="session-search" role="dialog" aria-modal="true" aria-label="Buscar sessão" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="session-search" role="dialog" aria-modal="true" aria-label={tx.app.findSessionPlain} onMouseDown={(e) => e.stopPropagation()}>
         <input
           ref={input}
           className="input search-input"
@@ -2758,8 +2759,8 @@ function SessionSearch({ sessions, past, workspaces, onOpen, onRestore, onClose 
           aria-expanded="true"
           aria-controls="search-hits"
           aria-activedescendant={hits[pick] ? hitId(hits[pick]!) : undefined}
-          aria-label="Buscar sessão"
-          placeholder="Buscar sessão por nome, pasta, branch ou projeto"
+          aria-label={tx.app.findSessionPlain}
+          placeholder={tx.app.findSessionPlaceholder}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -2772,7 +2773,7 @@ function SessionSearch({ sessions, past, workspaces, onOpen, onRestore, onClose 
         />
         {error && <p className="error search-error" role="alert">{error}</p>}
         {hits.length ? (
-          <ul ref={list} id="search-hits" className="search-hits" role="listbox" aria-label="Sessões">
+          <ul ref={list} id="search-hits" className="search-hits" role="listbox" aria-label={tx.app.sessions}>
             {hits.map((h, i) => {
               const ws = h.past ? (h.p.workspaceId ? wsById.get(h.p.workspaceId) : undefined) : h.s.workspaceId ? wsById.get(h.s.workspaceId) : undefined;
               const first = h.past && i === live.length;
@@ -2780,7 +2781,7 @@ function SessionSearch({ sessions, past, workspaces, onOpen, onRestore, onClose 
                 <Fragment key={hitId(h)}>
                   {first && (
                     <li role="presentation" className="search-group muted">
-                      Anteriores
+                      {tx.app.past}
                     </li>
                   )}
                   <li
@@ -2798,7 +2799,7 @@ function SessionSearch({ sessions, past, workspaces, onOpen, onRestore, onClose 
                         <span className="search-where muted">{pastWhere(h.p)}</span>
                         {ws && <WsTag ws={ws} />}
                         <span className="search-state muted">
-                          {restoring === h.p.id ? 'Recuperando…' : `Removida ${ago(now, h.p.removedAt)}`}
+                          {restoring === h.p.id ? tx.app.restoring : tx.app.removedAgoCap(ago(now, h.p.removedAt))}
                         </span>
                       </>
                     ) : (
@@ -2823,7 +2824,7 @@ function SessionSearch({ sessions, past, workspaces, onOpen, onRestore, onClose 
             })}
           </ul>
         ) : (
-          <p className="search-empty muted">{sessions.length || past.length ? 'Nenhuma sessão com esses termos.' : 'Nenhuma sessão ainda.'}</p>
+          <p className="search-empty muted">{sessions.length || past.length ? tx.app.noSessionMatch : tx.app.noSessionsYet}</p>
         )}
       </div>
     </div>
@@ -2856,8 +2857,8 @@ function Shortcuts({ onClose, onChange }: { onClose: () => void; onChange: () =>
     <div className="overlay" onMouseDown={onClose}>
       <div ref={box} tabIndex={-1} className="shortcuts" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" onMouseDown={(e) => e.stopPropagation()}>
         <div className="shortcuts-head">
-          <h2 id="shortcuts-title">Atalhos</h2>
-          <button className="btn quiet small" onClick={onClose} aria-label="Fechar">✕</button>
+          <h2 id="shortcuts-title">{tx.app.shortcutsTitle}</h2>
+          <button className="btn quiet small" onClick={onClose} aria-label={tx.common.close}>✕</button>
         </div>
         <dl>
           {shortcuts(prefs.keys).map(([k, what]) => (
@@ -2869,27 +2870,29 @@ function Shortcuts({ onClose, onChange }: { onClose: () => void; onChange: () =>
         </dl>
         <p className="muted small-note">
           {IN_APP
-            ? 'Os atalhos com ⌥ (Option) também funcionam, como no navegador.'
-            : 'No navegador ⌘T, ⌘W e ⌘1–9 são do navegador, por isso aqui os atalhos usam ⌥ (Option). No app Atalaia eles usam ⌘.'}{' '}
-          <button className="link-button" onClick={onChange}>Mudar atalhos</button>
+            ? tx.app.shortcutsAppNote
+            : tx.app.shortcutsWebNote}{' '}
+          <button className="link-button" onClick={onChange}>{tx.app.changeShortcuts}</button>
         </p>
       </div>
     </div>
   );
 }
 
-const OP_LABEL: Record<FileChange['op'], string> = { added: 'Novo', modified: 'Alterado', deleted: 'Removido', renamed: 'Renomeado' };
+const opLabel = (op: FileChange['op']): string =>
+  ({ added: tx.app.opAdded, modified: tx.app.opModified, deleted: tx.app.opDeleted, renamed: tx.app.opRenamed })[op];
 
 function sizeLabel(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(1).replace('.', ',')} GB`;
+  const one = (v: number) => num(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  if (bytes < 1024 ** 3) return `${one(bytes / 1024 / 1024)} MB`;
+  return `${one(bytes / 1024 ** 3)} GB`;
 }
 
 /** "+4 −2" when lines are known, else the size. */
 function fileMeta(f: FileChange): string {
-  if (f.binary) return f.size !== null ? sizeLabel(f.size) : 'binário';
+  if (f.binary) return f.size !== null ? sizeLabel(f.size) : tx.app.binary;
   if (f.added !== null && f.removed !== null) return [f.added ? `+${f.added}` : '', f.removed ? `−${f.removed}` : ''].filter(Boolean).join(' ') || '0';
   return f.size !== null ? sizeLabel(f.size) : '';
 }
@@ -2931,7 +2934,7 @@ function FilesPanel({ session, changes, selected, onSelect }: { session: Session
     return (
       <li key={f.path}>
         <button className={'file-row' + (selected === f.path ? ' on' : '')} aria-current={selected === f.path} onClick={() => onSelect(f)} title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
-          <span className={'op ' + f.op}>{OP_LABEL[f.op]}</span>
+          <span className={'op ' + f.op}>{opLabel(f.op)}</span>
           <span className="file-path mono">
             {slash >= 0 && <span className="file-dir">{f.path.slice(0, slash + 1)}</span>}
             <span className="file-base">{f.path.slice(slash + 1)}</span>
@@ -2948,27 +2951,27 @@ function FilesPanel({ session, changes, selected, onSelect }: { session: Session
         <p className="muted files-sub">
           {res.mode === 'git' ? (
             <>
-              Comparado com <span className="mono">{res.base ?? 'o início'}</span>, o commit do início da sessão{res.branch && res.branch !== 'HEAD' ? <>, em <span className="mono">{res.branch}</span></> : null}. Inclui o que foi commitado depois.
+              {tx.app.comparedWith} <span className="mono">{res.base ?? tx.app.theStart}</span>{tx.app.startCommit}{res.branch && res.branch !== 'HEAD' ? <>{tx.app.onBranch} <span className="mono">{res.branch}</span></> : null}{tx.app.includesCommitted}
             </>
           ) : (
-            <>Pasta sem git: comparada com como estava quando a sessão começou. Mudanças feitas por outros programas nessa pasta também aparecem.</>
+            <>{tx.app.noGit}</>
           )}
         </p>
       )}
       {error && <p className="error">{error}</p>}
-      {!res && !error && <p className="muted">Procurando…</p>}
-      {res && mine.length === 0 && <p className="muted">Nada mudou ainda.</p>}
+      {!res && !error && <p className="muted">{tx.app.searching}</p>}
+      {res && mine.length === 0 && <p className="muted">{tx.app.nothingChanged}</p>}
       {mine.length > 0 && <ul className="file-list">{mine.map(row)}</ul>}
       {before.length > 0 && (
         <details className="before">
           <summary>
-            Já estavam alterados antes <span className="count">{before.length}</span>
+            {tx.app.changedBefore} <span className="count">{before.length}</span>
           </summary>
-          <p className="muted files-sub">Mudanças não commitadas que já existiam quando a sessão começou e que ela não mexeu.</p>
+          <p className="muted files-sub">{tx.app.changedBeforeNote}</p>
           <ul className="file-list">{before.map(row)}</ul>
         </details>
       )}
-      {res?.truncated && <p className="muted files-sub">A pasta é grande demais pra olhar inteira; a lista pode estar incompleta.</p>}
+      {res?.truncated && <p className="muted files-sub">{tx.app.tooBig}</p>}
     </div>
   );
 }
@@ -2987,14 +2990,14 @@ function diffRows(text: string): DiffRow[] {
       o = Number(h[1]);
       n = Number(h[2]);
       inHunk = true;
-      const at = `linha ${n || o}`;
+      const at = tx.app.line(n || o);
       rows.push({ kind: 'hunk', old: null, new: null, text: h[3]!.trim() ? `${at} · ${h[3]!.trim()}` : at });
       continue;
     }
     if (!inHunk) continue;
     if (line.startsWith('+')) rows.push({ kind: 'add', old: null, new: n++, text: line.slice(1) });
     else if (line.startsWith('-')) rows.push({ kind: 'del', old: o++, new: null, text: line.slice(1) });
-    else if (line.startsWith('\\')) rows.push({ kind: 'note', old: null, new: null, text: 'sem quebra de linha no fim do arquivo' });
+    else if (line.startsWith('\\')) rows.push({ kind: 'note', old: null, new: null, text: tx.app.noNewline });
     else if (line.startsWith(' ')) rows.push({ kind: 'ctx', old: o++, new: n++, text: line.slice(1) });
     // An empty line is only the end of the text: context lines always start with a space.
   }
@@ -3023,7 +3026,7 @@ function MediaPreview({ sessionId, file, kind }: { sessionId: string; file: File
   const tryBefore = file.op !== 'added' && !beforeFailed;
   const el = (before: boolean) =>
     kind === 'image' ? (
-      <img src={src(before)} alt={before ? 'Antes' : 'Agora'} onError={() => (before ? setBeforeFailed(true) : setNowFailed(true))} />
+      <img src={src(before)} alt={before ? tx.app.before : tx.app.now} onError={() => (before ? setBeforeFailed(true) : setNowFailed(true))} />
     ) : kind === 'audio' ? (
       <audio controls preload="metadata" src={src(before)} onError={() => (before ? setBeforeFailed(true) : setNowFailed(true))} />
     ) : (
@@ -3034,17 +3037,17 @@ function MediaPreview({ sessionId, file, kind }: { sessionId: string; file: File
     <div className={'media ' + kind + (both ? ' two' : '')}>
       {(both || (!hasNow && tryBefore)) && (
         <figure>
-          <figcaption>Antes</figcaption>
+          <figcaption>{tx.app.before}</figcaption>
           {el(true)}
         </figure>
       )}
       {hasNow && (
         <figure>
-          {both && <figcaption>Agora</figcaption>}
-          {nowFailed ? <p className="muted">O navegador não conseguiu abrir este arquivo.</p> : el(false)}
+          {both && <figcaption>{tx.app.now}</figcaption>}
+          {nowFailed ? <p className="muted">{tx.app.cantOpenMedia}</p> : el(false)}
         </figure>
       )}
-      {!hasNow && !tryBefore && <p className="muted">Arquivo removido. Numa pasta sem git não há cópia do conteúdo que ele tinha.</p>}
+      {!hasNow && !tryBefore && <p className="muted">{tx.app.deletedNoGit}</p>}
     </div>
   );
 }
@@ -3060,7 +3063,7 @@ function CommentBox({ initial, label, onSave, onCancel }: { initial: string; lab
         className="input"
         autoFocus
         rows={3}
-        placeholder="O que mudar aqui"
+        placeholder={tx.app.commentPlaceholder}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -3079,7 +3082,7 @@ function CommentBox({ initial, label, onSave, onCancel }: { initial: string; lab
       <div className="comment-actions">
         <span className="muted">⌘Enter</span>
         <span className="spacer" />
-        <button className="btn quiet" onClick={onCancel}>Cancelar</button>
+        <button className="btn quiet" onClick={onCancel}>{tx.common.cancel}</button>
         <button className="btn primary" data-cmd-enter-submit disabled={!text.trim()} onClick={save}>{label}</button>
       </div>
     </div>
@@ -3087,15 +3090,15 @@ function CommentBox({ initial, label, onSave, onCancel }: { initial: string; lab
 }
 
 function PendingComment({ comment, onEdit, onRemove }: { comment: ReviewComment; onEdit: () => void; onRemove: () => void }) {
-  const lines = comment.start === comment.end ? `Linha ${comment.start}` : `Linhas ${comment.start} a ${comment.end}`;
+  const lines = comment.start === comment.end ? tx.app.lineN(comment.start) : tx.app.linesNtoM(comment.start, comment.end);
   return (
     <div className="pending-comment">
       <div className="pending-head">
-        <span className="pill pending">Pendente</span>
-        <span className="muted">{lines}{comment.side === 'old' ? ' (removidas)' : ''}</span>
+        <span className="pill pending">{tx.app.pending}</span>
+        <span className="muted">{lines}{comment.side === 'old' ? tx.app.removedLines : ''}</span>
         <span className="spacer" />
-        <button className="link" onClick={onEdit}>Editar</button>
-        <button className="link danger-link" onClick={onRemove}>Remover</button>
+        <button className="link" onClick={onEdit}>{tx.app.edit}</button>
+        <button className="link danger-link" onClick={onRemove}>{tx.common.remove}</button>
       </div>
       <p className="pending-text">{comment.text}</p>
     </div>
@@ -3109,8 +3112,8 @@ function ReviewButton({ session }: { session: SessionInfo }) {
   if (!comments.length && !open) return null;
   return (
     <>
-      <button className="btn primary" onClick={() => setOpen(true)} title="Manda os comentários pendentes ao agente numa mensagem só">
-        Enviar review <span className="count">{comments.length}</span>
+      <button className="btn primary" onClick={() => setOpen(true)} title={tx.app.sendReviewTitle}>
+        {tx.app.sendReview} <span className="count">{comments.length}</span>
       </button>
       {/* On the page itself: inside a pane, the terminal's own mouse handling would get its clicks. */}
       {open && createPortal(<ReviewDialog session={session} comments={comments} onClose={() => setOpen(false)} />, document.body)}
@@ -3142,7 +3145,7 @@ function ReviewDialog({ session, comments, onClose }: { session: SessionInfo; co
     api.enqueue(session.id, reviewMessage(comments, general)).then(
       () => {
         discardReview(session.id);
-        toast(busyAgent ? 'Review na fila: vai quando o agente terminar de responder.' : 'Review enviado ao agente.');
+        toast(busyAgent ? tx.app.reviewQueued : tx.app.reviewSent);
         onClose();
       },
       (err: Error) => {
@@ -3155,37 +3158,37 @@ function ReviewDialog({ session, comments, onClose }: { session: SessionInfo; co
   return (
     <div className="overlay" onMouseDown={onClose}>
       <div className="confirm review-dialog" data-cmd-enter role="dialog" aria-modal="true" aria-labelledby="review-title" onMouseDown={(e) => e.stopPropagation()}>
-        <h2 id="review-title">Enviar review</h2>
+        <h2 id="review-title">{tx.app.sendReview}</h2>
         <p className="muted">
-          {comments.length} {comments.length === 1 ? 'comentário' : 'comentários'} em {files} {files === 1 ? 'arquivo' : 'arquivos'}, numa mensagem só para {session.name}.{' '}
-          {busyAgent ? 'O agente está trabalhando: a mensagem entra na Fila e vai quando ele terminar.' : 'Vai agora.'}
+          {tx.app.reviewSummary(comments.length, files, session.name)}{' '}
+          {busyAgent ? tx.app.reviewBusy : tx.app.reviewNow}
         </p>
         <ul className="review-list">
           {comments.map((c) => (
             <li key={c.id}>
               <span className="mono review-place">{placeOf(c).replace(/ \(.*\)$/, '')}</span>
               <span className="review-text">{c.text}</span>
-              <button className="link danger-link" onClick={() => removeComment(session.id, c.id)} aria-label={`Remover o comentário em ${placeOf(c)}`}>Remover</button>
+              <button className="link danger-link" onClick={() => removeComment(session.id, c.id)} aria-label={tx.app.removeCommentAt(placeOf(c))}>{tx.common.remove}</button>
             </li>
           ))}
         </ul>
         <textarea
           className="input"
           rows={3}
-          placeholder="Comentário geral (opcional)"
+          placeholder={tx.app.generalComment}
           value={general}
           onChange={(e) => setGeneral(e.target.value)}
         />
         {error && <p className="error">{error}</p>}
         <div className="confirm-actions">
           {discarding ? (
-            <button className="btn danger" onClick={() => { discardReview(session.id); onClose(); }}>{comments.length === 1 ? 'Apagar o comentário' : `Apagar os ${comments.length} comentários`}</button>
+            <button className="btn danger" onClick={() => { discardReview(session.id); onClose(); }}>{tx.app.deleteComments(comments.length)}</button>
           ) : (
-            <button className="btn quiet" onClick={() => setDiscarding(true)}>Descartar review</button>
+            <button className="btn quiet" onClick={() => setDiscarding(true)}>{tx.app.discardReview}</button>
           )}
           <span className="spacer" />
-          <button className="btn" onClick={onClose}>Cancelar</button>
-          <button className="btn primary" data-cmd-enter-submit disabled={busy || !comments.length} onClick={send}>{busy ? 'Enviando…' : 'Enviar review'}</button>
+          <button className="btn" onClick={onClose}>{tx.common.cancel}</button>
+          <button className="btn primary" data-cmd-enter-submit disabled={busy || !comments.length} onClick={send}>{busy ? tx.app.sending : tx.app.sendReview}</button>
         </div>
       </div>
     </div>
@@ -3195,10 +3198,10 @@ function ReviewDialog({ session, comments, onClose }: { session: SessionInfo; co
 /** In the files list: how the review works, or the pending one and the button to send it. */
 function ReviewNote({ session }: { session: SessionInfo }) {
   const comments = useReview(session.id);
-  if (!comments.length) return <p className="muted files-sub">Abra um arquivo e clique no + de uma linha para comentar. Os comentários ficam pendentes e vão juntos ao agente.</p>;
+  if (!comments.length) return <p className="muted files-sub">{tx.app.reviewHow}</p>;
   return (
     <div className="review-note">
-      <span>Review pendente</span>
+      <span>{tx.app.reviewPending}</span>
       <span className="spacer" />
       <ReviewButton session={session} />
     </div>
@@ -3257,9 +3260,9 @@ function DiffView({ session, file }: { session: SessionInfo; file: FileChange })
     setDraft(null);
   };
   return (
-    <section className="diff-view" aria-label={`Mudanças em ${file.path}`}>
+    <section className="diff-view" aria-label={tx.app.changesIn(file.path)}>
       <header className="diff-head">
-        <span className={'op ' + file.op}>{OP_LABEL[file.op]}</span>
+        <span className={'op ' + file.op}>{opLabel(file.op)}</span>
         <span className="mono diff-path" title={file.path}>
           {file.oldPath && <span className="file-dir">{file.oldPath} → </span>}
           {file.path}
@@ -3271,11 +3274,11 @@ function DiffView({ session, file }: { session: SessionInfo; file: FileChange })
       <div className="diff-body">
         {media && <MediaPreview key={file.path} sessionId={sessionId} file={file} kind={media} />}
         {error && <p className="error diff-msg">{error}</p>}
-        {!media && !diff && !error && <p className="muted diff-msg">Carregando…</p>}
-        {diff?.kind === 'binary' && <p className="muted diff-msg">Arquivo binário{file.size !== null ? ` (${sizeLabel(file.size)})` : ''}: sem prévia.</p>}
-        {diff?.kind === 'deleted' && <p className="muted diff-msg">Arquivo removido. Numa pasta sem git não há cópia do conteúdo que ele tinha.</p>}
-        {diff?.kind === 'empty' && <p className="muted diff-msg">Arquivo vazio.</p>}
-        {diff?.kind === 'text' && <p className="muted diff-msg">Pasta sem git: não há versão anterior pra comparar. Este é o conteúdo atual.</p>}
+        {!media && !diff && !error && <p className="muted diff-msg">{tx.app.loading}</p>}
+        {diff?.kind === 'binary' && <p className="muted diff-msg">{tx.app.binaryFile(file.size !== null ? sizeLabel(file.size) : '')}</p>}
+        {diff?.kind === 'deleted' && <p className="muted diff-msg">{tx.app.deletedNoGit}</p>}
+        {diff?.kind === 'empty' && <p className="muted diff-msg">{tx.app.emptyFile}</p>}
+        {diff?.kind === 'text' && <p className="muted diff-msg">{tx.app.noGitText}</p>}
         {rows.length > 0 && (
           <table className="diff-table mono">
             <tbody>
@@ -3289,7 +3292,7 @@ function DiffView({ session, file }: { session: SessionInfo; file: FileChange })
                   <tr className={r.kind + (draft && inRange(r, draft) ? ' picked' : '') + (comments.some((c) => inRange(r, c)) ? ' commented' : '')}>
                     <td className="ln">{r.old ?? ''}</td>
                     {r.new !== null && file.op !== 'deleted' ? (
-                      <td className="ln go" title="Abrir no editor nesta linha" onClick={() => openInEditor(sessionId, file.path, r.new!)}>
+                      <td className="ln go" title={tx.app.openInEditorLine} onClick={() => openInEditor(sessionId, file.path, r.new!)}>
                         {r.new}
                       </td>
                     ) : (
@@ -3299,8 +3302,8 @@ function DiffView({ session, file }: { session: SessionInfo; file: FileChange })
                       {reviewable && (
                         <button
                           className="add-comment"
-                          title="Comentar esta linha. ⇧ clique em outra estende o trecho."
-                          aria-label={`Comentar a linha ${lineOf(r).n}`}
+                          title={tx.app.commentLineTitle}
+                          aria-label={tx.app.commentLine(lineOf(r).n)}
                           onClick={(e) => pick(r, e.shiftKey)}
                         >
                           +
@@ -3316,7 +3319,7 @@ function DiffView({ session, file }: { session: SessionInfo; file: FileChange })
                         {editing === c.id ? (
                           <CommentBox
                             initial={c.text}
-                            label="Salvar"
+                            label={tx.common.save}
                             onSave={(text) => {
                               editComment(sessionId, c.id, text);
                               setEditing(null);
@@ -3333,7 +3336,7 @@ function DiffView({ session, file }: { session: SessionInfo; file: FileChange })
                     <tr className="review-row">
                       <td colSpan={3}>
                         <p className="review-where muted">{placeOf({ path: file.path, ...draft })}</p>
-                        <CommentBox initial="" label="Adicionar ao review" onSave={saveDraft} onCancel={() => setDraft(null)} />
+                        <CommentBox initial="" label={tx.app.addToReview} onSave={saveDraft} onCancel={() => setDraft(null)} />
                       </td>
                     </tr>
                   )}
@@ -3343,7 +3346,7 @@ function DiffView({ session, file }: { session: SessionInfo; file: FileChange })
             </tbody>
           </table>
         )}
-        {diff?.truncated && <p className="muted diff-msg">Mostrando só o começo: o arquivo é grande.</p>}
+        {diff?.truncated && <p className="muted diff-msg">{tx.app.truncatedDiff}</p>}
       </div>
     </section>
   );
@@ -3371,12 +3374,12 @@ function QueuePanel({ session }: { session: SessionInfo }) {
       .finally(() => setBusy(false));
   };
   return (
-    <aside className="side-panel queue" aria-label="Fila de mensagens">
-      <h2 className="section-title">Fila</h2>
+    <aside className="side-panel queue" aria-label={tx.app.queueLabel}>
+      <h2 className="section-title">{tx.app.queue}</h2>
       <p className="muted queue-note">
         {busyAgent
-          ? 'Cada mensagem vai quando o agente terminar de responder, uma por vez.'
-          : 'O agente está livre: uma mensagem nova vai na hora. As outras esperam ele terminar.'}
+          ? tx.app.queueBusy
+          : tx.app.queueFree}
       </p>
       {session.queue.length > 0 && (
         <ol className="queue-list">
@@ -3384,7 +3387,7 @@ function QueuePanel({ session }: { session: SessionInfo }) {
             <li key={m.id} className="queue-item">
               <span className="queue-pos mono">{i + 1}</span>
               <span className="queue-text">{m.text}</span>
-              <button className="btn quiet small" onClick={() => api.dequeue(session.id, m.id).catch((err: Error) => toast(err.message, 'error'))} title="Tirar da fila" aria-label="Tirar da fila">
+              <button className="btn quiet small" onClick={() => api.dequeue(session.id, m.id).catch((err: Error) => toast(err.message, 'error'))} title={tx.app.dequeue} aria-label={tx.app.dequeue}>
                 ✕
               </button>
             </li>
@@ -3392,7 +3395,7 @@ function QueuePanel({ session }: { session: SessionInfo }) {
         </ol>
       )}
       <form className="queue-form" onSubmit={add}>
-        <label className="sr-only" htmlFor="queue-text">Mensagem para a fila</label>
+        <label className="sr-only" htmlFor="queue-text">{tx.app.queueMessage}</label>
         <textarea
           id="queue-text"
           className="input"
@@ -3402,12 +3405,12 @@ function QueuePanel({ session }: { session: SessionInfo }) {
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) add(e as unknown as FormEvent);
           }}
-          placeholder="Ex.: agora roda os testes e corrige o que quebrar"
+          placeholder={tx.app.queuePlaceholder}
         />
         <div className="queue-actions">
-          <span className="muted">Enter põe na fila · ⇧Enter quebra linha</span>
+          <span className="muted">{tx.app.queueKeys}</span>
           <button type="submit" className="btn primary" disabled={busy || !text.trim()}>
-            {busyAgent || session.queue.length ? 'Pôr na fila' : 'Enviar'}
+            {busyAgent || session.queue.length ? tx.app.enqueue : tx.app.send}
           </button>
         </div>
       </form>
@@ -3431,10 +3434,10 @@ function Timeline({ session }: { session: SessionInfo }) {
   }, [session.id, session.state, session.stateSince, session.prompt?.question]);
   const items = (events ?? []).slice().reverse();
   return (
-    <aside className="side-panel timeline" aria-label="Linha do tempo">
-      <h2 className="section-title">Linha do tempo</h2>
+    <aside className="side-panel timeline" aria-label={tx.app.timeline}>
+      <h2 className="section-title">{tx.app.timeline}</h2>
       {error && <p className="error">{error}</p>}
-      {events && items.length === 0 && <p className="muted">Nada registrado ainda.</p>}
+      {events && items.length === 0 && <p className="muted">{tx.app.timelineEmpty}</p>}
       <ol className="tl-list">
         {items.map((e, i) => (
           <li key={i} className={'tl-item ' + e.kind}>
@@ -3449,7 +3452,7 @@ function Timeline({ session }: { session: SessionInfo }) {
           </li>
         ))}
       </ol>
-      <p className="muted tl-note">O conteúdo do terminal não é guardado, só os acontecimentos.</p>
+      <p className="muted tl-note">{tx.app.timelineNote}</p>
     </aside>
   );
 }
@@ -3457,29 +3460,29 @@ function Timeline({ session }: { session: SessionInfo }) {
 function eventLabel(e: TimelineEvent): string {
   switch (e.kind) {
     case 'created':
-      return 'Sessão iniciada';
+      return tx.app.evCreated;
     case 'working':
-      return 'Trabalhando';
+      return tx.app.evWorking;
     case 'waiting':
-      return 'Esperou você';
+      return tx.app.evWaiting;
     case 'turn':
-      return 'Terminou de responder';
+      return tx.app.evTurn;
     case 'answered':
-      return 'Você respondeu';
+      return tx.app.evAnswered;
     case 'message':
-      return e.text ?? 'Mensagem';
+      return e.text ?? tx.app.evMessage;
     case 'exited':
-      return e.text ? `Terminou (${e.text})` : 'Terminou';
+      return e.text ? tx.app.evExitedWith(e.text) : tx.app.evExited;
     case 'removed':
-      return 'Removida';
+      return tx.app.evRemoved;
   }
 }
 
 function clock(at: number): string {
   const d = new Date(at);
   const today = new Date().toDateString() === d.toDateString();
-  const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  return today ? hm : `${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} ${hm}`;
+  const hm = d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return today ? hm : `${d.toLocaleDateString(lang, { day: '2-digit', month: '2-digit' })} ${hm}`;
 }
 
 const NEW_WS = '__new__';
@@ -3508,17 +3511,17 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
   const [busy, setBusy] = useState(false);
   const settings = useSettings();
   const modelAgent = (/^\s*(claude|codex)(\s|$)/.exec(command)?.[1] ?? null) as ModelAgent | null;
-  // null: você ainda não escolheu, vale o favorito do agente.
+  // null: not picked yet, so the agent's favorite applies.
   const [picked, setPicked] = useState<string | null>(null);
   const favorite = modelAgent ? settings.models[modelAgent] : '';
   const model = modelAgent ? (picked ?? favorite) : '';
   const modelInCommand = /(^|\s)(--model|-m)(\s|=|$)/.test(command);
-  // Outro agente, outro favorito.
+  // Another agent, another favorite.
   useEffect(() => setPicked(null), [modelAgent]);
   const toggleFavorite = () => {
     if (!modelAgent) return;
     const next = model.trim() === favorite ? '' : model.trim();
-    // Desmarcar o favorito não troca o modelo desta sessão.
+    // Unmarking the favorite doesn't change this session's model.
     setPicked(model);
     api.saveSettings({ models: { ...settings.models, [modelAgent]: next } }).catch((err: Error) => setError(err.message));
   };
@@ -3578,7 +3581,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
     try {
       let wsId: string | null = workspaceId || null;
       if (workspaceId === NEW_WS) {
-        if (!newWsName.trim()) throw new Error('Dê um nome ao projeto novo');
+        if (!newWsName.trim()) throw new Error(tx.app.newProjectNameNeeded);
         wsId = (await api.createWorkspace(newWsName, cwd)).id;
       }
       rememberCommand(command);
@@ -3594,7 +3597,7 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
         }),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao criar');
+      setError(err instanceof Error ? err.message : tx.app.createFailed);
     } finally {
       setBusy(false);
     }
@@ -3603,13 +3606,13 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
   return (
     <div className="session-view">
       <header className="toolbar">
-        <h1>Nova sessão</h1>
+        <h1>{tx.app.newSessionButton}</h1>
       </header>
       <form
         className="launcher"
         onSubmit={submit}
         onKeyDown={(e) => {
-          // ⌘Enter inicia de qualquer campo, inclusive da mensagem (onde Enter quebra a linha).
+          // ⌘Enter starts from any field, the message too (where Enter is a new line).
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
             e.preventDefault();
             e.currentTarget.requestSubmit();
@@ -3618,25 +3621,25 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
       >
         <div className="form">
           <div className="field">
-            <span className="label">O que rodar</span>
-            <div className="chips" role="group" aria-label="Atalhos de programa">
+            <span className="label">{tx.app.whatToRun}</span>
+            <div className="chips" role="group" aria-label={tx.app.programPresets}>
               {PRESETS.map((p) => (
                 <button type="button" key={p.label} className={'chip' + (command === p.command ? ' on' : '')} aria-pressed={command === p.command} onClick={() => setCommand(p.command)}>
                   {p.label}
                 </button>
               ))}
             </div>
-            <label className="sr-only" htmlFor="cmd">Comando</label>
-            <input id="cmd" className="input mono" value={command} onChange={(e) => setCommand(e.target.value)} placeholder="Vazio abre um shell" />
+            <label className="sr-only" htmlFor="cmd">{tx.app.command}</label>
+            <input id="cmd" className="input mono" value={command} onChange={(e) => setCommand(e.target.value)} placeholder={tx.app.emptyShell} />
           </div>
 
           <div className="field">
-            <label className="label" htmlFor="cwd">Pasta</label>
+            <label className="label" htmlFor="cwd">{tx.app.folder}</label>
             <FolderInput id="cwd" value={cwd} onChange={setCwd} />
-            {folder && !folder.exists && <span className="hint warn">Pasta não encontrada.</span>}
+            {folder && !folder.exists && <span className="hint warn">{tx.app.folderNotFound}</span>}
             {recentFolders.length > 0 && (
               <div className="recent">
-                <span className="muted">Recentes:</span>
+                <span className="muted">{tx.app.recent}</span>
                 {recentFolders.map((f) => (
                   <button type="button" key={f} className="link mono" onClick={() => setCwd(shortPath(f))}>
                     {shortPath(f)}
@@ -3648,25 +3651,25 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
 
           <div className="row2">
             <div className="field">
-              <label className="label" htmlFor="ws">Projeto</label>
+              <label className="label" htmlFor="ws">{tx.app.project}</label>
               <select id="ws" className="input" value={workspaceId} onChange={(e) => pickWorkspace(e.target.value)}>
-                <option value="">Nenhum</option>
+                <option value="">{tx.common.none}</option>
                 {workspaces.map((w) => (
                   <option key={w.id} value={w.id}>{w.name}</option>
                 ))}
-                <option value={NEW_WS}>Novo projeto…</option>
+                <option value={NEW_WS}>{tx.app.newProjectOption}</option>
               </select>
               {workspaceId === NEW_WS && (
                 <>
-                  <label className="sr-only" htmlFor="wsname">Nome do projeto novo</label>
-                  <input id="wsname" className="input" value={newWsName} onChange={(e) => setNewWsName(e.target.value)} placeholder="Ex.: Pagamentos" autoFocus />
-                  <span className="hint">A pasta acima vira a pasta do projeto.</span>
+                  <label className="sr-only" htmlFor="wsname">{tx.app.newProjectName}</label>
+                  <input id="wsname" className="input" value={newWsName} onChange={(e) => setNewWsName(e.target.value)} placeholder={tx.app.projectNameExample} autoFocus />
+                  <span className="hint">{tx.app.newProjectFolder}</span>
                 </>
               )}
             </div>
             <div className="field">
-              <label className="label" htmlFor="name">Nome <span className="muted">(opcional)</span></label>
-              <input id="name" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Retry do webhook" />
+              <label className="label" htmlFor="name">{tx.app.name} <span className="muted">{tx.app.optional}</span></label>
+              <input id="name" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={tx.app.sessionNameExample} />
             </div>
           </div>
 
@@ -3674,26 +3677,26 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
             <label className={'check' + (canIsolate ? '' : ' disabled')}>
               <input type="checkbox" checked={isolate && canIsolate} disabled={!canIsolate} onChange={(e) => setIsolate(e.target.checked)} />
               <span>
-                Isolar em worktree
+                {tx.app.isolate}
                 <span className="hint">
                   {canIsolate
-                    ? `Cópia de trabalho separada do repositório. Seu checkout não muda. Um branch novo sai de ${folder!.repo!.branch || 'HEAD'}; um que já existe (aqui ou no origin) abre nele.`
-                    : 'Só para pastas dentro de um repositório git.'}
+                    ? tx.app.isolateHint(folder!.repo!.branch || 'HEAD')
+                    : tx.app.isolateNoRepo}
                 </span>
               </span>
             </label>
             {isolate && canIsolate && (
               <>
                 <label className="sr-only" htmlFor="branch">Branch</label>
-                <input id="branch" className="input mono" list="branch-list" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder="Branch (vazio: torre/<nome>)" />
+                <input id="branch" className="input mono" list="branch-list" value={branch} onChange={(e) => setBranch(e.target.value)} placeholder={tx.app.branchPlaceholder} />
                 <datalist id="branch-list">
                   {known?.branches.map((b) => (
-                    <option key={b.name} value={b.name}>{b.remote ? 'no origin' : ''}</option>
+                    <option key={b.name} value={b.name}>{b.remote ? tx.app.onOrigin : ''}</option>
                   ))}
                 </datalist>
                 {!!known?.pulls.length && (
                   <div className="recent">
-                    <span className="muted">Seus PRs abertos:</span>
+                    <span className="muted">{tx.app.yourPulls}</span>
                     {known.pulls.map((p) => (
                       <button type="button" key={p.url} className={'link' + (pull === p.number && branch === p.branch ? ' on' : '')} onClick={() => pickPull(p)} title={p.branch}>
                         #{p.number} {p.title.length > 40 ? p.title.slice(0, 39) + '…' : p.title}
@@ -3707,64 +3710,64 @@ function NewSession({ workspaces, recentFolders, initialWorkspace, onCreated, on
 
           {modelAgent && (
             <div className="field">
-              <span className="label">Modelo</span>
-              <div className="chips" role="group" aria-label="Modelos">
-                {[{ label: 'Padrão do shell', model: '' }, ...MODEL_PRESETS[modelAgent]].map((m) => (
+              <span className="label">{tx.app.model}</span>
+              <div className="chips" role="group" aria-label={tx.app.models}>
+                {[{ label: tx.app.shellDefault, model: '' }, ...MODEL_PRESETS[modelAgent]].map((m) => (
                   <button type="button" key={m.label} className={'chip' + (model.trim() === m.model ? ' on' : '')} aria-pressed={model.trim() === m.model} onClick={() => setPicked(m.model)}>
                     {m.label}
                   </button>
                 ))}
               </div>
               <div className="input-row">
-                <label className="sr-only" htmlFor="model">Nome do modelo</label>
-                <input id="model" className="input mono" value={model} onChange={(e) => setPicked(e.target.value)} placeholder={modelAgent === 'claude' ? 'Outro: nome completo, ex.: claude-opus-5-5' : 'Nome do modelo, ex.: gpt-5-codex'} />
+                <label className="sr-only" htmlFor="model">{tx.app.modelName}</label>
+                <input id="model" className="input mono" value={model} onChange={(e) => setPicked(e.target.value)} placeholder={modelAgent === 'claude' ? tx.app.modelOtherClaude : tx.app.modelOtherCodex} />
                 <button type="button" className={'btn' + (model.trim() === favorite ? ' on' : '')} aria-pressed={model.trim() === favorite} onClick={toggleFavorite} disabled={model.trim() === favorite && !favorite}>
-                  {model.trim() === favorite && favorite ? 'Favorito' : 'Tornar favorito'}
+                  {model.trim() === favorite && favorite ? tx.app.favorite : tx.app.makeFavorite}
                 </button>
               </div>
               <span className={'hint' + (modelInCommand && model.trim() ? ' warn' : '')}>
                 {modelInCommand && model.trim()
-                  ? 'O comando já tem --model; ele vale mais que este campo.'
+                  ? tx.app.modelInCommand
                   : favorite
-                    ? `Favorito: ${favorite}. Já vem escolhido nas próximas sessões.`
-                    : 'Sem favorito: as sessões usam o modelo que o agente já usa no seu shell.'}
+                    ? tx.app.favoriteIs(favorite)
+                    : tx.app.noFavorite}
               </span>
             </div>
           )}
 
           {agent && (
             <div className="field">
-              <label className="label" htmlFor="msg">Primeira mensagem <span className="muted">(opcional)</span></label>
-              <textarea id="msg" className="input" rows={3} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="O que você quer que ele faça" />
+              <label className="label" htmlFor="msg">{tx.app.firstMessage} <span className="muted">{tx.app.optional}</span></label>
+              <textarea id="msg" className="input" rows={3} value={message} onChange={(e) => setMessage(e.target.value)} placeholder={tx.app.firstMessagePlaceholder} />
             </div>
           )}
 
           {error && <p className="error" role="alert">{error}</p>}
           <div className="actions">
-            <button type="button" className="btn" onClick={onCancel}>Cancelar</button>
-            <button type="submit" className="btn primary" disabled={busy} title="⌘Enter">{busy ? 'Iniciando…' : 'Iniciar sessão'}</button>
+            <button type="button" className="btn" onClick={onCancel}>{tx.common.cancel}</button>
+            <button type="submit" className="btn primary" disabled={busy} title="⌘Enter">{busy ? tx.app.starting : tx.app.startSession}</button>
           </div>
         </div>
 
-        <aside className="summary" aria-label="Resumo">
-          <h2 className="section-title">Resumo</h2>
+        <aside className="summary" aria-label={tx.app.summary}>
+          <h2 className="section-title">{tx.app.summary}</h2>
           <dl>
-            <dt>Programa</dt>
+            <dt>{tx.app.program}</dt>
             <dd className="mono">{program}</dd>
             {modelAgent && (
               <>
-                <dt>Modelo</dt>
-                <dd className={model.trim() && !modelInCommand ? 'mono' : ''}>{modelInCommand ? 'o do comando' : model.trim() || 'padrão do shell'}</dd>
+                <dt>{tx.app.model}</dt>
+                <dd className={model.trim() && !modelInCommand ? 'mono' : ''}>{modelInCommand ? tx.app.fromCommand : model.trim() || tx.app.shellDefaultLower}</dd>
               </>
             )}
-            <dt>Pasta</dt>
-            <dd className="mono">{isolate && canIsolate ? `worktree de ${shortPath(folder!.repo!.root)}` : cwd}</dd>
-            <dt>Projeto</dt>
-            <dd>{workspaceId === NEW_WS ? newWsName || 'novo' : ws?.name ?? 'nenhum'}</dd>
-            <dt>Estado detectado por</dt>
-            <dd>{/^\s*claude(\s|$)/.test(command) ? 'hooks do Claude e tela' : 'sinais do terminal e tela'}</dd>
-            <dt>Sobrevive a reinício</dt>
-            <dd>Sim, via tmux</dd>
+            <dt>{tx.app.folder}</dt>
+            <dd className="mono">{isolate && canIsolate ? tx.app.worktreeOf(shortPath(folder!.repo!.root)) : cwd}</dd>
+            <dt>{tx.app.project}</dt>
+            <dd>{workspaceId === NEW_WS ? newWsName || tx.app.newLower : ws?.name ?? tx.app.noneLower}</dd>
+            <dt>{tx.app.detectedBy}</dt>
+            <dd>{/^\s*claude(\s|$)/.test(command) ? tx.app.detectClaude : tx.app.detectOther}</dd>
+            <dt>{tx.app.survivesRestart}</dt>
+            <dd>{tx.app.viaTmux}</dd>
           </dl>
         </aside>
       </form>
@@ -3777,25 +3780,25 @@ const AGENT_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Cod
 function stateLabel(s: SessionInfo): string {
   switch (s.state) {
     case 'working':
-      return 'Trabalhando';
+      return tx.app.stateWorking;
     case 'waiting':
-      return s.waitReason === 'turn' ? 'Sua vez' : 'Esperando você';
+      return s.waitReason === 'turn' ? tx.app.stYourTurn : tx.app.stWaitingYou;
     case 'idle':
-      return 'Parada';
+      return tx.app.stateIdle;
     case 'done':
-      return s.exitCode === 0 ? 'Pronta' : 'Encerrada';
+      return s.exitCode === 0 ? tx.app.stateDone : tx.app.stEnded;
     case 'failed':
-      return `Falhou (${s.exitCode})`;
+      return tx.app.stFailedCode(s.exitCode);
   }
 }
 
 function programLabel(s: SessionInfo): string {
   if (s.agent) return AGENT_NAMES[s.agent] ?? s.agent;
-  return s.command || 'Terminal';
+  return s.command || tx.app.terminal;
 }
 
 function pastWhere(p: PastSession): string {
-  const program = p.agent ? AGENT_NAMES[p.agent] ?? p.agent : p.command || 'Terminal';
+  const program = p.agent ? AGENT_NAMES[p.agent] ?? p.agent : p.command || tx.app.terminal;
   return `${program}, ${p.branch ? `⎇ ${p.branch}` : shortPath(p.cwd)}`;
 }
 
@@ -3836,9 +3839,9 @@ function groupSessions(sessions: SessionInfo[], workspaces: Workspace[], keepNon
 
 function ago(now: number, then: number, suffix = true): string {
   const s = Math.max(0, Math.round((now - then) / 1000));
-  if (s < 10) return 'agora';
-  const v = s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`;
-  return suffix ? `há ${v}` : v;
+  if (s < 10) return tx.time.now;
+  const v = s < 60 ? tx.app.agoSeconds(s) : s < 3600 ? tx.time.min(Math.floor(s / 60)) : s < 86400 ? tx.time.h(Math.floor(s / 3600)) : tx.app.agoDays(Math.floor(s / 86400));
+  return suffix ? tx.time.ago(v) : v;
 }
 
 function shortPath(p: string): string {
@@ -3875,28 +3878,28 @@ function IconButton({ icon, label, onClick, on, disabled, badge, className }: {
 function tabInfo(t: Tab, byId: Map<string, SessionInfo>, wsById: Map<string, Workspace>): { label: string; title: string; mark: ReactNode; extra: string } {
   switch (t.kind) {
     case 'overview':
-      return { label: 'Visão geral', title: 'Visão geral', mark: <Icon name="overview" />, extra: '' };
+      return { label: tx.app.overview, title: tx.app.overview, mark: <Icon name="overview" />, extra: '' };
     case 'pulls':
-      return { label: 'Pull requests', title: 'Pull requests', mark: <Icon name="pr" />, extra: '' };
+      return { label: tx.app.pulls, title: tx.app.pulls, mark: <Icon name="pr" />, extra: '' };
     case 'usage':
-      return { label: 'Uso', title: 'Uso', mark: <Icon name="usage" />, extra: '' };
+      return { label: tx.app.usage, title: tx.app.usage, mark: <Icon name="usage" />, extra: '' };
     case 'new':
-      return { label: 'Nova sessão', title: 'Nova sessão', mark: <Icon name="plus" />, extra: '' };
+      return { label: tx.app.newSessionButton, title: tx.app.newSessionButton, mark: <Icon name="plus" />, extra: '' };
     case 'project': {
       const ws = wsById.get(t.project);
-      return { label: ws?.name ?? 'Projeto', title: ws ? `${ws.name} · ${shortPath(ws.root)}` : 'Projeto', mark: <span className="ws-mark" style={{ background: ws?.color ?? 'transparent' }} aria-hidden="true" />, extra: '' };
+      return { label: ws?.name ?? tx.app.project, title: ws ? `${ws.name} · ${shortPath(ws.root)}` : tx.app.project, mark: <span className="ws-mark" style={{ background: ws?.color ?? 'transparent' }} aria-hidden="true" />, extra: '' };
     }
     case 'file': {
       const name = t.path.slice(t.path.lastIndexOf('/') + 1);
-      return { label: name, title: t.path + (t.diff ? ' · alterações' : ''), mark: <Icon name="file" />, extra: '' };
+      return { label: name, title: t.path + (t.diff ? tx.app.changesSuffix : ''), mark: <Icon name="file" />, extra: '' };
     }
     case 'session': {
       // Named after the session it was opened for (the first terminal), not the shell split beside it.
       const ids = leaves(t.layout.root);
       const n = ids.length;
       const s = byId.get(ids[0] ?? '');
-      if (!s) return { label: '…', title: 'Sessão', mark: null, extra: '' };
-      return { label: s.name, title: `${s.name}${s.kind !== 'shell' ? ' · ' + stateLabel(s) : ''} · ${where(s)} · duplo clique renomeia`, mark: <KindMark s={s} />, extra: n > 1 ? `+${n - 1}` : '' };
+      if (!s) return { label: '…', title: tx.app.session, mark: null, extra: '' };
+      return { label: s.name, title: `${s.name}${s.kind !== 'shell' ? ' · ' + stateLabel(s) : ''} · ${where(s)} · ${tx.app.tabTitleRename}`, mark: <KindMark s={s} />, extra: n > 1 ? `+${n - 1}` : '' };
     }
   }
 }
@@ -3938,7 +3941,7 @@ function TabBar({ tabs, byId, wsById, renaming, setRenaming, onPick, onClose, on
   const dragKind = tabs.list.find((t) => t.id === drag)?.kind;
   return (
     <div className="tabbar">
-      <div className="tabs" role="tablist" aria-label="Abas">
+      <div className="tabs" role="tablist" aria-label={tx.app.tabs}>
         {tabs.list.map((t) => {
           const info = tabInfo(t, byId, wsById);
           const on = t.id === tabs.active;
@@ -3998,14 +4001,14 @@ function TabBar({ tabs, byId, wsById, renaming, setRenaming, onPick, onClose, on
                   {info.extra && <span className="tab-extra">{info.extra}</span>}
                 </button>
               )}
-              <button className="tab-x" title={`Fechar aba (${MOD}W)`} aria-label={`Fechar ${info.label}`} onClick={() => onClose(t.id)}>
+              <button className="tab-x" title={tx.app.closeTab(`${MOD}W`)} aria-label={tx.app.closeNamed(info.label)} onClick={() => onClose(t.id)}>
                 <Icon name="close" size={12} />
               </button>
             </div>
           );
         })}
       </div>
-      <IconButton icon="plus" label={`Nova sessão (${MOD}N)`} onClick={onNew} />
+      <IconButton icon="plus" label={tx.app.newSession(`${MOD}N`)} onClick={onNew} />
       <span className="spacer" />
       <div className="tabbar-actions">{actions}</div>
     </div>
@@ -4031,14 +4034,14 @@ function TabRename({ session: s, onDone }: { session: SessionInfo; onDone: () =>
         save();
       }}
     >
-      <label className="sr-only" htmlFor={'tab-name-' + s.id}>Nome da sessão</label>
+      <label className="sr-only" htmlFor={'tab-name-' + s.id}>{tx.app.sessionName}</label>
       <input
         id={'tab-name-' + s.id}
         className="input"
         value={value}
         maxLength={80}
         autoFocus
-        placeholder={s.kind === 'agent' ? 'Vazio: nome da conversa' : 'Vazio: nome da pasta'}
+        placeholder={s.kind === 'agent' ? tx.app.emptyConversationName : tx.app.emptyFolderName}
         onFocus={(e) => e.target.select()}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
@@ -4084,13 +4087,13 @@ function SessionActions({ session, workspace, workspaces, canSplit, onSplit, onR
   return (
     <>
       {session.resumable && <ResumeButton session={session} className="btn small primary" />}
-      <IconButton icon="splitV" label={`Shell novo ao lado (${MOD}D)`} disabled={!canSplit} onClick={() => onSplit('v')} />
-      <IconButton icon="splitH" label={`Shell novo embaixo (${MOD}⇧D)`} disabled={!canSplit} onClick={() => onSplit('h')} />
-      <IconButton icon="code" label="Abrir a pasta no editor de código (escolha qual em Configurações › Mac)" onClick={() => openInEditor(session.id)} />
+      <IconButton icon="splitV" label={tx.app.splitBeside(`${MOD}D`)} disabled={!canSplit} onClick={() => onSplit('v')} />
+      <IconButton icon="splitH" label={tx.app.splitBelow(`${MOD}⇧D`)} disabled={!canSplit} onClick={() => onSplit('h')} />
+      <IconButton icon="code" label={tx.app.openFolderInEditor} onClick={() => openInEditor(session.id)} />
       <div className="menu-wrap" ref={box}>
-        <IconButton icon="more" label="Mais" on={menu} onClick={() => setMenu((m) => !m)} />
+        <IconButton icon="more" label={tx.app.more} on={menu} onClick={() => setMenu((m) => !m)} />
         {menu && (
-          <div className="menu" role="menu" aria-label={`Sessão ${session.name}`}>
+          <div className="menu" role="menu" aria-label={tx.app.sessionNamed(session.name)}>
             <div className="menu-info">
               {session.kind !== 'shell' && <span className={'pill ' + session.state}>{stateLabel(session)}</span>}
               <span className="mono muted" title={session.command}>{programLabel(session)}</span>
@@ -4099,7 +4102,7 @@ function SessionActions({ session, workspace, workspaces, canSplit, onSplit, onR
             </div>
             <div className="menu-info">
               {session.worktree ? (
-                <span className="mono muted" title={`Worktree em ${session.cwd}`}>⎇ {session.worktree.branch}</span>
+                <span className="mono muted" title={tx.app.worktreeAt(session.cwd)}>⎇ {session.worktree.branch}</span>
               ) : (
                 <span className="mono muted" title={session.folder}>{shortPath(session.folder)}</span>
               )}
@@ -4114,16 +4117,16 @@ function SessionActions({ session, workspace, workspaces, canSplit, onSplit, onR
                 onRename();
               }}
             >
-              Renomear <span className="menu-key">duplo clique na aba</span>
+              {tx.app.rename} <span className="menu-key">{tx.app.doubleClickTab}</span>
             </button>
             {workspaces.length > 0 && (
               <div className="menu-item static">
-                Projeto
+                {tx.app.project}
                 <WorkspacePicker session={session} workspace={workspace} workspaces={workspaces} />
               </div>
             )}
             <div className="menu-sep" />
-            <RemoveButton session={session} label={exited ? 'Remover sessão' : 'Encerrar sessão'} className={'menu-item' + (exited ? '' : ' danger')} />
+            <RemoveButton session={session} label={exited ? tx.app.removeSession : tx.app.endSession} className={'menu-item' + (exited ? '' : ' danger')} />
           </div>
         )}
       </div>
@@ -4137,12 +4140,12 @@ function FileActions({ tab, changes, onDiff }: { tab: FileTab; changes: Changes;
   return (
     <>
       {changed && (
-        <div className="seg" role="group" aria-label="Mostrar">
-          <button className={tab.diff ? '' : 'on'} aria-pressed={!tab.diff} onClick={() => onDiff(false)}>Arquivo</button>
-          <button className={tab.diff ? 'on' : ''} aria-pressed={tab.diff} onClick={() => onDiff(true)}>Alterações</button>
+        <div className="seg" role="group" aria-label={tx.app.show}>
+          <button className={tab.diff ? '' : 'on'} aria-pressed={!tab.diff} onClick={() => onDiff(false)}>{tx.app.file}</button>
+          <button className={tab.diff ? 'on' : ''} aria-pressed={tab.diff} onClick={() => onDiff(true)}>{tx.app.changes}</button>
         </div>
       )}
-      {tab.session && <IconButton icon="code" label="Abrir no editor de código" onClick={() => openInEditor(tab.session!, changed && changed.op !== 'deleted' ? tab.path : undefined)} />}
+      {tab.session && <IconButton icon="code" label={tx.app.openInEditor} onClick={() => openInEditor(tab.session!, changed && changed.op !== 'deleted' ? tab.path : undefined)} />}
     </>
   );
 }
@@ -4155,7 +4158,7 @@ function FileTabView({ tab, session, changes }: { tab: FileTab; session: Session
       {tab.diff && changed && session ? (
         <DiffView session={session} file={changed} />
       ) : changed?.op === 'deleted' ? (
-        <p className="muted file-msg">Arquivo removido. Veja em Alterações o que ele tinha.</p>
+        <p className="muted file-msg">{tx.app.deletedSeeChanges}</p>
       ) : (
         <FileView src={src} path={tab.path} />
       )}
@@ -4182,12 +4185,12 @@ function ProjectPanel({ mode, setMode, onHide, session, project, changes, select
   const branch = session?.worktree?.branch ?? (changes.res?.branch && changes.res.branch !== 'HEAD' ? changes.res.branch : null);
   const where = branch ? '⎇ ' + branch : session ? shortPath(session.folder) : project ? shortPath(project.root) : '';
   return (
-    <aside className="project-panel" aria-label="Painel do projeto">
+    <aside className="project-panel" aria-label={tx.app.projectPanel}>
       <div className="panel-head">
-        <IconButton icon="folder" label="Arquivos do projeto" on={m === 'tree'} onClick={() => setMode('tree')} />
-        {session && <IconButton icon="changes" label="O que a sessão mudou" on={m === 'changes'} badge={mine.length || undefined} onClick={() => setMode('changes')} />}
-        {session && <IconButton icon="clock" label="Linha do tempo" on={m === 'timeline'} onClick={() => setMode('timeline')} />}
-        {agent && <IconButton icon="queue" label="Fila: mensagens para mandar quando o agente terminar" on={m === 'queue'} badge={session.queue.length || undefined} onClick={() => setMode('queue')} />}
+        <IconButton icon="folder" label={tx.app.projectFiles} on={m === 'tree'} onClick={() => setMode('tree')} />
+        {session && <IconButton icon="changes" label={tx.app.whatChanged} on={m === 'changes'} badge={mine.length || undefined} onClick={() => setMode('changes')} />}
+        {session && <IconButton icon="clock" label={tx.app.timeline} on={m === 'timeline'} onClick={() => setMode('timeline')} />}
+        {agent && <IconButton icon="queue" label={tx.app.queueTitle} on={m === 'queue'} badge={session.queue.length || undefined} onClick={() => setMode('queue')} />}
         <span className="spacer" />
         {where && (
           <span className="panel-where mono" title={project ? `${project.name} · ${where}` : where}>
@@ -4195,10 +4198,10 @@ function ProjectPanel({ mode, setMode, onHide, session, project, changes, select
             {where}
           </span>
         )}
-        <IconButton icon="panel" label={`Esconder o painel (${MOD}E)`} onClick={onHide} />
+        <IconButton icon="panel" label={tx.app.hidePanel(`${MOD}E`)} onClick={onHide} />
       </div>
       <div className="panel-body">
-        {!src && <p className="muted panel-note">Abra uma sessão ou um projeto para ver os arquivos aqui.</p>}
+        {!src && <p className="muted panel-note">{tx.app.panelEmpty}</p>}
         {src && m === 'tree' && <FileTree src={src} marks={marks} selected={selected} onOpen={(p) => onOpenFile(p, false)} />}
         {session && m === 'changes' && <FilesPanel session={session} changes={changes} selected={selected} onSelect={(f) => onOpenFile(f.path, true)} />}
         {session && m === 'timeline' && <Timeline session={session} />}

@@ -1,8 +1,9 @@
 // Your settings on this page: what the daemon keeps, a copy here so the page starts in your theme
-// without a flash, and the theme applied to the page (and told to the app's window).
+// and language without a flash, and the theme and language applied to the page (and told to the app's window).
 import { useSyncExternalStore } from 'react';
 import { DEFAULT_SETTINGS, type Settings } from '../../shared/src/protocol.ts';
 import { KEY_DEFS, setKeys } from './keys.ts';
+import { lang, resolveLang, setLang } from '../../shared/src/i18n/index.ts';
 
 const CACHE = 'atalaia:settings';
 const subs = new Set<() => void>();
@@ -30,11 +31,15 @@ export function effectiveTheme(s: Settings = current): 'dark' | 'light' {
 }
 
 function applyTheme(): void {
+  // The language first: what follows (the app's menus) and every render after it read the texts.
+  setLang(resolveLang(current.language, navigator.languages));
+  document.documentElement.lang = lang;
   const theme = effectiveTheme();
   document.documentElement.dataset.theme = theme;
   // The app's window follows: its title bar and the color behind the page.
   const app = (window as { webkit?: { messageHandlers?: { atalaia?: { postMessage: (m: unknown) => void } } } }).webkit?.messageHandlers?.atalaia;
   app?.postMessage({ t: 'theme', theme: current.theme });
+  app?.postMessage({ t: 'lang', lang });
   // Its menus show your shortcuts: each one's combo in the app ("" for none).
   app?.postMessage({ t: 'keys', keys: Object.fromEntries(KEY_DEFS.map((d) => [d.id, current.keys[d.id] ?? d.app])) });
   setKeys(current.keys);

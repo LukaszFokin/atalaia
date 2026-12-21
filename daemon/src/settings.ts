@@ -3,6 +3,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { DEFAULT_SETTINGS, MODEL_NAME, PROMPT_TEXT_MAX, PROMPTS_MAX, type SavedPrompt, type Settings } from '../../shared/src/protocol.ts';
 
 const THEMES = ['dark', 'light', 'system'] as const;
+const LANGUAGES = ['system', 'en', 'pt-BR'] as const;
 const COMBO = /^(ctrl\+)?(alt\+)?(shift\+)?(meta\+)?[A-Za-z0-9]{1,20}$/;
 
 const clamp = (v: unknown, min: number, max: number, fallback: number): number =>
@@ -23,6 +24,7 @@ export function cleanSettings(raw: unknown, base: Settings = DEFAULT_SETTINGS): 
   const font = typeof r.fontFamily === 'string' ? r.fontFamily.replace(/[;{}<>\\]/g, '').trim().slice(0, 200) : '';
   return {
     theme: THEMES.includes(r.theme as Settings['theme']) ? (r.theme as Settings['theme']) : base.theme,
+    language: LANGUAGES.includes(r.language as Settings['language']) ? (r.language as Settings['language']) : base.language,
     fontSize: Math.round(clamp(r.fontSize, 9, 28, base.fontSize)),
     fontFamily: font || base.fontFamily,
     lineHeight: Math.round(clamp(r.lineHeight, 1, 2, base.lineHeight) * 100) / 100,

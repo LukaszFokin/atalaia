@@ -11,6 +11,7 @@ import { isAppShortcut } from './keys.ts';
 import { effectiveTheme, getSettings, subscribeSettings } from './prefs.ts';
 import type { ILink, ITheme } from '@xterm/xterm';
 import type { Settings } from '../../shared/src/protocol.ts';
+import { m } from '../../shared/src/i18n/index.ts';
 
 // Dark: a matte palette, softer than xterm's own (pure white, saturated red and green glare on black).
 const DARK: ITheme = {
@@ -270,7 +271,7 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
       if (msg.t === 'exited') exitedRef.current?.(msg.code);
       if (msg.t === 'error') term.write(`\r\n\x1b[31m${msg.message}\x1b[0m\r\n`);
     };
-    ws.onclose = () => term.write('\r\n\x1b[90m[conexão encerrada]\x1b[0m\r\n');
+    ws.onclose = () => term.write(`\r\n\x1b[90m${m.terminal.closed}\x1b[0m\r\n`);
 
     const dataSub = term.onData((data) => send({ t: 'input', data }));
     const onTextareaFocus = () => focusRef.current?.();
@@ -404,14 +405,14 @@ function FindBar({ search, onClose }: { search: SearchAddon; onClose: () => void
     if (dir === 'up') search.findPrevious(q, opts);
     else search.findNext(q, opts);
   };
-  const label = !query ? '' : !result || result.count === 0 ? 'nada' : result.index < 0 ? `${result.count}+` : `${result.index + 1} de ${result.count}`;
+  const label = !query ? '' : !result || result.count === 0 ? m.terminal.nothing : result.index < 0 ? `${result.count}+` : m.terminal.nOfTotal(result.index + 1, result.count);
   return (
     <div className="find-bar" role="search">
       <input
         ref={input}
         value={query}
-        placeholder="Buscar no terminal"
-        aria-label="Buscar no terminal"
+        placeholder={m.terminal.find}
+        aria-label={m.terminal.find}
         spellCheck={false}
         onChange={(e) => {
           setQuery(e.target.value);

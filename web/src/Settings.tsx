@@ -4,17 +4,10 @@ import { api, type NotifyPermission } from './api.ts';
 import { browserTakes, comboFor, comboLabel, comboOf, IN_APP, KEY_DEFS, keyDefsHere, setRecording } from './keys.ts';
 import { useSettings } from './prefs.ts';
 import { PromptsSettings } from './Prompts.tsx';
+import { LANGS, m, num, parseNum } from '../../shared/src/i18n/index.ts';
 
 export type Section = 'look' | 'terminal' | 'notices' | 'mac' | 'plan' | 'prompts' | 'keys';
-const SECTIONS: [Section, string][] = [
-  ['look', 'Aparência'],
-  ['terminal', 'Terminal'],
-  ['notices', 'Avisos'],
-  ['mac', 'Mac'],
-  ['plan', 'Plano'],
-  ['prompts', 'Prompts'],
-  ['keys', 'Atalhos'],
-];
+const SECTIONS: Section[] = ['look', 'terminal', 'notices', 'mac', 'plan', 'prompts', 'keys'];
 
 const FONTS: [string, string][] = [
   ['SF Mono', '"SF Mono", Menlo, Monaco, monospace'],
@@ -58,15 +51,15 @@ export function SettingsDialog({ start = 'look', onClose, permission, askPermiss
     <div className="overlay" onMouseDown={onClose}>
       <div ref={box} tabIndex={-1} className="settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" onMouseDown={(e) => e.stopPropagation()}>
         <div className="settings-head">
-          <h2 id="settings-title">Configurações</h2>
-          <button className="btn quiet small" onClick={onClose} aria-label="Fechar">✕</button>
+          <h2 id="settings-title">{m.settings.title}</h2>
+          <button className="btn quiet small" onClick={onClose} aria-label={m.common.close}>✕</button>
         </div>
         <div className="settings-body">
           <ul className="settings-nav" role="tablist">
-            {SECTIONS.map(([id, label]) => (
+            {SECTIONS.map((id) => (
               <li key={id}>
                 <button role="tab" aria-selected={section === id} className={'nav-item' + (section === id ? ' active' : '')} onClick={() => setSection(id)}>
-                  {label}
+                  {m.settings.sections[id]}
                 </button>
               </li>
             ))}
@@ -102,21 +95,27 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 }
 
 function Look({ s, save }: Props) {
-  const themes: [Settings['theme'], string][] = [
-    ['dark', 'Escuro'],
-    ['light', 'Claro'],
-    ['system', 'Igual ao Mac'],
-  ];
+  const themes: Settings['theme'][] = ['dark', 'light', 'system'];
+  const languages: [Settings['language'], string][] = [['system', m.settings.languageSystem], ...LANGS];
   return (
     <>
-      <Row label="Tema" hint="“Igual ao Mac” troca sozinho quando o Mac muda entre claro e escuro.">
-        <div className="chips" role="radiogroup" aria-label="Tema">
-          {themes.map(([id, label]) => (
+      <Row label={m.settings.theme} hint={m.settings.themeHint}>
+        <div className="chips" role="radiogroup" aria-label={m.settings.theme}>
+          {themes.map((id) => (
             <button key={id} role="radio" aria-checked={s.theme === id} className={'chip' + (s.theme === id ? ' on' : '')} onClick={() => save({ theme: id })}>
-              {label}
+              {m.settings.themes[id]}
             </button>
           ))}
         </div>
+      </Row>
+      <Row label={m.settings.language} hint={m.settings.languageHint}>
+        <select className="input" value={s.language} onChange={(e) => save({ language: e.target.value as Settings['language'] })} aria-label={m.settings.language}>
+          {languages.map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
+        </select>
       </Row>
     </>
   );
@@ -128,7 +127,7 @@ function TerminalPrefs({ s, save }: Props) {
   const [other, setOther] = useState(!preset);
   return (
     <>
-      <Row label="Fonte">
+      <Row label={m.settings.font}>
         <select
           className="input"
           value={other ? '' : s.fontFamily}
@@ -141,12 +140,12 @@ function TerminalPrefs({ s, save }: Props) {
           {FONTS.map(([name, css]) => (
             <option key={name} value={css}>{name}</option>
           ))}
-          <option value="">Outra…</option>
+          <option value="">{m.settings.fontOther}</option>
         </select>
         {other && (
           <input
             className="input"
-            placeholder="Nome da fonte, como está instalada no Mac"
+            placeholder={m.settings.fontPlaceholder}
             value={custom}
             onChange={(e) => setCustom(e.target.value)}
             onBlur={() => custom.trim() && save({ fontFamily: `"${custom.trim().replace(/"/g, '')}", "SF Mono", Menlo, monospace` })}
@@ -154,76 +153,73 @@ function TerminalPrefs({ s, save }: Props) {
           />
         )}
       </Row>
-      <Row label="Tamanho">
+      <Row label={m.settings.size}>
         <div className="stepper">
-          <button className="btn small" aria-label="Diminuir" disabled={s.fontSize <= 9} onClick={() => save({ fontSize: s.fontSize - 1 })}>−</button>
+          <button className="btn small" aria-label={m.settings.smaller} disabled={s.fontSize <= 9} onClick={() => save({ fontSize: s.fontSize - 1 })}>−</button>
           <span className="stepper-value">{s.fontSize} pt</span>
-          <button className="btn small" aria-label="Aumentar" disabled={s.fontSize >= 28} onClick={() => save({ fontSize: s.fontSize + 1 })}>+</button>
+          <button className="btn small" aria-label={m.settings.bigger} disabled={s.fontSize >= 28} onClick={() => save({ fontSize: s.fontSize + 1 })}>+</button>
         </div>
       </Row>
-      <Row label="Espaço entre linhas">
+      <Row label={m.settings.lineHeight}>
         <select className="input narrow" value={String(s.lineHeight)} onChange={(e) => save({ lineHeight: Number(e.target.value) })}>
           {[1, 1.1, 1.2, 1.3, 1.4, 1.5].map((v) => (
-            <option key={v} value={String(v)}>{v.toFixed(1).replace('.', ',')}</option>
+            <option key={v} value={String(v)}>{num(v, { minimumFractionDigits: 1 })}</option>
           ))}
         </select>
       </Row>
-      <Row label="Histórico" hint="Linhas que cada terminal guarda para rolar para cima.">
+      <Row label={m.settings.scrollback} hint={m.settings.scrollbackHint}>
         <select className="input narrow" value={String(s.scrollback)} onChange={(e) => save({ scrollback: Number(e.target.value) })}>
           {[1000, 5000, 10000, 50000].map((v) => (
-            <option key={v} value={String(v)}>{v.toLocaleString('pt-BR')} linhas</option>
+            <option key={v} value={String(v)}>{m.settings.lines(num(v))}</option>
           ))}
         </select>
       </Row>
-      <Row label="Cursor">
+      <Row label={m.settings.cursor}>
         <label className="check plain">
           <input type="checkbox" checked={s.cursorBlink} onChange={(e) => save({ cursorBlink: e.target.checked })} />
-          Piscando
+          {m.settings.blinking}
         </label>
       </Row>
       <div className="term-sample" style={{ fontFamily: s.fontFamily, fontSize: s.fontSize, lineHeight: s.lineHeight }}>
-        <span className="muted">~/projetos/loja</span> <span className="sample-branch">main</span>
+        <span className="muted">{m.settings.sampleFolder}</span> <span className="sample-branch">main</span>
         <br />❯ npm test
         <br />
-        <span className="sample-ok">✓</span> 42 testes passaram em 1,8 s
+        <span className="sample-ok">✓</span> {m.settings.samplePassed}
       </div>
     </>
   );
 }
 
 function Plan({ s, save }: Props) {
-  const [text, setText] = useState(s.quota.usd === null ? '' : String(s.quota.usd).replace('.', ','));
-  useEffect(() => setText(s.quota.usd === null ? '' : String(s.quota.usd).replace('.', ',')), [s.quota.usd]);
+  const shown = (usd: number | null) => (usd === null ? '' : num(usd, { useGrouping: false, maximumFractionDigits: 2 }));
+  const [text, setText] = useState(shown(s.quota.usd));
+  useEffect(() => setText(shown(s.quota.usd)), [s.quota.usd]);
   const commit = () => {
-    const t = text.trim().replace(/\./g, '').replace(',', '.');
-    const usd = t === '' ? null : Number(t);
-    if (usd !== null && !(usd > 0)) return setText(s.quota.usd === null ? '' : String(s.quota.usd).replace('.', ','));
+    const usd = text.trim() === '' ? null : parseNum(text);
+    if (usd !== null && !(usd > 0)) return setText(shown(s.quota.usd));
     if (usd !== s.quota.usd) save({ quota: { ...s.quota, usd } });
   };
   return (
     <>
-      <p className="set-intro muted">
-        Nos planos Pro e Max, o Claude informa sozinho os limites de 5 horas e da semana, e o Atalaia mostra quando cada um renova. No Enterprise com cota em dólares por mês, ele não informa:
-        diga a cota aqui e o Atalaia compara com o custo estimado das conversas deste Mac.
-      </p>
-      <Row label="Cota mensal" hint="Em dólares. Vazio: sem cota.">
+      <p className="set-intro muted">{m.settings.planIntro}</p>
+      <Row label={m.settings.quota} hint={m.settings.quotaHint}>
         <label className="quota-field">
           <span>US$</span>
           <input
             type="text"
             className="input"
             inputMode="decimal"
-            placeholder="sem cota"
+            placeholder={m.settings.quotaNone}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onBlur={commit}
             onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
-            aria-label="Cota mensal em dólares"
+            aria-label={m.settings.quotaLabel}
           />
         </label>
       </Row>
-      <Row label="Renova no dia" hint="Dia do mês em que a cota começa de novo.">
-        <select className="input narrow" value={s.quota.day} onChange={(e) => save({ quota: { ...s.quota, day: Number(e.target.value) } })} aria-label="Dia em que a cota renova">
+      <Row label={m.settings.renewsOn} hint={m.settings.renewsOnHint}>
+        <select className="input narrow" value={s.quota.day} onChange={(e) => save({ quota: { ...s.quota, day: Number(e.target.value) } })} aria-label={m.settings.renewsOnLabel}>
           {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
             <option key={d} value={d}>
               {d}
@@ -231,10 +227,10 @@ function Plan({ s, save }: Props) {
           ))}
         </select>
       </Row>
-      <Row label="Limite de uso" hint={'Quando o Claude para no limite de uso, um minuto depois que ele renova o Atalaia manda "continue" na sessão. Dá para cancelar em cada sessão.'}>
+      <Row label={m.settings.usageLimit} hint={m.settings.usageLimitHint}>
         <label className="check plain">
           <input type="checkbox" checked={s.autoContinue} onChange={(e) => save({ autoContinue: e.target.checked })} />
-          Continuar sozinho quando renovar
+          {m.settings.autoContinue}
         </label>
       </Row>
     </>
@@ -242,35 +238,29 @@ function Plan({ s, save }: Props) {
 }
 
 function Notices({ s, save, permission, askPermission }: Props & { permission: NotifyPermission; askPermission: () => void }) {
-  const kinds: [keyof Settings['notices'], string][] = [
-    ['waiting', 'Quando uma sessão espera você (pergunta ou permissão)'],
-    ['turn', 'Quando um agente termina de responder'],
-    ['done', 'Quando uma sessão termina ou para'],
-    ['failed', 'Quando uma sessão falha'],
-    ['pull', 'Quando um pull request é aprovado, pedem mudanças ou o CI falha'],
-  ];
+  const kinds: (keyof Settings['notices'])[] = ['waiting', 'turn', 'done', 'failed', 'pull'];
   return (
     <>
-      <Row label="Avisar">
+      <Row label={m.settings.notify}>
         <div className="set-list">
-          {kinds.map(([k, label]) => (
+          {kinds.map((k) => (
             <label key={k} className="check plain">
               <input type="checkbox" checked={s.notices[k]} onChange={(e) => save({ notices: { ...s.notices, [k]: e.target.checked } })} />
-              {label}
+              {m.settings.noticeKinds[k]}
             </label>
           ))}
         </div>
       </Row>
-      <Row label="Som" hint="O som do Atalaia, tocado neste Mac.">
+      <Row label={m.settings.sound} hint={m.settings.soundHint}>
         <label className="check plain">
           <input type="checkbox" checked={s.sound} onChange={(e) => save({ sound: e.target.checked })} />
-          Tocar som com os avisos
+          {m.settings.playSound}
         </label>
       </Row>
       {!IN_APP && permission !== 'granted' && permission !== 'unsupported' && (
-        <Row label="Navegador" hint="Sem permissão, os avisos aparecem pelo macOS.">
+        <Row label={m.settings.browser} hint={m.settings.browserHint}>
           <button className="btn" onClick={askPermission} disabled={permission === 'denied'}>
-            {permission === 'denied' ? 'Bloqueado nas configurações do navegador' : 'Permitir avisos neste navegador'}
+            {permission === 'denied' ? m.settings.browserBlocked : m.settings.browserAllow}
           </button>
         </Row>
       )}
@@ -282,10 +272,10 @@ function Mac({ s, save }: Props) {
   return (
     <>
       <EditorRow s={s} save={save} />
-      <Row label="Manter acordado" hint="Enquanto o Atalaia roda, o Mac não dorme por inatividade (caffeinate). A tela ainda apaga.">
+      <Row label={m.settings.keepAwake} hint={m.settings.keepAwakeHint}>
         <label className="check plain">
           <input type="checkbox" checked={s.keepAwake} onChange={(e) => save({ keepAwake: e.target.checked })} />
-          Não deixar o Mac dormir
+          {m.settings.keepAwakeCheck}
         </label>
       </Row>
     </>
@@ -298,20 +288,20 @@ function EditorRow({ s, save }: Props) {
   useEffect(() => {
     api.editors().then(setFound, () => setFound({ editors: [], current: null }));
   }, [s.editor]);
-  const hint = 'O botão Editor, na sessão, abre a pasta dela nele; no diff, o arquivo na linha.';
-  if (!found) return <Row label="Editor de código" hint={hint}><span className="muted">Procurando…</span></Row>;
+  const hint = m.settings.editorHint;
+  if (!found) return <Row label={m.settings.editor} hint={hint}><span className="muted">{m.settings.editorSearching}</span></Row>;
   if (!found.editors.length) {
     return (
-      <Row label="Editor de código" hint={hint}>
-        <span className="muted">Nenhum encontrado em Aplicativos (VS Code, Cursor, Zed, Sublime Text…).</span>
+      <Row label={m.settings.editor} hint={hint}>
+        <span className="muted">{m.settings.editorNone}</span>
       </Row>
     );
   }
   const chosen = found.editors.some((e) => e.app === s.editor) ? s.editor : '';
   return (
-    <Row label="Editor de código" hint={hint}>
+    <Row label={m.settings.editor} hint={hint}>
       <select className="input" value={chosen} onChange={(e) => save({ editor: e.target.value })}>
-        <option value="">Automático ({found.editors[0]!.name})</option>
+        <option value="">{m.settings.editorAuto(found.editors[0]!.name)}</option>
         {found.editors.map((e) => (
           <option key={e.app} value={e.app}>
             {e.name}
@@ -341,16 +331,16 @@ function Keys({ s, save }: Props) {
       }
       const combo = comboOf(e);
       if (!e.metaKey && !e.altKey && !e.ctrlKey) {
-        setNote({ id: def.id, text: 'Use ⌘, ⌥ ou ⌃ junto, senão a tecla deixa de chegar ao terminal.' });
+        setNote({ id: def.id, text: m.settings.keyNeedsModifier });
         return;
       }
       const taken = KEY_DEFS.find((d) => d.id !== def.id && comboFor(d, s.keys) === combo);
       if (taken) {
-        setNote({ id: def.id, text: `${comboLabel(combo)} já é de “${taken.label}”.` });
+        setNote({ id: def.id, text: m.settings.keyTaken(comboLabel(combo), taken.label) });
         return;
       }
       save({ keys: { ...s.keys, [def.id]: combo } });
-      setNote(!IN_APP && browserTakes(combo) ? { id: def.id, text: `No navegador o ${comboLabel(combo)} é do próprio navegador: esse atalho vai funcionar só no app.` } : null);
+      setNote(!IN_APP && browserTakes(combo) ? { id: def.id, text: m.settings.keyBrowserTakes(comboLabel(combo)) } : null);
       setRec(null);
     };
     window.addEventListener('keydown', onKey, true);
@@ -363,8 +353,7 @@ function Keys({ s, save }: Props) {
   return (
     <>
       <p className="set-intro muted">
-        Clique num atalho e aperte a nova combinação. <kbd>Esc</kbd> cancela, <kbd>⌫</kbd> deixa sem atalho.
-        {IN_APP ? ' Os menus do app mostram os seus atalhos.' : ' Aqui no navegador os padrões usam ⌥; no app, ⌘.'}
+        {m.settings.keysIntro} <kbd>Esc</kbd> {m.settings.keysEsc}, <kbd>⌫</kbd> {m.settings.keysDel} {IN_APP ? m.settings.keysInApp : m.settings.keysInBrowser}
       </p>
       <div className="key-list">
         {keyDefsHere().map((d) => {
@@ -373,8 +362,8 @@ function Keys({ s, save }: Props) {
           return (
             <div key={d.id} className="key-row">
               <span className="key-label">{d.label}</span>
-              <button className={'key-button' + (recording === d.id ? ' recording' : '')} onClick={() => setRec(recording === d.id ? null : d.id)} aria-label={`Mudar atalho: ${d.label}`}>
-                {recording === d.id ? 'Aperte o atalho…' : combo ? <kbd>{comboLabel(combo)}</kbd> : <span className="muted">Nenhum</span>}
+              <button className={'key-button' + (recording === d.id ? ' recording' : '')} onClick={() => setRec(recording === d.id ? null : d.id)} aria-label={m.settings.changeKey(d.label)}>
+                {recording === d.id ? m.settings.pressKey : combo ? <kbd>{comboLabel(combo)}</kbd> : <span className="muted">{m.common.none}</span>}
               </button>
               <button
                 className="btn quiet small"
@@ -385,7 +374,7 @@ function Keys({ s, save }: Props) {
                   setNote(null);
                 }}
               >
-                Padrão
+                {m.settings.keyDefault}
               </button>
               {note?.id === d.id && <span className="key-note">{note.text}</span>}
             </div>
@@ -394,7 +383,7 @@ function Keys({ s, save }: Props) {
       </div>
       {changed && (
         <button className="btn quiet" onClick={() => save({ keys: {} })}>
-          Voltar todos ao padrão
+          {m.settings.keysAllDefault}
         </button>
       )}
     </>
