@@ -13,6 +13,134 @@ func debug(_ s: String) {
     if ProcessInfo.processInfo.environment["ATALAIA_DEBUG"] == "1" { FileHandle.standardError.write((s + "\n").data(using: .utf8)!) }
 }
 
+// MARK: - Language
+
+/**
+ * The app speaks the page's language: the page sends it ("lang") with the theme, and it is kept for the
+ * next launch, so the menus are right before the page loads. The texts are written in Portuguese and
+ * looked up here for English; one missing here shows in Portuguese.
+ */
+var appLang: String = UserDefaults.standard.string(forKey: "lang")
+    ?? (Locale.preferredLanguages.first.map { $0.lowercased().hasPrefix("pt") } == true ? "pt-BR" : "en")
+
+func tr(_ pt: String) -> String {
+    appLang == "en" ? (EN[pt] ?? pt) : pt
+}
+
+/** A text with values: the Portuguese format, looked up like tr(), then filled in. */
+func trf(_ pt: String, _ args: CVarArg...) -> String {
+    String(format: tr(pt), arguments: args)
+}
+
+let EN: [String: String] = [
+    // Session states
+    "Terminal": "Terminal",
+    "Trabalhando": "Working",
+    "Sua vez": "Your turn",
+    "Esperando você": "Waiting for you",
+    "Parada": "Idle",
+    "Pronta": "Done",
+    "Encerrada": "Ended",
+    "Falhou (%d)": "Failed (%d)",
+    // The menu bar icon
+    "Atalaia não está rodando": "Atalaia isn’t running",
+    "Nada esperando você": "Nothing waiting for you",
+    "Precisa de você (%d)": "Needs you (%d)",
+    "Rodando (%d)": "Running (%d)",
+    "Terminadas (%d)": "Ended (%d)",
+    "Precisa de você": "Needs you",
+    "Rodando": "Running",
+    "Terminadas": "Ended",
+    "%d sessão(ões) precisam de você": "%d session(s) need you",
+    "Atalaia: nada esperando você": "Atalaia: nothing waiting for you",
+    "\nVersão %@ disponível": "\nVersion %@ available",
+    "Atualizar para a v%@…": "Update to v%@…",
+    "Ver o que mudou e atualizar": "See what changed and update",
+    "Versão nova": "New version",
+    "Abrir o Atalaia": "Open Atalaia",
+    "Sair do Atalaia": "Quit Atalaia",
+    // Starting the daemon
+    "Este app não sabe onde está a pasta do Atalaia. Compile de novo com `npm run app` na pasta do Atalaia.": "This app doesn’t know where Atalaia’s folder is. Build it again with `npm run app` in Atalaia’s folder.",
+    "Não consegui rodar %@: %@": "Couldn’t run %@: %@",
+    "Outro programa está na porta do Atalaia": "Another program is on Atalaia’s port",
+    "Algo responde em 127.0.0.1 na porta do Atalaia, mas não provou ser ele, então o app não mostrou nada nem enviou o token. Veja quem é com": "Something answers on 127.0.0.1 at Atalaia’s port but didn’t prove it is Atalaia, so the app showed nothing and didn’t send the token. See who it is with",
+    "no Terminal.": "in Terminal.",
+    "Iniciando o Atalaia": "Starting Atalaia",
+    "Ligando o serviço que guarda as sessões. Ele passa a subir sozinho quando você entrar no Mac.": "Turning on the service that keeps the sessions. From now on it starts by itself when you log in to the Mac.",
+    "Tentar de novo": "Try again",
+    "Abrir o log": "Open the log",
+    "Voltar": "Back",
+    "Não consegui iniciar o Atalaia": "Couldn’t start Atalaia",
+    "A atualização parou no meio": "The update stopped halfway",
+    "Atualizando para ": "Updating to ",
+    "Suas sessões continuam rodando. O app abre de novo sozinho no fim.": "Your sessions keep running. The app opens again by itself at the end.",
+    "Pronto": "Done",
+    "O que foi feito e o erro, abaixo. Corrija e tente de novo.": "What was done and the error, below. Fix it and try again.",
+    "a versão nova": "the new version",
+    // Folder picker and notifications
+    "Escolher": "Choose",
+    "Escolha a pasta": "Choose the folder",
+    "Abrir sessão": "Open session",
+    "Ver no GitHub": "View on GitHub",
+    "Responder": "Reply",
+    "Enviar": "Send",
+    "Sua resposta": "Your reply",
+    // Main menu
+    "Abrir ao entrar no Mac": "Open at login",
+    "Procurar atualizações…": "Check for updates…",
+    "Sobre o Atalaia": "About Atalaia",
+    "Configurações…": "Settings…",
+    "Ocultar o Atalaia": "Hide Atalaia",
+    "Ocultar outros": "Hide Others",
+    "Sessão": "Session",
+    "Shell novo": "New shell",
+    "Dividir lado a lado": "Split side by side",
+    "Dividir em cima e embaixo": "Split top and bottom",
+    "Nova sessão…": "New session…",
+    "Sessão rápida": "Quick session",
+    "Fechar terminal ou aba…": "Close terminal or tab…",
+    "Fechar janela": "Close window",
+    "Editar": "Edit",
+    "Desfazer": "Undo",
+    "Refazer": "Redo",
+    "Recortar": "Cut",
+    "Copiar": "Copy",
+    "Colar": "Paste",
+    "Selecionar tudo": "Select all",
+    "Buscar no terminal": "Find in terminal",
+    "Limpar terminal": "Clear terminal",
+    "Prompts salvos…": "Saved prompts…",
+    "Ir": "Go",
+    "Avançar": "Forward",
+    "Visão geral": "Overview",
+    "Buscar sessão…": "Find session…",
+    "Sessão %d": "Session %d",
+    "Painel à esquerda": "Pane on the left",
+    "Painel à direita": "Pane on the right",
+    "Painel acima": "Pane above",
+    "Painel abaixo": "Pane below",
+    "Painel anterior": "Previous pane",
+    "Próximo painel": "Next pane",
+    "Aba anterior": "Previous tab",
+    "Próxima aba": "Next tab",
+    "Maximizar painel": "Maximize pane",
+    "Recarregar": "Reload",
+    "Ver": "View",
+    "Mostrar/esconder barra lateral": "Show/hide sidebar",
+    "Mostrar/esconder painel do projeto": "Show/hide project panel",
+    "Atalhos": "Shortcuts",
+    "Aumentar zoom": "Zoom in",
+    "Diminuir zoom": "Zoom out",
+    "Zoom em 100%": "Actual size",
+    "Tela cheia": "Full screen",
+    "Minimizar": "Minimize",
+    "Zoom": "Zoom",
+    "Janela": "Window",
+    "Não consegui mudar isso": "Couldn’t change that",
+    "O comando terminou com erro %d sem dizer por quê.": "The command ended with error %d without saying why.",
+    "Adicione o Atalaia em Ajustes do Sistema › Geral › Itens de Início. (%@)": "Add Atalaia in System Settings › General › Login Items. (%@)",
+]
+
 // MARK: - Daemon
 
 struct Session: Decodable {
@@ -35,13 +163,13 @@ struct Session: Decodable {
     var needsYou: Bool { !isShell && (state == "waiting" || unseen) }
 
     var stateLabel: String {
-        if isShell && status == "running" { return "Terminal" }
+        if isShell && status == "running" { return tr("Terminal") }
         switch state {
-        case "working": return "Trabalhando"
-        case "waiting": return waitReason == "turn" ? "Sua vez" : "Esperando você"
-        case "idle": return "Parada"
-        case "done": return exitCode == 0 ? "Pronta" : "Encerrada"
-        case "failed": return "Falhou (\(exitCode ?? -1))"
+        case "working": return tr("Trabalhando")
+        case "waiting": return waitReason == "turn" ? tr("Sua vez") : tr("Esperando você")
+        case "idle": return tr("Parada")
+        case "done": return exitCode == 0 ? tr("Pronta") : tr("Encerrada")
+        case "failed": return trf("Falhou (%d)", exitCode ?? -1)
         default: return state
         }
     }
@@ -133,22 +261,22 @@ final class Daemon {
 
 /** The menu's rows, also printed by --dump (for testing without clicking). */
 func menuLines(_ sessions: [Session]?) -> [String] {
-    guard let sessions else { return ["Atalaia não está rodando"] }
+    guard let sessions else { return [tr("Atalaia não está rodando")] }
     var lines: [String] = []
     let needs = sessions.filter { $0.needsYou }
     let running = sessions.filter { !$0.needsYou && $0.status == "running" }
     let ended = sessions.filter { !$0.needsYou && $0.status != "running" }
     let row = { (s: Session) in "  \(s.name) — \(s.stateLabel)" + (s.detail.isEmpty ? "" : " | \(s.detail)") }
-    if needs.isEmpty { lines.append("Nada esperando você") } else {
-        lines.append("Precisa de você (\(needs.count))")
+    if needs.isEmpty { lines.append(tr("Nada esperando você")) } else {
+        lines.append(trf("Precisa de você (%d)", needs.count))
         lines += needs.map(row)
     }
     if !running.isEmpty {
-        lines.append("Rodando (\(running.count))")
+        lines.append(trf("Rodando (%d)", running.count))
         lines += running.map(row)
     }
     if !ended.isEmpty {
-        lines.append("Terminadas (\(ended.count))")
+        lines.append(trf("Terminadas (%d)", ended.count))
         lines += ended.map { "  \($0.name) — \($0.stateLabel)" }
     }
     return lines
@@ -172,7 +300,7 @@ enum Service {
 
     static func stream(_ args: [String], script: String, line: @escaping (String) -> Void, done: @escaping (Bool, String) -> Void) {
         guard let repo, let node else {
-            done(false, "Este app não sabe onde está a pasta do Atalaia. Compile de novo com `npm run app` na pasta do Atalaia.")
+            done(false, tr("Este app não sabe onde está a pasta do Atalaia. Compile de novo com `npm run app` na pasta do Atalaia."))
             return
         }
         DispatchQueue.global().async {
@@ -185,7 +313,7 @@ enum Service {
             p.standardOutput = out
             p.standardError = err
             do { try p.run() } catch {
-                let text = "Não consegui rodar \(node): \(error.localizedDescription)"
+                let text = trf("Não consegui rodar %@: %@", node, error.localizedDescription)
                 DispatchQueue.main.async { done(false, text) }
                 return
             }
@@ -216,7 +344,7 @@ enum Service {
             errDone.wait()
             let ok = p.terminationStatus == 0
             let text = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            DispatchQueue.main.async { done(ok, text.isEmpty && !ok ? "O comando terminou com erro \(p.terminationStatus) sem dizer por quê." : text) }
+            DispatchQueue.main.async { done(ok, text.isEmpty && !ok ? trf("O comando terminou com erro %d sem dizer por quê.", Int(p.terminationStatus)) : text) }
         }
     }
 }
@@ -230,18 +358,18 @@ func jsString(_ s: String) -> String {
 // MARK: - Pages the app shows itself
 
 func impostorPage(port: Int) -> String { """
-<!doctype html><html lang="pt-BR"><meta charset="utf-8">
+<!doctype html><html lang="\(appLang)"><meta charset="utf-8">
 <body style="margin:0;height:100vh;display:grid;place-items:center;background:#0f1115;color:#e8eaed;font:14px/1.5 -apple-system,BlinkMacSystemFont,sans-serif">
 <main style="max-width:460px;padding:24px">
-<h1 style="font-size:18px;margin:0 0 8px">Outro programa está na porta do Atalaia</h1>
-<p style="color:#c3c8d0;margin:0">Algo responde em 127.0.0.1 na porta do Atalaia, mas não provou ser ele, então o app não mostrou nada nem enviou o token. Veja quem é com <code>lsof -i :\(port)</code> no Terminal.</p>
+<h1 style="font-size:18px;margin:0 0 8px">\(tr("Outro programa está na porta do Atalaia"))</h1>
+<p style="color:#c3c8d0;margin:0">\(tr("Algo responde em 127.0.0.1 na porta do Atalaia, mas não provou ser ele, então o app não mostrou nada nem enviou o token. Veja quem é com")) <code>lsof -i :\(port)</code> \(tr("no Terminal."))</p>
 </main>
 """ }
 
 
 /** Shown while the app turns the daemon on: the steps as they run, and the error if it fails. */
-let startupPage = """
-<!doctype html><html lang="pt-BR"><meta charset="utf-8">
+func startupPage() -> String { """
+<!doctype html><html lang="\(appLang)"><meta charset="utf-8">
 <style>
 body{margin:0;height:100vh;display:grid;place-items:center;background:#0f1115;color:#e8eaed;font:14px/1.5 -apple-system,BlinkMacSystemFont,sans-serif}
 main{width:min(560px,90vw);padding:24px}
@@ -262,24 +390,24 @@ button.primary{background:#3b74f0;color:#fff}
 </style>
 <body>
 <main>
-<h1><span class="spin"></span><span id="title">Iniciando o Atalaia</span></h1>
-<p class="sub" id="sub">Ligando o serviço que guarda as sessões. Ele passa a subir sozinho quando você entrar no Mac.</p>
+<h1><span class="spin"></span><span id="title">\(tr("Iniciando o Atalaia"))</span></h1>
+<p class="sub" id="sub">\(tr("Ligando o serviço que guarda as sessões. Ele passa a subir sozinho quando você entrar no Mac."))</p>
 <ol id="steps"></ol>
 <pre id="err"></pre>
 <div class="actions">
-<button class="primary" id="retry" onclick="webkit.messageHandlers.atalaia.postMessage({t:retryAction})">Tentar de novo</button>
-<button id="log" onclick="webkit.messageHandlers.atalaia.postMessage({t:'openLog'})">Abrir o log</button>
-<button id="back" hidden onclick="webkit.messageHandlers.atalaia.postMessage({t:'home'})">Voltar</button>
+<button class="primary" id="retry" onclick="webkit.messageHandlers.atalaia.postMessage({t:retryAction})">\(tr("Tentar de novo"))</button>
+<button id="log" onclick="webkit.messageHandlers.atalaia.postMessage({t:'openLog'})">\(tr("Abrir o log"))</button>
+<button id="back" hidden onclick="webkit.messageHandlers.atalaia.postMessage({t:'home'})">\(tr("Voltar"))</button>
 </div>
 </main>
 <script>
 const list = document.getElementById('steps');
-let retryAction = 'start', failTitle = 'Não consegui iniciar o Atalaia';
+let retryAction = 'start', failTitle = \(jsString(tr("Não consegui iniciar o Atalaia")));
 function updating(version) {
   retryAction = 'update';
-  failTitle = 'A atualização parou no meio';
-  document.getElementById('title').textContent = 'Atualizando para ' + version;
-  document.getElementById('sub').textContent = 'Suas sessões continuam rodando. O app abre de novo sozinho no fim.';
+  failTitle = \(jsString(tr("A atualização parou no meio")));
+  document.getElementById('title').textContent = \(jsString(tr("Atualizando para "))) + version;
+  document.getElementById('sub').textContent = \(jsString(tr("Suas sessões continuam rodando. O app abre de novo sozinho no fim.")));
   document.getElementById('log').hidden = true;
   document.getElementById('back').hidden = false;
 }
@@ -291,16 +419,16 @@ function step(text) {
   list.appendChild(li);
   list.scrollTop = list.scrollHeight;
 }
-function done() { mark('done'); document.getElementById('title').textContent = 'Pronto'; }
+function done() { mark('done'); document.getElementById('title').textContent = \(jsString(tr("Pronto"))); }
 function fail(text) {
   mark('bad');
   document.body.classList.add('failed');
   document.getElementById('title').textContent = failTitle;
-  document.getElementById('sub').textContent = 'O que foi feito e o erro, abaixo. Corrija e tente de novo.';
+  document.getElementById('sub').textContent = \(jsString(tr("O que foi feito e o erro, abaixo. Corrija e tente de novo.")));
   document.getElementById('err').textContent = text;
 }
 </script>
-"""
+""" }
 
 // MARK: - App
 
@@ -324,7 +452,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     var startQueue: [String] = []
     /** An update is running: the daemon going away meanwhile is expected, not a reason to start it. */
     var updating = false
-    var updateVersion = "a versão nova"
+    var updateVersion = tr("a versão nova")
     /** Notification.permission as the page sees it: granted, denied or default. */
     var notifyStatus = "unknown"
     /** Notifications shown for the page, by the page's own id, so a click can reach it. */
@@ -520,7 +648,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         startPageReady = false
         startQueue = []
         debug("start daemon")
-        web.loadHTMLString(startupPage, baseURL: nil)
+        web.loadHTMLString(startupPage(), baseURL: nil)
         Service.stream("start", line: { text in
             debug("start: \(text)")
             self.startPage("step(\(jsString(text)))")
@@ -549,7 +677,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         startPageReady = false
         startQueue = []
         debug("update")
-        web.loadHTMLString(startupPage, baseURL: nil)
+        web.loadHTMLString(startupPage(), baseURL: nil)
         if let version { updateVersion = version }
         startPage("updating(\(jsString(updateVersion)))")
         Service.stream(["--from-app"], script: "scripts/update.ts", line: { text in
@@ -694,6 +822,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             askNotifications()
         case "theme":
             if let theme = body["theme"] as? String { applyTheme(theme) }
+        case "lang":
+            guard let lang = body["lang"] as? String, lang != appLang else { return }
+            appLang = lang
+            UserDefaults.standard.set(lang, forKey: "lang")
+            buildMainMenu()
+            renderStatus()
         case "keys":
             guard let keys = body["keys"] as? [String: String], keys != menuKeys else { return }
             menuKeys = keys
@@ -739,8 +873,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        panel.prompt = "Escolher"
-        panel.message = "Escolha a pasta"
+        panel.prompt = tr("Escolher")
+        panel.message = tr("Escolha a pasta")
         let path = (start as NSString).expandingTildeInPath
         var isDir: ObjCBool = false
         if !start.isEmpty, FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
@@ -764,11 +898,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         if link {
             // A pull request: open the session it belongs to, or the pull request itself.
-            actions.append(UNNotificationAction(identifier: "open", title: "Abrir sessão", options: [.foreground]))
-            actions.append(UNNotificationAction(identifier: "link", title: "Ver no GitHub", options: []))
+            actions.append(UNNotificationAction(identifier: "open", title: tr("Abrir sessão"), options: [.foreground]))
+            actions.append(UNNotificationAction(identifier: "link", title: tr("Ver no GitHub"), options: []))
         }
         if reply {
-            actions.append(UNTextInputNotificationAction(identifier: "reply", title: "Responder", options: [], textInputButtonTitle: "Enviar", textInputPlaceholder: "Sua resposta"))
+            actions.append(UNTextInputNotificationAction(identifier: "reply", title: tr("Responder"), options: [], textInputButtonTitle: tr("Enviar"), textInputPlaceholder: tr("Sua resposta")))
         }
         let id = "answer-\(session)-\(UUID().uuidString.prefix(8))"
         answerCategories.append((id, UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: [])))
@@ -855,8 +989,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         button.image = image
         let n = sessions?.filter { $0.needsYou }.count ?? 0
         button.title = n > 0 ? " \(n)" : ""
-        button.toolTip = (offline ? "Atalaia não está rodando" : n > 0 ? "\(n) sessão(ões) precisam de você" : "Atalaia: nada esperando você")
-            + (newVersion.map { "\nVersão \($0) disponível" } ?? "")
+        button.toolTip = (offline ? tr("Atalaia não está rodando") : n > 0 ? trf("%d sessão(ões) precisam de você", n) : tr("Atalaia: nada esperando você"))
+            + (newVersion.map { trf("\nVersão %@ disponível", $0) } ?? "")
         button.appearsDisabled = offline
         NSApp.dockTile.badgeLabel = n > 0 ? String(n) : nil
     }
@@ -865,7 +999,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         guard let sessions else {
-            let a = NSMenuItem(title: "Atalaia não está rodando", action: nil, keyEquivalent: "")
+            let a = NSMenuItem(title: tr("Atalaia não está rodando"), action: nil, keyEquivalent: "")
             a.isEnabled = false
             menu.addItem(a)
             addFooter(menu)
@@ -875,27 +1009,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let running = sessions.filter { !$0.needsYou && $0.status == "running" }
         let ended = sessions.filter { !$0.needsYou && $0.status != "running" }
         if let v = newVersion {
-            let up = NSMenuItem(title: "Atualizar para a v\(v)…", action: #selector(showUpdate), keyEquivalent: "")
+            let up = NSMenuItem(title: trf("Atualizar para a v%@…", v), action: #selector(showUpdate), keyEquivalent: "")
             up.target = self
-            up.subtitle = "Ver o que mudou e atualizar"
-            up.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: "Versão nova")
+            up.subtitle = tr("Ver o que mudou e atualizar")
+            up.image = NSImage(systemSymbolName: "arrow.down.circle.fill", accessibilityDescription: tr("Versão nova"))
             menu.addItem(up)
             menu.addItem(.separator())
         }
         if needs.isEmpty {
-            let none = NSMenuItem(title: "Nada esperando você", action: nil, keyEquivalent: "")
+            let none = NSMenuItem(title: tr("Nada esperando você"), action: nil, keyEquivalent: "")
             none.isEnabled = false
             menu.addItem(none)
         } else {
-            menu.addItem(NSMenuItem.sectionHeader(title: "Precisa de você"))
+            menu.addItem(NSMenuItem.sectionHeader(title: tr("Precisa de você")))
             needs.forEach { menu.addItem(row($0)) }
         }
         if !running.isEmpty {
-            menu.addItem(NSMenuItem.sectionHeader(title: "Rodando"))
+            menu.addItem(NSMenuItem.sectionHeader(title: tr("Rodando")))
             running.forEach { menu.addItem(row($0)) }
         }
         if !ended.isEmpty {
-            menu.addItem(NSMenuItem.sectionHeader(title: "Terminadas"))
+            menu.addItem(NSMenuItem.sectionHeader(title: tr("Terminadas")))
             ended.forEach { menu.addItem(row($0)) }
         }
         addFooter(menu)
@@ -919,11 +1053,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func addFooter(_ menu: NSMenu) {
         menu.addItem(.separator())
-        let open = NSMenuItem(title: "Abrir o Atalaia", action: #selector(openWindow), keyEquivalent: "")
+        let open = NSMenuItem(title: tr("Abrir o Atalaia"), action: #selector(openWindow), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Sair do Atalaia", action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: tr("Sair do Atalaia"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""))
     }
 
     @objc func openWindow() { showWindow() }
@@ -983,8 +1117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func buildMainMenu() {
         let main = NSMenu()
         func sub(_ title: String, _ items: [NSMenuItem]) {
-            let top = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-            let m = NSMenu(title: title)
+            let top = NSMenuItem(title: tr(title), action: nil, keyEquivalent: "")
+            let m = NSMenu(title: tr(title))
             items.forEach { m.addItem($0) }
             top.submenu = m
             main.addItem(top)
@@ -992,22 +1126,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         func act(_ title: String, _ key: String, _ action: String, mods: NSEvent.ModifierFlags = .command, id: String? = nil) -> NSMenuItem {
             // Yours from Configurações, when you changed it.
             let (k, m) = id.flatMap { menuKeys[$0] }.flatMap { keyEquivalent($0) } ?? (key, mods)
-            let it = NSMenuItem(title: title, action: #selector(pageAction(_:)), keyEquivalent: k)
+            let it = NSMenuItem(title: tr(title), action: #selector(pageAction(_:)), keyEquivalent: k)
             it.keyEquivalentModifierMask = m
             it.target = self
             it.representedObject = action
             return it
         }
         func std(_ title: String, _ sel: Selector, _ key: String, mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
-            let it = NSMenuItem(title: title, action: sel, keyEquivalent: key)
+            let it = NSMenuItem(title: tr(title), action: sel, keyEquivalent: key)
             it.keyEquivalentModifierMask = mods
             return it
         }
 
-        let login = NSMenuItem(title: "Abrir ao entrar no Mac", action: #selector(toggleLoginItem(_:)), keyEquivalent: "")
+        let login = NSMenuItem(title: tr("Abrir ao entrar no Mac"), action: #selector(toggleLoginItem(_:)), keyEquivalent: "")
         login.target = self
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        let check = NSMenuItem(title: "Procurar atualizações…", action: #selector(showUpdate), keyEquivalent: "")
+        let check = NSMenuItem(title: tr("Procurar atualizações…"), action: #selector(showUpdate), keyEquivalent: "")
         check.target = self
         sub("Atalaia", [
             std("Sobre o Atalaia", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
@@ -1052,7 +1186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             .separator(),
             act("Visão geral", "0", "{kind:'goto',index:0}", id: "overview"), act("Buscar sessão…", "k", "{kind:'search'}", id: "search"), .separator(),
         ]
-        for i in 1...9 { goItems.append(act("Sessão \(i)", "\(i)", "{kind:'goto',index:\(i)}")) }
+        for i in 1...9 { goItems.append(act(trf("Sessão %d", i), "\(i)", "{kind:'goto',index:\(i)}")) }
         func arrow(_ c: Int) -> String { String(Character(UnicodeScalar(c)!)) }
         goItems += [
             .separator(),
@@ -1069,7 +1203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             act("Maximizar painel", "\r", "{kind:'zoom'}", id: "zoom"),
         ]
         sub("Ir", goItems)
-        let reload = NSMenuItem(title: "Recarregar", action: #selector(reloadPage), keyEquivalent: "r")
+        let reload = NSMenuItem(title: tr("Recarregar"), action: #selector(reloadPage), keyEquivalent: "r")
         reload.target = self
         sub("Ver", [
             act("Mostrar/esconder barra lateral", "\\", "{kind:'sidebar'}", id: "sidebar"),
@@ -1089,7 +1223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         ]
         sub("Janela", windowMenu)
         NSApp.mainMenu = main
-        NSApp.windowsMenu = main.item(withTitle: "Janela")?.submenu
+        NSApp.windowsMenu = main.item(withTitle: tr("Janela"))?.submenu
     }
 
     @objc func pageAction(_ sender: NSMenuItem) {
@@ -1108,8 +1242,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
         } catch {
             let alert = NSAlert()
-            alert.messageText = "Não consegui mudar isso"
-            alert.informativeText = "Adicione o Atalaia em Ajustes do Sistema › Geral › Itens de Início. (\(error.localizedDescription))"
+            alert.messageText = tr("Não consegui mudar isso")
+            alert.informativeText = trf("Adicione o Atalaia em Ajustes do Sistema › Geral › Itens de Início. (%@)", error.localizedDescription)
             alert.runModal()
         }
         sender.state = SMAppService.mainApp.status == .enabled ? .on : .off
