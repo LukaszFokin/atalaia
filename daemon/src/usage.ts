@@ -7,6 +7,7 @@ import { open, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { PlanStatus, UsageReport, UsageRow } from '../../shared/src/protocol.ts';
+import { m } from '../../shared/src/i18n/index.ts';
 
 export interface Reply {
   at: number;
@@ -289,7 +290,7 @@ export function buildReport(
     const s = owner.get(r.conversation);
     if (s) {
       add(bySession, s.id, s.name, tokens, cost);
-      add(byWorkspace, s.workspaceId ?? '', s.workspaceId ? wsName.get(s.workspaceId) ?? 'Projeto' : 'Sem projeto', tokens, cost);
+      add(byWorkspace, s.workspaceId ?? '', s.workspaceId ? wsName.get(s.workspaceId) ?? m.daemon.project : m.daemon.noProject, tokens, cost);
     } else add(outside, r.project, projectLabel(r.project), tokens, cost);
     for (const [k, start] of [['today', midnight.getTime()], ['week', midnight.getTime() - 6 * DAY_MS], ['month', from]] as const) {
       if (r.at >= start) {

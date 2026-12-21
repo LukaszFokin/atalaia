@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { SAFE_GIT } from './changes.ts';
+import { m } from '../../shared/src/i18n/index.ts';
 
 const run = promisify(execFile);
 
@@ -41,7 +42,7 @@ export async function branches(root: string): Promise<{ name: string; remote: bo
 export class CheckedOutError extends Error {
   readonly path: string;
   constructor(branch: string, path: string) {
-    super(`A branch ${branch} já está aberta em ${path}`);
+    super(m.daemon.branchOpen(branch, path));
     this.path = path;
   }
 }
@@ -83,7 +84,7 @@ export async function addWorktree(root: string, dir: string, name: string, branc
     if (branch.startsWith('-')) throw new Error('option');
     await git(root, ['check-ref-format', '--branch', branch]);
   } catch {
-    throw new GitError(`Nome de branch inválido: ${branch}`);
+    throw new GitError(m.daemon.badBranch(branch));
   }
   await mkdir(dir, { recursive: true });
   const base = `${slug(basename(root))}-${slug(name)}`;
@@ -106,7 +107,7 @@ export async function addWorktree(root: string, dir: string, name: string, branc
     const msg = String((err as { stderr?: string }).stderr ?? (err as Error).message).trim().split('\n').at(-1) ?? '';
     const at = /(?:already checked out at|is already used by worktree at) '([^']+)'/.exec(msg)?.[1];
     if (at) throw new CheckedOutError(branch, at);
-    throw new GitError(`Não consegui criar a worktree: ${msg}`);
+    throw new GitError(m.daemon.worktreeFailed(msg));
   }
   return { path, branch };
 }

@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import type { FileChange, FileDiff, FilesResponse } from '../../shared/src/protocol.ts';
+import { m } from '../../shared/src/i18n/index.ts';
 
 const run = promisify(execFile);
 
@@ -257,7 +258,7 @@ export class Changes {
   async located(path: string): Promise<string> {
     const res = await this.list();
     const f = res.files.find((x) => x.path === path && x.op !== 'deleted');
-    if (!f) throw new Error('Esse arquivo não está entre os alterados');
+    if (!f) throw new Error(m.daemon.notChanged);
     return join(this.baseline.root, f.path);
   }
 
@@ -265,11 +266,11 @@ export class Changes {
     // Only files in the list can be shown: no way to read anything else through here.
     const res = await this.list();
     const f = res.files.find((x) => x.path === path);
-    if (!f) throw new Error('Esse arquivo não está entre os alterados');
+    if (!f) throw new Error(m.daemon.notChanged);
     const abs = join(this.baseline.root, f.path);
     if (f.op === 'deleted' && this.baseline.mode === 'folder') return { path, kind: 'deleted', text: '', truncated: false };
     const st = await lstat(abs).catch(() => null);
-    if (st?.isSymbolicLink()) return { path, kind: 'text', text: `link para ${await readlink(abs).catch(() => '?')}`, truncated: false };
+    if (st?.isSymbolicLink()) return { path, kind: 'text', text: m.daemon.linkTo(await readlink(abs).catch(() => '?')), truncated: false };
 
     if (this.baseline.mode === 'folder') {
       const h = await head(abs);
@@ -300,12 +301,12 @@ export class Changes {
    */
   async media(path: string, before = false): Promise<Media> {
     const type = mediaType(path);
-    if (!type) throw new Error('Esse arquivo não é imagem, áudio ou vídeo');
+    if (!type) throw new Error(m.daemon.notMedia);
     const res = await this.list();
     const f = res.files.find((x) => x.path === path);
-    if (!f) throw new Error('Esse arquivo não está entre os alterados');
+    if (!f) throw new Error(m.daemon.notChanged);
     if (before) {
-      if (this.baseline.mode !== 'git' || f.op === 'added') throw new Error('Não há versão anterior desse arquivo');
+      if (this.baseline.mode !== 'git' || f.op === 'added') throw new Error(m.daemon.noEarlierVersion);
       const { stdout } = await run('git', ['-C', this.baseline.root, 'cat-file', 'blob', `${this.baseline.commit ?? 'HEAD'}:${f.oldPath ?? f.path}`], {
         encoding: 'buffer',
         maxBuffer: MAX_BEFORE,

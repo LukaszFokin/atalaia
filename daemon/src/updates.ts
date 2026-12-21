@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ReleaseNote, UpdateInfo } from '../../shared/src/protocol.ts';
+import { m } from '../../shared/src/i18n/index.ts';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 /** Looking costs one `git fetch --tags`: cheap enough to notice a release within minutes. */
@@ -119,7 +120,7 @@ export class Updates extends EventEmitter {
       const notes = latest ? notesSince(await this.git(['show', `v${latest}:CHANGELOG.md`]).catch(() => ''), current) : [];
       this.info = { current, latest, notes, checkedAt: Date.now(), error: null };
     } catch (err) {
-      this.info = { ...this.info, current, checkedAt: Date.now(), error: `Não consegui ver se há versão nova: ${(err as Error).message}` };
+      this.info = { ...this.info, current, checkedAt: Date.now(), error: m.daemon.updateCheckFailed((err as Error).message) };
     }
     if (this.info.latest !== before) this.emit('changed', this.info);
     if (this.info.latest && this.info.latest !== this.seen()) {

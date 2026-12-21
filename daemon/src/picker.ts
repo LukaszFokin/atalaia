@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { stat } from 'node:fs/promises';
+import { m } from '../../shared/src/i18n/index.ts';
 
 /** Picks a folder; null when you cancel. */
 export type FolderPicker = (start: string | null) => Promise<string | null>;
@@ -27,7 +28,7 @@ export const macFolderPicker: FolderPicker = async (start) => {
       if (err) {
         // -128 is "User canceled".
         if (/-128/.test(String(stderr)) || /-128/.test(err.message)) return resolve(null);
-        return reject(new Error('Não consegui abrir o seletor de pastas.'));
+        return reject(new Error(m.daemon.pickerFailed));
       }
       const path = stdout.trim();
       resolve(path.length > 1 ? path.replace(/\/$/, '') : path || null);

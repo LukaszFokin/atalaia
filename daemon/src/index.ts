@@ -11,7 +11,9 @@ import { SessionManager } from './sessions.ts';
 import { Store } from './store.ts';
 import { SettingsStore } from './settings.ts';
 import { Updates } from './updates.ts';
+import { followLanguage } from './language.ts';
 import type { Settings, UpdateInfo } from '../../shared/src/protocol.ts';
+import { m } from '../../shared/src/i18n/index.ts';
 
 const cfg = loadConfig();
 // The hook script calls tmux by full path: Claude may run hooks with a PATH that lacks Homebrew.
@@ -32,6 +34,8 @@ const claudeSettings = installClaudeAdapter(cfg.home, tmuxPath);
 const store = new Store(join(cfg.home, 'torre.db'));
 const sessions = new SessionManager(cfg.tmux, { claudeSettings, limitsFile: join(cfg.home, 'limits.json'), store, worktreesDir: join(cfg.home, 'worktrees'), baselinesDir: join(cfg.home, 'baselines'), gh: process.env.TORRE_GH === 'off' ? null : process.env.TORRE_GH || 'gh' });
 const settings = new SettingsStore(join(cfg.home, 'settings.json'));
+// Before anything can say something: errors, notices and timeline lines come out in your language.
+followLanguage(settings);
 sessions.setQuota(settings.get().quota);
 sessions.setAutoContinue(settings.get().autoContinue);
 settings.on('changed', (s: Settings) => {
@@ -51,7 +55,7 @@ const auth = new Auth(cfg.token, store);
 const updates = new Updates({ seenFile: join(cfg.home, 'update-seen') });
 // Once per new version: a notice like any app's, which opens the notes when clicked.
 updates.on('new', (info: UpdateInfo) =>
-  notifier.notify({ sessionId: '', kind: 'update', title: `Atalaia ${info.latest} disponível`, body: 'Clique para ver o que mudou e atualizar.' }),
+  notifier.notify({ sessionId: '', kind: 'update', title: m.daemon.updateTitle(info.latest ?? ''), body: m.daemon.updateBody }),
 );
 updates.start();
 const server = createGateway(cfg, sessions, notifier, auth, undefined, updates, settings);

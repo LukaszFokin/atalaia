@@ -18,16 +18,16 @@ import { repoInfo } from './git.ts';
 import type { Notifier } from './notify.ts';
 import { macFolderPicker, type FolderPicker } from './picker.ts';
 import { expandHome, UserError, type SessionManager, type Subscriber } from './sessions.ts';
+import { lang, m as tx } from '../../shared/src/i18n/index.ts';
 
 const COOKIE = 'torre_auth';
-const HOW_TO_LOGIN = 'Para entrar, abra o app Atalaia, ou rode <code>npm run open</code> na pasta dele. Isso abre um link de login que vale uma vez.';
 
 /** A small page in Torre's look, for the browser that is not logged in. */
 function loginPage(title: string): string {
-  return `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Atalaia</title>
+  return `<!doctype html><html lang="${lang}"><meta charset="utf-8"><title>Atalaia</title>
 <body style="margin:0;height:100vh;display:grid;place-items:center;background:#0f1115;color:#e8eaed;font:14px/1.5 -apple-system,BlinkMacSystemFont,'Helvetica Neue',sans-serif">
 <main style="max-width:440px;padding:24px"><h1 style="font-size:18px;margin:0 0 8px">${title}</h1>
-<p style="color:#c3c8d0;margin:0">${HOW_TO_LOGIN.replace('<code>', '<code style="font-family:SF Mono,Menlo,monospace;background:#1d2129;padding:1px 5px;border-radius:4px">')}</p></main>`;
+<p style="color:#c3c8d0;margin:0">${tx.daemon.howToLogin.replace('<code>', '<code style="font-family:SF Mono,Menlo,monospace;background:#1d2129;padding:1px 5px;border-radius:4px">')}</p></main>`;
 }
 const MAX_BODY = 64 * 1024;
 const TYPES: Record<string, string> = {
@@ -80,17 +80,17 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       if (err instanceof BrowseError) return sendJson(res, err.status, { error: err.message });
       if (err instanceof UserError) return sendJson(res, 400, { error: err.message });
       console.error('[atalaia] request failed:', err);
-      sendJson(res, 500, { error: 'Erro interno' });
+      sendJson(res, 500, { error: tx.daemon.internalError });
     });
   });
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     setSecurityHeaders(res, cfg.port);
-    if (!hostOk(req)) return sendText(res, 403, 'Host não permitido.');
+    if (!hostOk(req)) return sendText(res, 403, tx.daemon.hostNotAllowed);
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${cfg.port}`);
 
     if (url.pathname === '/auth') {
-      if (!auth.useCode(url.searchParams.get('code'))) return sendHtml(res, 401, loginPage('Este link de login venceu ou já foi usado'));
+      if (!auth.useCode(url.searchParams.get('code'))) return sendHtml(res, 401, loginPage(tx.daemon.linkExpired));
       const login = auth.newLogin();
       res.setHeader('Set-Cookie', `${COOKIE}=${login}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(LOGIN_TTL_MS / 1000)}`);
       const session = url.searchParams.get('s');
@@ -101,18 +101,18 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     // The handshake's first half needs no login: it only proves who is listening on this port.
     if (url.pathname === '/api/hello' && req.method === 'GET') {
       const c = url.searchParams.get('c') ?? '';
-      if (!/^[A-Za-z0-9_-]{16,64}$/.test(c)) return sendJson(res, 400, { error: 'Nonce inválido' });
+      if (!/^[A-Za-z0-9_-]{16,64}$/.test(c)) return sendJson(res, 400, { error: tx.daemon.badNonce });
       return sendJson(res, 200, auth.hello(c));
     }
 
     if (!authed(req)) {
-      if (url.pathname.startsWith('/api/')) return sendJson(res, 401, { error: 'Não autenticado' });
-      return sendHtml(res, 401, loginPage('Você não está logado neste navegador'));
+      if (url.pathname.startsWith('/api/')) return sendJson(res, 401, { error: tx.daemon.notAuthenticated });
+      return sendHtml(res, 401, loginPage(tx.daemon.notLoggedIn));
     }
 
     // Browsers cannot send an Authorization header to another site without its consent (CORS),
     // so the Origin check is for cookie requests.
-    if (req.method !== 'GET' && req.method !== 'HEAD' && !local(req) && !originOk(req)) return sendJson(res, 403, { error: 'Origem não permitida' });
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !local(req) && !originOk(req)) return sendJson(res, 403, { error: tx.daemon.originNotAllowed });
 
     if (url.pathname === '/api/login-link' && req.method === 'POST') {
       // Optionally straight to one session (the menu bar app's list).
@@ -170,7 +170,7 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     if (br && br[3] === 'file' && req.method === 'PUT') {
       const root = await sessions.treeRoot(br[1] === 'sessions' ? { session: br[2]! } : { workspace: br[2]! });
       const body = (await readJson(req, MAX_SAVE * 2 + 4096)) as Partial<SaveFileRequest>;
-      if (typeof body.path !== 'string' || typeof body.text !== 'string' || typeof body.version !== 'string') throw new UserError('Faltam path, text e version');
+      if (typeof body.path !== 'string' || typeof body.text !== 'string' || typeof body.version !== 'string') throw new UserError(tx.daemon.missingFileFields);
       return sendJson(res, 200, await writeText(root, body.path, body.text, body.version));
     }
     const ct = /^\/api\/sessions\/([a-z0-9]+)\/continue$/.exec(url.pathname);
@@ -184,10 +184,10 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       const path = typeof body.path === 'string' && body.path ? body.path : null;
       const line = typeof body.line === 'number' && Number.isInteger(body.line) && body.line > 0 ? body.line : null;
       const editor = chooseEditor(findEditors(), settings?.get().editor ?? '');
-      if (!editor) return sendJson(res, 404, { error: 'Nenhum editor de código encontrado em Aplicativos (VS Code, Cursor, Zed, Sublime Text…).' });
+      if (!editor) return sendJson(res, 404, { error: tx.daemon.noEditor });
       const target = await sessions.editorTarget(ed[1]!, path);
       const opened = await openInEditor(editor, editorArgs(editor, target.folder, target.file, line)).catch((err: Error) => {
-        throw new UserError(`Não consegui abrir o ${editor.name}: ${err.message}`);
+        throw new UserError(tx.daemon.editorFailed(editor.name, err.message));
       });
       return sendJson(res, 200, { opened });
     }
@@ -218,14 +218,14 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       return sendJson(res, 200, settings?.get() ?? DEFAULT_SETTINGS);
     }
     if (url.pathname === '/api/settings' && req.method === 'PATCH') {
-      if (!settings) return sendJson(res, 404, { error: 'Não encontrado' });
+      if (!settings) return sendJson(res, 404, { error: tx.daemon.notFound });
       return sendJson(res, 200, settings.update(await readJson(req)));
     }
     if (url.pathname === '/api/update' && req.method === 'GET') {
       return sendJson(res, 200, updates?.get() ?? { current: '', latest: null, notes: [], checkedAt: null, error: null });
     }
     if (url.pathname === '/api/update/check' && req.method === 'POST') {
-      if (!updates) return sendJson(res, 404, { error: 'Não encontrado' });
+      if (!updates) return sendJson(res, 404, { error: tx.daemon.notFound });
       return sendJson(res, 200, await updates.check());
     }
     if (url.pathname === '/api/workspaces' && req.method === 'GET') {
@@ -264,9 +264,9 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
     }
     if (url.pathname === '/api/open' && req.method === 'POST') {
       const path = ((await readJson(req)) as { path?: unknown }).path;
-      if (typeof path !== 'string' || !path.startsWith('/')) return sendJson(res, 400, { error: 'Caminho inválido.' });
+      if (typeof path !== 'string' || !path.startsWith('/')) return sendJson(res, 400, { error: tx.daemon.badPath });
       const args = await openPath(path);
-      if (!args) return sendJson(res, 404, { error: 'Esse arquivo não existe mais.' });
+      if (!args) return sendJson(res, 404, { error: tx.daemon.fileGone });
       return sendJson(res, 200, { opened: args });
     }
     const q = /^\/api\/sessions\/([a-z0-9]+)\/queue(?:\/(\d+))?$/.exec(url.pathname);
@@ -291,9 +291,9 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       const info: FolderInfo = { exists: !!st?.isDirectory(), repo: st?.isDirectory() ? await repoInfo(path) : null };
       return sendJson(res, 200, info);
     }
-    if (url.pathname.startsWith('/api/')) return sendJson(res, 404, { error: 'Não encontrado' });
+    if (url.pathname.startsWith('/api/')) return sendJson(res, 404, { error: tx.daemon.notFound });
 
-    if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, 'Método não permitido.');
+    if (req.method !== 'GET' && req.method !== 'HEAD') return sendText(res, 405, tx.daemon.methodNotAllowed);
     await serveStatic(cfg.webDist, url.pathname, res);
   }
 
@@ -388,7 +388,7 @@ export function createGateway(cfg: Config, sessions: SessionManager, notifier: N
       if (subscribed) return;
       subscribed = true;
       sessions.subscribe(id, sub, cols, rows).catch((err) => {
-        sub.sendMessage({ t: 'error', message: err instanceof UserError ? err.message : 'Falha ao abrir a sessão' });
+        sub.sendMessage({ t: 'error', message: err instanceof UserError ? err.message : tx.daemon.openSessionFailed });
         if (!(err instanceof UserError)) console.error('[atalaia] subscribe failed:', err);
       });
     };
@@ -493,30 +493,30 @@ function sendText(res: ServerResponse, status: number, body: string): void {
 }
 
 async function readJson(req: IncomingMessage, max = MAX_BODY): Promise<unknown> {
-  if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) throw new UserError('Envie JSON');
+  if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) throw new UserError(tx.daemon.sendJson);
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > max) throw new UserError('Corpo grande demais');
+    if (size > max) throw new UserError(tx.daemon.bodyTooLarge);
     chunks.push(chunk as Buffer);
   }
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
-    throw new UserError('JSON inválido');
+    throw new UserError(tx.daemon.badJson);
   }
 }
 
 async function serveStatic(root: string, pathname: string, res: ServerResponse): Promise<void> {
   const rel = normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, '');
   let file = join(root, rel);
-  if (file !== root && !file.startsWith(root + sep)) return sendText(res, 403, 'Caminho não permitido.');
+  if (file !== root && !file.startsWith(root + sep)) return sendText(res, 403, tx.daemon.pathNotAllowed);
   let st = await stat(file).catch(() => null);
   if (!st?.isFile()) {
     file = join(root, 'index.html');
     st = await stat(file).catch(() => null);
-    if (!st?.isFile()) return sendText(res, 503, 'Interface não compilada. Rode: npm run build');
+    if (!st?.isFile()) return sendText(res, 503, tx.daemon.notBuilt);
   }
   res.writeHead(200, {
     'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',

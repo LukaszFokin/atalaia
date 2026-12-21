@@ -5,6 +5,7 @@
 
 import { execFile } from 'node:child_process';
 import type { Conversation, SessionState } from '../../shared/src/protocol.ts';
+import { m } from '../../shared/src/i18n/index.ts';
 
 export interface ClaudeAgent {
   pid: number | null;
@@ -109,7 +110,7 @@ export function assign(
     if (a.kind === 'background') {
       const home = claudeSessions.find((s) => s.folder === a.cwd);
       if (home) {
-        out.get(home.id)!.conversations.push({ id: a.sessionId, name: a.name || 'Conversa sem título', state: conversationState(a) });
+        out.get(home.id)!.conversations.push({ id: a.sessionId, name: a.name || m.daemon.untitled, state: conversationState(a) });
         out.get(home.id)!.running.push({ id: a.sessionId, since: a.startedAt });
       }
       continue;

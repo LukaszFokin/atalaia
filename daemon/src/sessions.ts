@@ -20,6 +20,7 @@ import { Activity, findPrompt, lastMeaningfulLine, type ActivityEvent, type Acti
 import { ControlClient } from './tmux/control.ts';
 import { quoteArg, toHexKeys } from './tmux/escape.ts';
 import { isNoServer, tmux, type TmuxOptions } from './tmux/server.ts';
+import { catalog, lang, LANGS, m } from '../../shared/src/i18n/index.ts';
 
 /** One browser terminal watching a session. */
 export interface Subscriber {
@@ -27,9 +28,6 @@ export interface Subscriber {
   sendMessage(msg: TermServerMessage): void;
 }
 
-/** Timeline notes for the "continue" after a usage limit; CONTINUE_OFF is also how a refusal is remembered. */
-const CONTINUE_OFF = 'Não vai continuar sozinho depois do limite';
-const CONTINUE_ON = 'Vai continuar quando o limite renovar';
 /** A limit that renewed longer ago than this when Atalaia first saw it gets no "continue" on its own. */
 const CONTINUE_LATE = 3600_000;
 
@@ -344,11 +342,11 @@ export class SessionManager extends EventEmitter {
   }
 
   async addWorkspace(name: string, root: string): Promise<Workspace> {
-    if (!this.store) throw new UserError('Projetos precisam do banco');
+    if (!this.store) throw new UserError(m.daemon.projectsNeedDb);
     const clean = String(name ?? '').trim().slice(0, 60);
-    if (!clean) throw new UserError('Dê um nome ao projeto');
+    if (!clean) throw new UserError(m.daemon.nameTheProject);
     const given = expandHome(String(root ?? '').trim() || '~');
-    if (!(await stat(given).catch(() => null))?.isDirectory()) throw new UserError(`Pasta não encontrada: ${given}`);
+    if (!(await stat(given).catch(() => null))?.isDirectory()) throw new UserError(m.daemon.folderNotFound(given));
     const dir = await realpath(given);
     const used = this.store.workspaces().map((w) => w.color);
     const color = COLORS.find((c) => !used.includes(c)) ?? COLORS[used.length % COLORS.length]!;
@@ -360,14 +358,14 @@ export class SessionManager extends EventEmitter {
 
   updateWorkspace(id: string, req: UpdateWorkspaceRequest): Workspace {
     const w = this.workspaces().find((x) => x.id === id);
-    if (!w || !this.store) throw new UserError('Projeto não existe');
+    if (!w || !this.store) throw new UserError(m.daemon.noSuchProject);
     if (req.name !== undefined) {
       const name = String(req.name).replace(/\s+/g, ' ').trim().slice(0, 60);
-      if (!name) throw new UserError('Dê um nome ao projeto');
+      if (!name) throw new UserError(m.daemon.nameTheProject);
       w.name = name;
     }
     if (req.color !== undefined) {
-      if (!/^#[0-9a-f]{6}$/i.test(String(req.color))) throw new UserError('Cor inválida');
+      if (!/^#[0-9a-f]{6}$/i.test(String(req.color))) throw new UserError(m.daemon.badColor);
       w.color = String(req.color).toLowerCase();
     }
     this.store.updateWorkspace(w);
@@ -483,20 +481,20 @@ export class SessionManager extends EventEmitter {
   async treeRoot(of: { session: string } | { workspace: string }): Promise<string> {
     if ('session' in of) return (await this.changesOf(of.session)).baseline.root;
     const w = this.workspaces().find((x) => x.id === of.workspace);
-    if (!w) throw new UserError('Projeto não existe');
+    if (!w) throw new UserError(m.daemon.noSuchProject);
     return w.root;
   }
 
   /** The folder a session's terminal is in now (where its relative paths start). */
   folderOf(id: string): string {
     const live = this.sessions.get(id);
-    if (!live) throw new UserError('Sessão não existe');
+    if (!live) throw new UserError(m.daemon.noSuchSession);
     return live.info.folder;
   }
 
   private async changesOf(id: string): Promise<Changes> {
     const live = this.sessions.get(id);
-    if (!live) throw new UserError('Sessão não existe');
+    if (!live) throw new UserError(m.daemon.noSuchSession);
     if (!live.changes) {
       const b = this.store?.baseline<Baseline>(id) ?? (await fallbackBaseline(live.info.cwd, live.info.createdAt));
       live.changes ??= new Changes(b);
@@ -515,10 +513,10 @@ export class SessionManager extends EventEmitter {
    * the others, and sessions created later (which go to the end), keep where they are.
    */
   reorder(ids: unknown): void {
-    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string')) throw new UserError('Ordem inválida');
-    if (new Set(ids).size !== ids.length) throw new UserError('Ordem inválida');
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string')) throw new UserError(m.daemon.badOrder);
+    if (new Set(ids).size !== ids.length) throw new UserError(m.daemon.badOrder);
     const lives = ids.map((id) => this.sessions.get(id));
-    if (lives.some((l) => !l)) throw new UserError('Sessão não existe');
+    if (lives.some((l) => !l)) throw new UserError(m.daemon.noSuchSession);
     const slots = lives.map((l) => l!.position).sort((a, b) => a - b);
     // Equal slots (never moved, created the same millisecond) would not keep the order: spread them.
     for (let i = 1; i < slots.length; i++) if (slots[i]! <= slots[i - 1]!) slots[i] = slots[i - 1]! + 0.001;
@@ -578,7 +576,7 @@ export class SessionManager extends EventEmitter {
       live.position = typeof r.position === 'number' ? r.position : r.createdAt;
       positions.push({ id: r.id, position: live.position });
       if (resumeId) this.setResumeId(live, resumeId);
-      this.store.addEvent(r.id, createdAt, 'message', resumeId ? 'Reaberta depois de um reinício, na mesma conversa do Claude' : 'Reaberta depois de um reinício');
+      this.store.addEvent(r.id, createdAt, 'message', resumeId ? m.daemon.reopenedResume : m.daemon.reopened);
     }
     if (positions.length) this.store.setPositions(positions);
   }
@@ -592,10 +590,10 @@ export class SessionManager extends EventEmitter {
     restore: { resumeId: string | null; worktree: { path: string; root: string; branch: string } | null } | null = null,
   ): Promise<SessionInfo> {
     const beside = req.beside ? this.sessions.get(req.beside) : undefined;
-    if (req.beside && !beside) throw new UserError('Sessão não existe');
+    if (req.beside && !beside) throw new UserError(m.daemon.noSuchSession);
     let cwd = expandHome((beside ? await this.currentFolder(beside) : req.cwd ?? '').trim() || '~');
     const st = await stat(cwd).catch(() => null);
-    if (!st?.isDirectory()) throw new UserError(`Pasta não encontrada: ${cwd}`);
+    if (!st?.isDirectory()) throw new UserError(m.daemon.folderNotFound(cwd));
     cwd = await realpath(cwd); // git reports real paths (/private/var, not /var)
     const command = withModel((req.command ?? '').trim(), req.model);
     const id = 's' + randomBytes(4).toString('hex');
@@ -607,8 +605,8 @@ export class SessionManager extends EventEmitter {
     if (restore?.worktree) Object.assign(meta, { worktree: restore.worktree.path, worktreeRoot: restore.worktree.root, branch: restore.worktree.branch });
     else if (req.worktree) {
       const repo = await repoInfo(cwd);
-      if (!repo) throw new UserError('Essa pasta não é um repositório git; não dá pra isolar em worktree.');
-      if (!this.worktreesDir) throw new UserError('Worktrees não configuradas');
+      if (!repo) throw new UserError(m.daemon.notARepo);
+      if (!this.worktreesDir) throw new UserError(m.daemon.noWorktrees);
       const branch = (req.worktree.branch ?? '').trim() || `torre/${slug(name)}-${id.slice(1, 5)}`;
       try {
         const pull = Number.isInteger(req.worktree.pull) && req.worktree.pull! > 0 ? req.worktree.pull : undefined;
@@ -650,8 +648,8 @@ export class SessionManager extends EventEmitter {
     }
     this.store?.saveSession({ id, name, cwd, command, createdAt, ...meta, unseen: false, autoName });
     this.store?.addEvent(id, createdAt, 'created', meta.worktree ? `${command || 'shell'} (worktree ${meta.branch})` : command || 'shell');
-    if (resumeId) this.store?.addEvent(id, createdAt, 'message', 'Conversa do Claude retomada');
-    if (message && full !== base) this.store?.addEvent(id, createdAt, 'message', 'Primeira mensagem enviada');
+    if (resumeId) this.store?.addEvent(id, createdAt, 'message', m.daemon.resumed);
+    if (message && full !== base) this.store?.addEvent(id, createdAt, 'message', m.daemon.firstMessageSent);
     await this.refreshPane(live);
     this.emit('changed');
     if (meta.worktree) this.emit('workspaces'); // recent folders
@@ -664,7 +662,7 @@ export class SessionManager extends EventEmitter {
    */
   async kill(id: string, opts: { removeWorktree?: boolean } = {}): Promise<{ worktreeKept: string | null }> {
     const live = this.sessions.get(id);
-    if (!live) throw new UserError('Sessão não existe');
+    if (!live) throw new UserError(m.daemon.noSuchSession);
     live.client?.close();
     this.sessions.delete(id);
     await tmux(this.tmuxOpts, ['kill-session', '-t', '=' + id]).catch(() => {});
@@ -683,7 +681,7 @@ export class SessionManager extends EventEmitter {
     let worktreeKept: string | null = null;
     if (opts.removeWorktree && live.meta.worktree && live.meta.worktreeRoot) {
       await removeWorktree(live.meta.worktreeRoot, live.meta.worktree).catch((err: Error) => {
-        worktreeKept = `A pasta da worktree ficou em ${tildePath(live.meta.worktree!)}: ${err.message}.`;
+        worktreeKept = m.daemon.worktreeKept(tildePath(live.meta.worktree!), err.message);
       });
     }
     return { worktreeKept };
@@ -692,11 +690,11 @@ export class SessionManager extends EventEmitter {
   /** Rename a session (it stops following its folder) or move it to another workspace. */
   async update(id: string, req: UpdateSessionRequest): Promise<SessionInfo> {
     const live = this.sessions.get(id);
-    if (!live) throw new UserError('Sessão não existe');
+    if (!live) throw new UserError(m.daemon.noSuchSession);
     const opts: string[] = [];
     if (req.name !== undefined) {
       const name = String(req.name).replace(/\s+/g, ' ').trim();
-      if (name.length > 80) throw new UserError('Nome longo demais (até 80 letras).');
+      if (name.length > 80) throw new UserError(m.daemon.nameTooLong);
       if (name) {
         live.info.name = name;
         live.autoName = false;
@@ -710,7 +708,7 @@ export class SessionManager extends EventEmitter {
     }
     if (req.workspaceId !== undefined) {
       const ws = req.workspaceId;
-      if (ws !== null && !this.workspaces().some((w) => w.id === ws)) throw new UserError('Projeto não existe');
+      if (ws !== null && !this.workspaces().some((w) => w.id === ws)) throw new UserError(m.daemon.noSuchProject);
       live.meta.workspaceId = ws;
     }
     for (let i = 0; i < opts.length; i += 2) {
@@ -741,13 +739,13 @@ export class SessionManager extends EventEmitter {
   /** Attach a browser terminal: resize to its size, send a snapshot of the screen, then stream. */
   async subscribe(id: string, sub: Subscriber, cols: number, rows: number): Promise<void> {
     const live = this.sessions.get(id);
-    if (!live) throw new UserError('Sessão não existe');
+    if (!live) throw new UserError(m.daemon.noSuchSession);
     live.subs.set(sub, { ready: false, visible: true });
     const client = this.ensureClient(live);
     await this.resize(id, cols, rows);
     if (!live.paneId) await this.refreshPane(live);
     const pane = live.paneId;
-    if (!pane) throw new UserError('Sessão sem terminal');
+    if (!pane) throw new UserError(m.daemon.noTerminal);
     const [state] = await client.command(`display-message -p -t ${pane} ${quoteArg('#{alternate_on} #{cursor_x} #{cursor_y}')}`);
     const [alt, cx, cy] = (state ?? '0 0 0').split(' ').map(Number);
     // With a full-screen app open (alternate screen), tmux's -a capture is the saved *normal*
@@ -869,11 +867,11 @@ export class SessionManager extends EventEmitter {
     await this.capture(live);
     const name = live.info.name;
     const title =
-      kind === 'waiting' ? `${name} está esperando você`
-      : kind === 'turn' ? `${name} terminou de responder`
-      : kind === 'stopped' ? `${name} parou`
-      : kind === 'done' ? `${name} terminou`
-      : `${name} falhou${live.info.exitCode !== null ? ` (código ${live.info.exitCode})` : ''}`;
+      kind === 'waiting' ? m.daemon.waitingYou(name)
+      : kind === 'turn' ? m.daemon.finishedReplying(name)
+      : kind === 'stopped' ? m.daemon.stopped(name)
+      : kind === 'done' ? m.daemon.ended(name)
+      : `${m.daemon.failed(name)}${live.info.exitCode !== null ? ` (${m.daemon.code(live.info.exitCode)})` : ''}`;
     this.emit('changed');
     // Answerable from the notice: the options on screen now, or a typed reply to an agent that waits.
     const options = kind === 'waiting' && live.info.status === 'running' ? live.prompt?.options.map((o) => o.label) ?? [] : [];
@@ -910,7 +908,7 @@ export class SessionManager extends EventEmitter {
     if (v.state === 'working') this.store.addEvent(v.id, at, 'working');
     else if (v.state === 'waiting' && v.waitReason === 'turn') this.store.addEvent(v.id, at, 'turn');
     else if (v.state === 'waiting') this.store.addEvent(v.id, at, 'waiting', v.prompt?.question ?? v.notice);
-    else if (v.state === 'done' || v.state === 'failed') this.store.addEvent(v.id, at, 'exited', v.exitCode === null ? null : `código ${v.exitCode}`);
+    else if (v.state === 'done' || v.state === 'failed') this.store.addEvent(v.id, at, 'exited', v.exitCode === null ? null : m.daemon.code(v.exitCode));
   }
 
   /** Applies the latest agent hook, once. Returns true when the state changed. */
@@ -951,12 +949,12 @@ export class SessionManager extends EventEmitter {
   /** Add a message for the agent; it goes now if the agent is not busy, else when it finishes. */
   async enqueue(id: string, raw: string): Promise<void> {
     const live = this.sessions.get(id);
-    if (!live) throw new UserError('Sessão não existe');
-    if (!live.agent && !live.hookClaude) throw new UserError('A fila é para sessões com um agente (Claude, Codex).');
+    if (!live) throw new UserError(m.daemon.noSuchSession);
+    if (!live.agent && !live.hookClaude) throw new UserError(m.daemon.queueOnlyAgents);
     const text = String(raw ?? '').replace(/\r\n?/g, '\n').trim();
-    if (!text) throw new UserError('Mensagem vazia');
-    if (text.length > 8000) throw new UserError('Mensagem longa demais');
-    if (live.queue.length >= 50) throw new UserError('A fila já tem 50 mensagens');
+    if (!text) throw new UserError(m.daemon.emptyMessage);
+    if (text.length > 8000) throw new UserError(m.daemon.messageTooLong);
+    if (live.queue.length >= 50) throw new UserError(m.daemon.queueFull);
     const at = Date.now();
     if (this.store) {
       this.store.addQueued(id, text, at);
@@ -972,7 +970,7 @@ export class SessionManager extends EventEmitter {
 
   dequeue(id: string, messageId: number): void {
     const live = this.sessions.get(id);
-    if (!live) throw new UserError('Sessão não existe');
+    if (!live) throw new UserError(m.daemon.noSuchSession);
     this.store?.removeQueued(id, messageId);
     live.queue = live.queue.filter((m) => m.id !== messageId);
     this.emit('changed');
@@ -985,7 +983,7 @@ export class SessionManager extends EventEmitter {
     this.store?.removeQueued(live.info.id, next.id);
     live.queue = live.queue.slice(1);
     live.queueSentAt = Date.now();
-    this.store?.addEvent(live.info.id, Date.now(), 'message', `Enviada da fila: ${next.text}`);
+    this.store?.addEvent(live.info.id, Date.now(), 'message', m.daemon.sentFromQueue(next.text));
     this.emit('changed');
     await this.typeMessage(live, next.text);
   }
@@ -1001,14 +999,14 @@ export class SessionManager extends EventEmitter {
 
   async reply(id: string, req: ReplyRequest): Promise<void> {
     const live = this.sessions.get(id);
-    if (!live) throw new UserError('Sessão não existe');
-    if (live.info.status !== 'running') throw new UserError('A sessão já terminou');
+    if (!live) throw new UserError(m.daemon.noSuchSession);
+    if (live.info.status !== 'running') throw new UserError(m.daemon.sessionEnded);
     if ('text' in req) {
       const text = String(req.text ?? '').replace(/[\r\n]+/g, ' ').trim();
-      if (!text) throw new UserError('Resposta vazia');
-      if (text.length > 4000) throw new UserError('Resposta longa demais');
+      if (!text) throw new UserError(m.daemon.emptyReply);
+      if (text.length > 4000) throw new UserError(m.daemon.replyTooLong);
       this.record(live);
-      this.store?.addEvent(id, Date.now(), 'message', 'Você enviou uma mensagem sem abrir a sessão');
+      this.store?.addEvent(id, Date.now(), 'message', m.daemon.sentWithoutOpening);
       // Enter goes separately: some programs (Claude Code) read a burst ending in Enter as a paste.
       await this.input(id, text);
       await new Promise((r) => setTimeout(r, 150));
@@ -1017,7 +1015,7 @@ export class SessionManager extends EventEmitter {
     // Read the screen now: the answer must match the question that is up at this moment.
     await this.capture(live);
     const option = live.prompt?.options[Number(req.option)];
-    if (!option || option.label !== req.label) throw new UserError('A pergunta mudou. Abra a sessão para ver.');
+    if (!option || option.label !== req.label) throw new UserError(m.daemon.questionChanged);
     this.record(live);
     this.store?.addEvent(id, Date.now(), 'answered', option.label);
     // One key at a time, like a person: menus may read a burst of keys as a single one.
@@ -1226,10 +1224,10 @@ export class SessionManager extends EventEmitter {
     }
     const error = errors.length
       ? /not found|ENOENT/i.test(errors[0]!)
-        ? 'O gh (GitHub CLI) não está instalado. No Terminal: brew install gh && gh auth login'
+        ? m.daemon.ghMissing
         : /auth|login|token/i.test(errors[0]!)
-          ? 'O gh não está logado no GitHub. No Terminal: gh auth login'
-          : `Não consegui ver os pull requests: ${errors[0]}`
+          ? m.daemon.ghLoggedOut
+          : m.daemon.pullsFailed(errors[0]!)
       : null;
     this.pullsStatus = { checkedAt: Date.now(), error };
     if (changed || error !== this.lastPullError) this.emit('changed');
@@ -1242,9 +1240,9 @@ export class SessionManager extends EventEmitter {
   /** A pull request of this session was approved, got changes asked, or its checks failed. */
   private pullNotice(live: Live, pull: PullInfo, what: 'approved' | 'changes' | 'failed'): void {
     const title =
-      what === 'approved' ? `PR #${pull.number} aprovado`
-      : what === 'changes' ? `PR #${pull.number}: pediram mudanças`
-      : `PR #${pull.number}: o CI falhou`;
+      what === 'approved' ? m.daemon.pullApproved(pull.number)
+      : what === 'changes' ? m.daemon.pullChanges(pull.number)
+      : m.daemon.pullFailed(pull.number);
     this.store?.addEvent(live.info.id, Date.now(), 'message', title);
     this.emit('notice', { sessionId: live.info.id, title, body: `${pull.title} · ${live.info.name}`, kind: 'pull', link: pull.url } satisfies Notice);
   }
@@ -1339,8 +1337,8 @@ export class SessionManager extends EventEmitter {
     const limit = { text: hit.text, at: hit.at, resetsAt: limitResetsAt(hit.text, hit.at, this.plan()) };
     live.limit = limit;
     live.continueAt = this.autoContinue && !this.continueRefused(live.info.id, hit.at) ? this.plannedContinue(live, limit) : null;
-    const when = limit.resetsAt ? new Date(limit.resetsAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : null;
-    this.store?.addEvent(live.info.id, Date.now(), 'message', `Limite de uso atingido${when ? `, renova às ${when}` : ''}`);
+    const when = limit.resetsAt ? new Date(limit.resetsAt).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) : null;
+    this.store?.addEvent(live.info.id, Date.now(), 'message', m.daemon.limitHit(when));
     return true;
   }
 
@@ -1354,24 +1352,28 @@ export class SessionManager extends EventEmitter {
     return limit.resetsAt + 60_000;
   }
 
-  /** "Não continuar" was pressed for this limit (kept in the timeline, so a daemon restart keeps it). */
+  /**
+   * "Don't continue" was pressed for this limit: kept in the timeline as a note, so a daemon restart
+   * keeps it. The note is in the language of the moment it was written, so any of them counts.
+   */
   private continueRefused(id: string, limitAt: number): boolean {
-    return (this.store?.events(id) ?? []).some((e) => e.kind === 'message' && e.text === CONTINUE_OFF && e.at >= limitAt);
+    const refusals = new Set(LANGS.map(([l]) => catalog(l).daemon.continueOff));
+    return (this.store?.events(id) ?? []).some((e) => e.kind === 'message' && e.text !== null && refusals.has(e.text) && e.at >= limitAt);
   }
 
-  /** "Continuar quando renovar" on, or "Não continuar". */
+  /** "Continue when it renews" on, or "Don't continue". */
   setContinue(id: string, on: boolean): SessionInfo {
     const live = this.sessions.get(id);
-    if (!live) throw new UserError('Sessão não existe');
-    if (!live.limit) throw new UserError('Essa sessão não está parada num limite de uso.');
+    if (!live) throw new UserError(m.daemon.noSuchSession);
+    if (!live.limit) throw new UserError(m.daemon.notAtLimit);
     if (on) {
-      if (live.agent !== 'claude') throw new UserError('Só o Claude Code continua sozinho.');
+      if (live.agent !== 'claude') throw new UserError(m.daemon.onlyClaudeContinues);
       // Unknown renewal, or already past: try now; the queue waits for the agent to be free.
       live.continueAt = live.limit.resetsAt && live.limit.resetsAt > Date.now() ? live.limit.resetsAt + 60_000 : Date.now();
-      this.store?.addEvent(id, Date.now(), 'message', CONTINUE_ON);
+      this.store?.addEvent(id, Date.now(), 'message', m.daemon.continueOn);
     } else {
       live.continueAt = null;
-      this.store?.addEvent(id, Date.now(), 'message', CONTINUE_OFF);
+      this.store?.addEvent(id, Date.now(), 'message', m.daemon.continueOff);
     }
     this.emit('changed');
     return this.view(live);
@@ -1386,7 +1388,7 @@ export class SessionManager extends EventEmitter {
       changed = true;
       try {
         await this.enqueue(live.info.id, 'continue');
-        this.store?.addEvent(live.info.id, Date.now(), 'message', 'Continuou depois do limite de uso');
+        this.store?.addEvent(live.info.id, Date.now(), 'message', m.daemon.continuedAfterLimit);
       } catch (err) {
         this.emit('error', err);
       }
@@ -1416,7 +1418,7 @@ export class SessionManager extends EventEmitter {
    */
   dismiss(id: string): SessionInfo {
     const live = this.sessions.get(id);
-    if (!live) throw new UserError('Sessão não existe');
+    if (!live) throw new UserError(m.daemon.noSuchSession);
     live.activity.dismiss(Date.now());
     live.unseen = false;
     this.store?.setUnseen(id, false);
@@ -1449,8 +1451,8 @@ export class SessionManager extends EventEmitter {
    */
   async restore(id: string): Promise<SessionInfo> {
     const r = this.store?.removedSession(id);
-    if (!r) throw new UserError('Essa sessão não está entre as anteriores');
-    if (!existsSync(r.cwd)) throw new UserError(`A pasta da sessão não existe mais: ${tildePath(r.cwd)}`);
+    if (!r) throw new UserError(m.daemon.notInPast);
+    if (!existsSync(r.cwd)) throw new UserError(m.daemon.folderGone(tildePath(r.cwd)));
     const worktree = r.worktree && r.worktreeRoot && r.branch && existsSync(r.worktree) ? { path: r.worktree, root: r.worktreeRoot, branch: r.branch } : null;
     const session = await this.create(
       { name: r.autoName ? '' : r.name, cwd: r.cwd, command: r.command, workspaceId: r.workspaceId },
@@ -1467,10 +1469,10 @@ export class SessionManager extends EventEmitter {
    */
   async resume(id: string): Promise<SessionInfo> {
     const live = this.sessions.get(id);
-    if (!live) throw new UserError('Sessão não existe');
-    if (live.info.status !== 'exited') throw new UserError('A sessão ainda está rodando');
+    if (!live) throw new UserError(m.daemon.noSuchSession);
+    if (live.info.status !== 'exited') throw new UserError(m.daemon.stillRunning);
     const conv = live.resumeId;
-    if (!conv || !UUID.test(conv)) throw new UserError('Não há conversa do Claude para retomar nesta sessão');
+    if (!conv || !UUID.test(conv)) throw new UserError(m.daemon.nothingToResume);
     // The same command (its model, its flags), unless it already picked a conversation.
     const own = agentOf(live.info.command) === 'claude' && !RESUME_FLAGS.test(live.info.command);
     const full = `${own ? live.info.command : 'claude'} --resume ${conv}`;
@@ -1486,7 +1488,7 @@ export class SessionManager extends EventEmitter {
     live.runs += 1;
     live.dirty = true;
     this.store?.setEnded(id, null, null);
-    this.store?.addEvent(id, Date.now(), 'message', 'Conversa do Claude retomada');
+    this.store?.addEvent(id, Date.now(), 'message', m.daemon.resumed);
     this.emit('changed');
     return this.view(live);
   }
@@ -1643,13 +1645,13 @@ export class UserError extends Error {}
  * Um --model (ou -m) já escrito no comando vale mais.
  */
 export function withModel(command: string, model: string | undefined): string {
-  const m = (model ?? '').trim();
-  if (!m || !command) return command;
+  const name = (model ?? '').trim();
+  if (!name || !command) return command;
   const agent = agentOf(command);
   if (agent !== 'claude' && agent !== 'codex') return command;
-  if (!MODEL_NAME.test(m)) throw new UserError(`Nome de modelo inválido: ${m}`);
+  if (!MODEL_NAME.test(name)) throw new UserError(m.daemon.badModel(name));
   if (/(^|\s)(--model|-m)(\s|=|$)/.test(command)) return command;
-  return `${command} --model ${shellQuote(m)}`;
+  return `${command} --model ${shellQuote(name)}`;
 }
 
 function shellQuote(s: string): string {
