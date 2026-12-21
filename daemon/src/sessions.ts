@@ -1540,7 +1540,11 @@ export class SessionManager extends EventEmitter {
         // What tmux keeps, plus any just noted whose saving has not landed yet.
         const kept = claudeIds ? claudeIds.split(' ').filter(Boolean) : [];
         live.claudeIds = [...kept, ...live.claudeIds.filter((x) => !kept.includes(x))].slice(-40);
-        if (resumeId && !live.resumeId) live.resumeId = resumeId;
+        // Read back after a daemon restart; also kept in the database, for sessions opened by an older version.
+        if (resumeId && !live.resumeId) {
+          live.resumeId = resumeId;
+          if (UUID.test(resumeId)) this.store?.setResumeId(live.info.id, resumeId);
+        }
         if ((status ?? '') !== live.statusRaw) {
           live.statusRaw = status ?? '';
           live.context = contextOf(live.statusRaw);
