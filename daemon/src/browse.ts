@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { lstat, open, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DirEntry, DirListing, FileText } from '../../shared/src/protocol.ts';
+import { lang, m } from '../../shared/src/i18n/index.ts';
 
 /** Never listed or read: git's internals and Atalaia's home (it holds the login token). */
 const HIDDEN = new Set(['.git', '.torre']);
@@ -31,8 +32,8 @@ function parts(path: string): string[] {
   if (!clean) return [];
   const list = clean.split('/');
   for (const p of list) {
-    if (!p || p === '.' || p === '..' || p.includes('\\') || p.includes('\0')) throw new BrowseError('Caminho inválido');
-    if (HIDDEN.has(p)) throw new BrowseError('Essa pasta não aparece aqui');
+    if (!p || p === '.' || p === '..' || p.includes('\\') || p.includes('\0')) throw new BrowseError(m.daemon.badPathShort);
+    if (HIDDEN.has(p)) throw new BrowseError(m.daemon.hiddenFolder);
   }
   return list;
 }
@@ -44,8 +45,8 @@ async function resolveInside(root: string, path: string): Promise<{ abs: string;
   for (const p of list) {
     abs = join(abs, p);
     const st = await lstat(abs).catch(() => null);
-    if (!st) throw new BrowseError('Não encontrado');
-    if (st.isSymbolicLink()) throw new BrowseError('Links simbólicos não abrem aqui');
+    if (!st) throw new BrowseError(m.daemon.notFoundShort);
+    if (st.isSymbolicLink()) throw new BrowseError(m.daemon.noSymlinks);
   }
   return { abs, rel: list.join('/') };
 }
@@ -54,9 +55,9 @@ async function resolveInside(root: string, path: string): Promise<{ abs: string;
 export async function listDir(root: string, path: string): Promise<DirListing> {
   const { abs, rel } = await resolveInside(root, path);
   const st = await lstat(abs).catch(() => null);
-  if (!st?.isDirectory()) throw new BrowseError('Não é uma pasta');
+  if (!st?.isDirectory()) throw new BrowseError(m.daemon.notAFolder);
   const all = await readdir(abs, { withFileTypes: true }).catch(() => {
-    throw new BrowseError('Sem acesso a essa pasta');
+    throw new BrowseError(m.daemon.noAccess);
   });
   const entries: DirEntry[] = [];
   for (const e of all) {
@@ -64,16 +65,16 @@ export async function listDir(root: string, path: string): Promise<DirListing> {
     if (e.isDirectory()) entries.push({ name: e.name, dir: true });
     else if (e.isFile()) entries.push({ name: e.name, dir: false });
   }
-  entries.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, 'pt-BR', { numeric: true }) : a.dir ? -1 : 1));
+  entries.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, lang, { numeric: true }) : a.dir ? -1 : 1));
   return { path: rel, entries: entries.slice(0, MAX_ENTRIES), truncated: entries.length > MAX_ENTRIES };
 }
 
 /** A file's text (its first part when big); binary files come back without content. */
 export async function readText(root: string, path: string): Promise<FileText> {
   const { abs, rel } = await resolveInside(root, path);
-  if (!rel) throw new BrowseError('Não é um arquivo');
+  if (!rel) throw new BrowseError(m.daemon.notAFile);
   const st = await lstat(abs);
-  if (!st.isFile()) throw new BrowseError('Não é um arquivo');
+  if (!st.isFile()) throw new BrowseError(m.daemon.notAFile);
   if (st.size === 0) return { path: rel, kind: 'empty', text: '', truncated: false, version: versionOf(Buffer.alloc(0)) };
   const fh = await open(abs, 'r');
   try {
@@ -96,12 +97,12 @@ export async function readText(root: string, path: string): Promise<FileText> {
  */
 export async function writeText(root: string, path: string, text: string, version: string): Promise<FileText> {
   const { abs, rel } = await resolveInside(root, path);
-  if (!rel) throw new BrowseError('Não é um arquivo');
+  if (!rel) throw new BrowseError(m.daemon.notAFile);
   const st = await lstat(abs);
-  if (!st.isFile()) throw new BrowseError('Não é um arquivo');
-  if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_SAVE) throw new BrowseError('Arquivo grande demais para salvar aqui');
+  if (!st.isFile()) throw new BrowseError(m.daemon.notAFile);
+  if (typeof text !== 'string' || Buffer.byteLength(text) > MAX_SAVE) throw new BrowseError(m.daemon.tooBigToSave);
   const now = await readFile(abs);
-  if (now.subarray(0, 8000).includes(0)) throw new BrowseError('Arquivo binário');
+  if (now.subarray(0, 8000).includes(0)) throw new BrowseError(m.daemon.binaryFile);
   if (versionOf(now) !== version) {
     const err = new BrowseError('O arquivo mudou no disco depois que você abriu');
     err.status = 409;

@@ -23,6 +23,7 @@ import type {
   TimelineEvent,
   PullsStatus, UpdateInfo, UpdateWorkspaceRequest, Workspace,
 } from '../../shared/src/protocol.ts';
+import { m } from '../../shared/src/i18n/index.ts';
 
 /** Window event that opens the new version's notes (from a notice or the app's menu). */
 export const OPEN_UPDATE = 'atalaia:update';
@@ -47,7 +48,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   });
   if (res.status === 204) return undefined as T;
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
-  if (!res.ok) throw Object.assign(new Error(data.error || `Erro ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error || m.api.error(res.status)), { status: res.status });
   return data;
 }
 
@@ -120,7 +121,7 @@ if (typeof window !== 'undefined') {
     const req: ReplyRequest = a.text !== undefined ? { text: a.text } : { option: Number(a.option), label: String(a.label) };
     api.reply(a.session, req).catch((err: Error) => {
       // You are not looking at the page: say so where you are, in a notice that opens the session.
-      if ('Notification' in window) new Notification('Não deu para responder', { body: err.message, tag: a.session });
+      if ('Notification' in window) new Notification(m.api.replyFailed, { body: err.message, tag: a.session });
     });
   };
 }

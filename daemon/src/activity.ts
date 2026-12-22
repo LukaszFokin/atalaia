@@ -4,6 +4,7 @@
 //     (OSC 9 as iTerm2 uses it, OSC 777 notify, OSC 99);
 //   - output keeps coming: it is working;
 //   - output stops after a stretch of work: it stopped, probably done or waiting for you.
+import { m } from '../../shared/src/i18n/index.ts';
 
 export type ActivityState = 'working' | 'idle' | 'waiting';
 
@@ -387,8 +388,8 @@ export function findPrompt(lines: string[], depth = 14): ScreenPrompt | null {
     return {
       question,
       options: [
-        { label: 'Sim', keys: yn[1]!.toLowerCase() + '\r' },
-        { label: 'Não', keys: yn[2]!.toLowerCase() + '\r' },
+        { label: m.daemon.yes, keys: yn[1]!.toLowerCase() + '\r' },
+        { label: m.daemon.no, keys: yn[2]!.toLowerCase() + '\r' },
       ],
     };
   }

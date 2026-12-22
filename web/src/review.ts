@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { m } from '../../shared/src/i18n/index.ts';
 
 /**
  * A review of a session's changes, like a pull request review on GitHub: comments on lines of the
@@ -90,7 +91,7 @@ export function sortComments(list: ReviewComment[]): ReviewComment[] {
 /** Where a comment is, as the agent reads it: src/app.ts:12 or src/app.ts:12-15. */
 export function placeOf(c: Pick<ReviewComment, 'path' | 'side' | 'start' | 'end'>): string {
   const lines = c.start === c.end ? `${c.start}` : `${c.start}-${c.end}`;
-  return `${c.path}:${lines}${c.side === 'old' ? ' (linhas removidas, numeração da versão anterior)' : ''}`;
+  return `${c.path}:${lines}${c.side === 'old' ? m.review.removedLines : ''}`;
 }
 
 /** How many quoted lines go with each comment; the place says the rest. */
@@ -100,12 +101,12 @@ const QUOTE_MAX = 4;
 export function reviewMessage(comments: ReviewComment[], general: string): string {
   const parts: string[] = [];
   const n = comments.length;
-  parts.push(n ? `Review das suas mudanças, com ${n === 1 ? '1 comentário' : `${n} comentários`} em linhas dos arquivos. Ajuste o código conforme cada um:` : 'Review das suas mudanças:');
+  parts.push(n ? m.review.intro(n) : m.review.introPlain);
   sortComments(comments).forEach((c, i) => {
     const quote = c.quote.slice(0, QUOTE_MAX).map((l) => `   > ${l}`);
     if (c.quote.length > QUOTE_MAX) quote.push('   > …');
     parts.push([`${i + 1}. ${placeOf(c)}`, ...quote, ...c.text.trim().split('\n').map((l) => `   ${l}`)].join('\n'));
   });
-  if (general.trim()) parts.push(n ? `Geral:\n${general.trim()}` : general.trim());
+  if (general.trim()) parts.push(n ? `${m.review.general}\n${general.trim()}` : general.trim());
   return parts.join('\n\n');
 }

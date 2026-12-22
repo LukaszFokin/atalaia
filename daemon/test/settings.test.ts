@@ -29,6 +29,14 @@ test('settings keep what is valid and the default for the rest', () => {
   assert.equal(cleanSettings({ keepAwake: true }).keepAwake, true);
 });
 
+test('the language is one Atalaia speaks, or the Mac\'s', () => {
+  assert.equal(cleanSettings({}).language, 'system');
+  assert.equal(cleanSettings({ language: 'en' }).language, 'en');
+  assert.equal(cleanSettings({ language: 'pt-BR' }).language, 'pt-BR');
+  assert.equal(cleanSettings({ language: 'fr' }).language, 'system');
+  assert.equal(cleanSettings({ language: 'fr' }, { ...DEFAULT_SETTINGS, language: 'en' }).language, 'en');
+});
+
 test('settings are saved to a file, changed in parts, and read back', () => {
   const dir = mkdtempSync(join(tmpdir(), 'atalaia-settings-'));
   try {

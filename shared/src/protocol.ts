@@ -409,6 +409,8 @@ export interface PlanStatus {
 /** Your preferences, kept by the daemon so the app and every browser share them. */
 export interface Settings {
   theme: 'dark' | 'light' | 'system';
+  /** The language of the page, the daemon's texts and the app's menus. 'system': the Mac's (English unless it's Portuguese). */
+  language: 'system' | 'en' | 'pt-BR';
   /** The terminal's text. */
   fontSize: number;
   fontFamily: string;
@@ -473,6 +475,7 @@ export const MODEL_NAME = /^[\w.:\/\[\]-]{1,80}$/;
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
+  language: 'system',
   fontSize: 13,
   fontFamily: '"SF Mono", Menlo, Monaco, monospace',
   lineHeight: 1.2,

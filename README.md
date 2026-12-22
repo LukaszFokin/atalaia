@@ -32,6 +32,7 @@ Com três ou quatro agentes trabalhando ao mesmo tempo, o difícil é saber qual
 - **Arquivos alterados e review.** Veja o que cada sessão mudou desde que começou, com diff, imagens lado a lado, áudio e vídeo. Comente nas linhas como num review do GitHub e mande tudo ao agente de uma vez, ou abra o arquivo no seu editor na linha certa.
 - **Terminal de uso diário.** Tela dividida em até 4 painéis, busca, links clicáveis, fila de mensagens para o agente, prompts salvos (⌘P) e atalhos que você muda como quiser.
 - **App nativo.** Janela própria, ícone na barra de menu com o número de pendências, avisos do macOS e atualização com um clique.
+- **Em português ou inglês.** A página, os avisos e os menus do app seguem o idioma escolhido em Configurações, ou o do Mac.
 
 ![Dois terminais lado a lado na mesma aba, um servidor local e testes em watch, com a árvore do projeto à direita](docs/assets/terminals.png)
 

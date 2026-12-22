@@ -9,6 +9,7 @@ import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { AgentTask, Said } from '../../shared/src/protocol.ts';
+import { m } from '../../shared/src/i18n/index.ts';
 
 export interface TranscriptFacts {
   /** Pull request links Claude recorded, https://github.com/owner/name/pull/N. */
@@ -129,7 +130,7 @@ export function scanLines(text: string, facts: TranscriptFacts): void {
       const bg = BG_TASK.exec(line);
       if (bg) {
         const call = TOOL_USE_ID.exec(line)?.[1];
-        const what = (call && facts.launched.get(call)) || { label: 'Comando em segundo plano', detail: '' };
+        const what = (call && facts.launched.get(call)) || { label: m.daemon.bgCommand, detail: '' };
         const at = Date.parse(TIMESTAMP.exec(line)?.[1] ?? '');
         facts.commands.set(bg[1]!, { id: bg[1]!, kind: 'command', ...what, startedAt: Number.isFinite(at) ? at : Date.now(), background: true });
         if (call) facts.launched.delete(call);

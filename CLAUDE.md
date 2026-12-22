@@ -52,7 +52,7 @@ Mudou algo que se vê? Teste na página (navegador embutido) antes de dizer que 
 ## Jeito de trabalhar
 
 - Fale com o usuário em português do Brasil.
-- Textos da interface em português, curtos e diretos. Código, comentários, commits e PRs em inglês, em prosa normal.
+- Textos da interface curtos e diretos, em `shared/src/i18n/`: escreva em `pt-BR.ts` e a tradução em `en.ts` (o `npm run check` acusa o que faltar). Nada de texto solto no código da página ou do daemon. No app, o texto vai em `tr("...")` e a tradução no dicionário `EN` do `Atalaia.swift`. Código, comentários, commits e PRs em inglês, em prosa normal.
 - O design não pode parecer feito por IA: nada de gradiente, emoji decorativo ou visual genérico de template. Siga o que já existe em `web/src/styles.css` (variáveis de cor, temas claro e escuro).
 - Commits pequenos, um por funcionalidade, com mensagem que explica o porquê. Faça push no `main` só quando os testes passarem.
 - Funcionalidade nova ganha teste: unitário em `daemon/test/` e, quando passa pela API, um caso em `daemon/test/e2e.test.ts`.

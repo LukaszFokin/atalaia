@@ -16,6 +16,7 @@ import { SessionManager } from '../src/sessions.ts';
 import { tmux } from '../src/tmux/server.ts';
 import { Store } from '../src/store.ts';
 import { SettingsStore } from '../src/settings.ts';
+import { followLanguage } from '../src/language.ts';
 import type { DirListing, FileDiff, FilesResponse, FileText, Notice, PastSession, SessionInfo, TimelineEvent, Workspace } from '../../shared/src/protocol.ts';
 
 // Runs a real daemon against a throwaway tmux server (own socket, own home).
@@ -1208,5 +1209,18 @@ test('settings: read, changed in parts, and pushed to every open page', async ()
   } finally {
     events.close();
     settings.update({ theme: 'dark', keys: {}, keepAwake: false, prompts: [] });
+  }
+});
+
+test('errors come out in the language chosen in the settings', async () => {
+  followLanguage(settings, ['pt-BR']);
+  try {
+    assert.equal((await api<{ error: string }>('POST', '/api/sessions/nope/dismiss')).data.error, 'Sessão não existe');
+    await api('PATCH', '/api/settings', { language: 'en' });
+    assert.equal((await api<{ error: string }>('POST', '/api/sessions/nope/dismiss')).data.error, 'That session doesn’t exist');
+    await api('PATCH', '/api/settings', { language: 'system' });
+    assert.equal((await api<{ error: string }>('POST', '/api/sessions/nope/dismiss')).data.error, 'Sessão não existe');
+  } finally {
+    settings.update({ language: 'pt-BR' });
   }
 });

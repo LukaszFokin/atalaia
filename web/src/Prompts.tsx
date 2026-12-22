@@ -4,6 +4,7 @@ import { api } from './api.ts';
 import { useSettings } from './prefs.ts';
 import { searchPrompts } from './search.ts';
 import { termCommand } from './Terminal.tsx';
+import { m } from '../../shared/src/i18n/index.ts';
 
 export function newPromptId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -57,10 +58,10 @@ export function PromptPicker({ session, onClose, onManage, toast }: {
   const use = (p: SavedPrompt, queue: boolean) => {
     if (!session) return;
     if (queue) {
-      if (!canQueue) return toast('A Fila é só para sessões com um agente rodando.', 'error');
+      if (!canQueue) return toast(m.prompts.queueOnlyAgents, 'error');
       onClose();
       api.enqueue(session.id, p.text).then(
-        () => toast(session.state === 'working' ? `"${p.name}" na Fila: vai quando o agente terminar de responder.` : `"${p.name}" enviado.`),
+        () => toast(session.state === 'working' ? m.prompts.queued(p.name) : m.prompts.sent(p.name)),
         (err: Error) => toast(err.message, 'error'),
       );
       return;
@@ -91,8 +92,8 @@ export function PromptPicker({ session, onClose, onManage, toast }: {
           aria-expanded="true"
           aria-controls="prompt-hits"
           aria-activedescendant={hits[pick] ? `prompt-${hits[pick]!.id}` : undefined}
-          aria-label="Buscar prompt"
-          placeholder={session ? `Prompt para ${session.name}` : 'Abra uma sessão para usar um prompt'}
+          aria-label={m.prompts.search}
+          placeholder={session ? m.prompts.placeholder(session.name) : m.prompts.placeholderNoSession}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -120,15 +121,15 @@ export function PromptPicker({ session, onClose, onManage, toast }: {
             ))}
           </ul>
         ) : (
-          <p className="search-empty muted">{prompts.length ? 'Nenhum prompt com esses termos.' : 'Nenhum prompt salvo ainda.'}</p>
+          <p className="search-empty muted">{prompts.length ? m.prompts.noMatch : m.prompts.noneSaved}</p>
         )}
         <div className="prompt-foot muted">
           <span>
-            <kbd>Enter</kbd> insere no terminal{canQueue && <>, <kbd>⇧Enter</kbd> põe na Fila</>}
+            <kbd>Enter</kbd> {m.prompts.insert}{canQueue && <>, <kbd>⇧Enter</kbd> {m.prompts.queue}</>}
           </span>
           <span className="spacer" />
           <button className="link" onClick={onManage}>
-            {prompts.length ? 'Gerenciar prompts' : 'Criar um prompt'}
+            {prompts.length ? m.prompts.manage : m.prompts.create}
           </button>
         </div>
       </div>
@@ -142,7 +143,7 @@ export function QueuePrompts({ session, toast }: { session: SessionInfo; toast: 
   if (!prompts.length) return null;
   return (
     <div className="queue-prompts">
-      <span className="muted">Prompts salvos</span>
+      <span className="muted">{m.prompts.saved}</span>
       <div className="queue-prompt-list">
         {prompts.map((p) => (
           <button key={p.id} className="chip" title={p.text} onClick={() => api.enqueue(session.id, p.text).catch((err: Error) => toast(err.message, 'error'))}>
@@ -165,9 +166,7 @@ export function PromptsSettings({ prompts, save }: { prompts: SavedPrompt[]; sav
   };
   return (
     <div className="prompts-settings">
-      <p className="set-hint prompts-intro">
-        Mensagens que você manda sempre aos agentes ("roda os testes e corrige o que quebrar", "abre o PR"). Na sessão, ⌘P (⌥P no navegador) mostra a lista: Enter insere no terminal, ⇧Enter põe na Fila. Na Fila elas também aparecem.
-      </p>
+      <p className="set-hint prompts-intro">{m.prompts.intro}</p>
       {prompts.length > 0 && (
         <ul className="prompt-list">
           {prompts.map((p) =>
@@ -183,13 +182,13 @@ export function PromptsSettings({ prompts, save }: { prompts: SavedPrompt[]; sav
                 </div>
                 {asking === p.id ? (
                   <>
-                    <button className="btn danger small" onClick={() => { save(prompts.filter((x) => x.id !== p.id)); setAsking(null); }}>Apagar</button>
-                    <button className="btn quiet small" onClick={() => setAsking(null)}>Cancelar</button>
+                    <button className="btn danger small" onClick={() => { save(prompts.filter((x) => x.id !== p.id)); setAsking(null); }}>{m.prompts.delete}</button>
+                    <button className="btn quiet small" onClick={() => setAsking(null)}>{m.common.cancel}</button>
                   </>
                 ) : (
                   <>
-                    <button className="btn quiet small" onClick={() => setEditing(p)}>Editar</button>
-                    <button className="btn quiet small" onClick={() => setAsking(p.id)} aria-label={`Apagar ${p.name}`}>Apagar</button>
+                    <button className="btn quiet small" onClick={() => setEditing(p)}>{m.prompts.edit}</button>
+                    <button className="btn quiet small" onClick={() => setAsking(p.id)} aria-label={m.prompts.deleteNamed(p.name)}>{m.prompts.delete}</button>
                   </>
                 )}
               </li>
@@ -202,7 +201,7 @@ export function PromptsSettings({ prompts, save }: { prompts: SavedPrompt[]; sav
       ) : (
         prompts.length < PROMPTS_MAX && (
           <button className="btn" onClick={() => setEditing({ id: newPromptId(), name: '', text: '' })}>
-            Novo prompt
+            {m.prompts.new}
           </button>
         )
       )}
@@ -229,12 +228,12 @@ function PromptForm({ initial, onSave, onCancel }: { initial: SavedPrompt; onSav
         }
       }}
     >
-      <input className="input" autoFocus placeholder="Nome (ex.: Testes)" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />
-      <textarea className="input" rows={4} placeholder="O que mandar ao agente" value={text} onChange={(e) => setText(e.target.value)} />
+      <input className="input" autoFocus placeholder={m.prompts.namePlaceholder} maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />
+      <textarea className="input" rows={4} placeholder={m.prompts.textPlaceholder} value={text} onChange={(e) => setText(e.target.value)} />
       <div className="prompt-form-actions">
         <span className="spacer" />
-        <button type="button" className="btn quiet" onClick={onCancel}>Cancelar</button>
-        <button type="submit" className="btn primary" disabled={!ok}>Salvar</button>
+        <button type="button" className="btn quiet" onClick={onCancel}>{m.common.cancel}</button>
+        <button type="submit" className="btn primary" disabled={!ok}>{m.common.save}</button>
       </div>
     </form>
   );

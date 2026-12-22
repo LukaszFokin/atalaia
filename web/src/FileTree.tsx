@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import type { DirEntry, FileText } from '../../shared/src/protocol.ts';
 import { api, type TreeSource } from './api.ts';
 import { Icon } from './Icons.tsx';
+import { m as t } from '../../shared/src/i18n/index.ts';
 
 const CodeEditor = lazy(() => import('./CodeEditor.tsx'));
 
@@ -77,7 +78,7 @@ export function FileTree({ src, marks, selected, onOpen }: { src: TreeSource; ma
       return;
     }
     if (!list) {
-      if (path === '') rows.push(<p key="loading" className="tree-note muted">Carregando…</p>);
+      if (path === '') rows.push(<p key="loading" className="tree-note muted">{t.files.loading}</p>);
       return;
     }
     for (const e of list) {
@@ -94,7 +95,7 @@ export function FileTree({ src, marks, selected, onOpen }: { src: TreeSource; ma
               <Icon name="folder" />
             </span>
             <span className="tree-name">{e.name}</span>
-            {mark && <span className="tree-mark dot" aria-label="tem alterações" />}
+            {mark && <span className="tree-mark dot" aria-label={t.files.changed} />}
           </button>,
         );
         if (isOpen) walk(p, depth + 1);
@@ -116,8 +117,8 @@ export function FileTree({ src, marks, selected, onOpen }: { src: TreeSource; ma
 
   return (
     <div className="tree">
-      <input className="input tree-filter" type="search" placeholder="Filtrar arquivos abertos" aria-label="Filtrar arquivos" value={filter} onChange={(e) => setFilter(e.target.value)} />
-      <div className="tree-body" role="tree" aria-label="Arquivos do projeto">
+      <input className="input tree-filter" type="search" placeholder={t.files.filterPlaceholder} aria-label={t.files.filter} value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <div className="tree-body" role="tree" aria-label={t.files.tree}>
         {rows}
       </div>
     </div>
@@ -212,8 +213,8 @@ export function FileView({ src, path }: { src: TreeSource; path: string }) {
   };
 
   if (error) return <p className="error file-msg">{error}</p>;
-  if (!file) return <p className="muted file-msg">Carregando…</p>;
-  if (file.kind === 'binary') return <p className="muted file-msg">Arquivo binário: sem prévia.</p>;
+  if (!file) return <p className="muted file-msg">{t.files.loading}</p>;
+  if (file.kind === 'binary') return <p className="muted file-msg">{t.files.binary}</p>;
   const editable = !!file.version && !file.truncated;
   const dirty = draft !== null && draft !== file.text;
   return (
@@ -221,22 +222,22 @@ export function FileView({ src, path }: { src: TreeSource; path: string }) {
       {(dirty || conflict || saveError) && (
         <div className={'file-bar' + (conflict ? ' conflict' : '')} role="status">
           <span className="file-bar-text">
-            {conflict ? 'O arquivo mudou no disco enquanto você editava.' : saveError || 'Alterado, não salvo.'}
+            {conflict ? t.files.conflict : saveError || t.files.unsaved}
           </span>
           {conflict ? (
             <>
-              <button className="btn small" onClick={() => void discard()}>Descartar minhas mudanças</button>
-              <button className="btn small primary" disabled={saving} onClick={() => void save(true)}>Salvar por cima</button>
+              <button className="btn small" onClick={() => void discard()}>{t.files.discardMine}</button>
+              <button className="btn small primary" disabled={saving} onClick={() => void save(true)}>{t.files.overwrite}</button>
             </>
           ) : (
             <>
-              <button className="btn small" onClick={() => void discard()}>Descartar</button>
+              <button className="btn small" onClick={() => void discard()}>{t.files.discard}</button>
               <button className="btn small primary" disabled={saving} onClick={() => void save()}>{saving ? 'Salvando…' : 'Salvar'} <span className="kbd-hint">⌘S</span></button>
             </>
           )}
         </div>
       )}
-      <Suspense fallback={<p className="muted file-msg">Carregando…</p>}>
+      <Suspense fallback={<p className="muted file-msg">{t.files.loading}</p>}>
         <CodeEditor
           path={path}
           text={draft ?? file.text}
@@ -245,7 +246,7 @@ export function FileView({ src, path }: { src: TreeSource; path: string }) {
           onSave={() => void save()}
         />
       </Suspense>
-      {file.truncated && <p className="muted file-msg">Arquivo grande: mostrando só o começo, sem edição.</p>}
+      {file.truncated && <p className="muted file-msg">{t.files.truncated}</p>}
     </div>
   );
 }

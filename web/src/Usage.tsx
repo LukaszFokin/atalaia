@@ -2,29 +2,29 @@ import { useEffect, useState } from 'react';
 import type { PlanStatus, PlanWindow, SessionInfo, UsageReport, UsageRow } from '../../shared/src/protocol.ts';
 import { api } from './api.ts';
 import { usePlan } from './plan.ts';
+import { lang, m, num } from '../../shared/src/i18n/index.ts';
 
-/** "US$ 12,40"; under a cent, "< US$ 0,01". */
+/** "US$ 12,40" ("$12.40"); under a cent, "< US$ 0,01". */
 export function money(usd: number): string {
-  if (usd > 0 && usd < 0.005) return '< US$ 0,01';
-  return 'US$ ' + usd.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const two = (v: number) => m.usage.money(num(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  if (usd > 0 && usd < 0.005) return '< ' + two(0.01);
+  return two(usd);
 }
 
-/** "3,2 mi tokens", "850 mil tokens". */
+/** "3,2 mi tokens", "850 mil tokens" ("3.2M tokens", "850K tokens"). */
 export function tokens(n: number): string {
-  const t = (v: number, unit: string) => `${v.toLocaleString('pt-BR', { maximumFractionDigits: v < 10 ? 1 : 0 })} ${unit}`;
-  if (n >= 1e9) return t(n / 1e9, 'bi tokens');
-  if (n >= 1e6) return t(n / 1e6, 'mi tokens');
-  if (n >= 1e3) return t(n / 1e3, 'mil tokens');
-  return `${n} tokens`;
+  const v = (x: number) => num(x, { maximumFractionDigits: x < 10 ? 1 : 0 });
+  if (n >= 1e9) return m.usage.tokensB(v(n / 1e9));
+  if (n >= 1e6) return m.usage.tokensM(v(n / 1e6));
+  if (n >= 1e3) return m.usage.tokensK(v(n / 1e3));
+  return m.usage.tokens(n);
 }
-
-const API_NOTE = 'Estimado pelo preço da API da Anthropic: serve para ver o tamanho do trabalho, não é a sua fatura.';
 
 /** A session's use, for its header: cost, with tokens in the tooltip. */
 export function UsageChip({ session }: { session: SessionInfo }) {
   if (!session.usage) return null;
   return (
-    <span className="usage-chip" title={`${tokens(session.usage.tokens)} nas conversas do Claude desta sessão. ${API_NOTE}`}>
+    <span className="usage-chip" title={m.usage.chipTitle(tokens(session.usage.tokens), m.usage.apiNote)}>
       {money(session.usage.cost)}
     </span>
   );
@@ -35,14 +35,14 @@ export function ContextChip({ session }: { session: SessionInfo }) {
   const c = session.context;
   if (!c) return null;
   const pct = Math.round(c.percent);
-  const detail = c.used !== null && c.size ? `${tokens(c.used)} de ${tokens(c.size).replace(' tokens', '')}` : `${pct}%`;
+  const detail = c.used !== null && c.size ? m.usage.ofSize(tokens(c.used), tokens(c.size).replace(' tokens', '')) : `${pct}%`;
   return (
     <span
       className={'usage-chip context-chip' + level(c.percent)}
-      title={`Contexto do Claude: ${detail}. Perto do fim, o Claude resume a conversa para continuar (/compact).`}
+      title={m.usage.contextTitle(detail)}
     >
       <span className="context-meter" aria-hidden="true"><span style={{ width: `${Math.min(100, c.percent)}%` }} /></span>
-      contexto {pct}%
+      {m.usage.context(pct)}
     </span>
   );
 }
@@ -52,7 +52,7 @@ export function ContextMeter({ session }: { session: SessionInfo }) {
   const c = session.context;
   if (!c) return null;
   return (
-    <span className={'context-chip bare' + level(c.percent)} title={`Contexto do Claude: ${Math.round(c.percent)}%`}>
+    <span className={'context-chip bare' + level(c.percent)} title={m.usage.contextShort(Math.round(c.percent))}>
       <span className="context-meter" aria-hidden="true"><span style={{ width: `${Math.min(100, c.percent)}%` }} /></span>
     </span>
   );
@@ -63,27 +63,27 @@ const level = (percent: number) => (percent >= 90 ? ' high' : percent >= 70 ? ' 
 /** "18:40", or "seg., 21/12, 09:00" when not today. */
 function when(at: number, now = Date.now()): string {
   const d = new Date(at);
-  const time = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  if (d.toDateString() === new Date(now).toDateString()) return `às ${time}`;
-  const day = d.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+  const time = d.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === new Date(now).toDateString()) return m.time.at(time);
+  const day = d.toLocaleDateString(lang, { weekday: 'short', day: '2-digit', month: '2-digit' });
   return `${day}, ${time}`;
 }
 
 /** "2 h 10 min", "3 dias". */
 function until(at: number, now = Date.now()): string {
   const min = Math.max(1, Math.round((at - now) / 60_000));
-  if (min < 60) return `${min} min`;
+  if (min < 60) return m.time.min(min);
   const h = Math.floor(min / 60);
-  if (h < 48) return min % 60 ? `${h} h ${min % 60} min` : `${h} h`;
-  return `${Math.round(h / 24)} dias`;
+  if (h < 48) return min % 60 ? m.time.hMin(h, min % 60) : m.time.h(h);
+  return m.time.days(Math.round(h / 24));
 }
 
 function ago(at: number, now = Date.now()): string {
   const min = Math.round((now - at) / 60_000);
-  if (min < 1) return 'agora';
-  if (min < 60) return `há ${min} min`;
-  if (min < 48 * 60) return `há ${Math.round(min / 60)} h`;
-  return `há ${Math.round(min / 1440)} dias`;
+  if (min < 1) return m.time.now;
+  if (min < 60) return m.time.ago(m.time.min(min));
+  if (min < 48 * 60) return m.time.ago(m.time.h(Math.round(min / 60)));
+  return m.time.ago(m.time.days(Math.round(min / 1440)));
 }
 
 /** The plan in one line, for the sidebar: "5 h 42% · semana 61%", or the month's quota. */
@@ -105,10 +105,10 @@ export function PlanBrief() {
 function briefParts(plan: PlanStatus | null): [string, number][] {
   if (!plan) return [];
   const out: [string, number][] = [];
-  if (plan.fiveHour) out.push(['5 h', Math.round(plan.fiveHour.percent)]);
-  if (plan.week) out.push(['sem.', Math.round(plan.week.percent)]);
-  if (plan.spend) out.push(['gasto', Math.round(plan.spend.percent)]);
-  else if (plan.quota) out.push(['cota', Math.round((plan.quota.spent / plan.quota.usd) * 100)]);
+  if (plan.fiveHour) out.push([m.usage.brief5h, Math.round(plan.fiveHour.percent)]);
+  if (plan.week) out.push([m.usage.briefWeek, Math.round(plan.week.percent)]);
+  if (plan.spend) out.push([m.usage.briefSpend, Math.round(plan.spend.percent)]);
+  else if (plan.quota) out.push([m.usage.briefQuota, Math.round((plan.quota.spent / plan.quota.usd) * 100)]);
   return out;
 }
 
@@ -129,7 +129,7 @@ function Meter({ label, percent, main, sub }: { label: string; percent: number; 
 }
 
 function windowMain(w: PlanWindow): string {
-  return w.resetsAt ? `Renova ${when(w.resetsAt)} (em ${until(w.resetsAt)})` : 'Renovou. O valor novo chega na próxima resposta do Claude.';
+  return w.resetsAt ? m.usage.renewsIn(when(w.resetsAt), until(w.resetsAt)) : m.usage.renewed;
 }
 
 function PlanPanel({ onSettings }: { onSettings: () => void }) {
@@ -140,45 +140,43 @@ function PlanPanel({ onSettings }: { onSettings: () => void }) {
   return (
     <section className="plan">
       <div className="usage-chart-head">
-        <span>Plano</span>
-        {plan.at && (fiveHour || week || spend) && <span className="muted">Informado pelo Claude {ago(plan.at)}</span>}
+        <span>{m.usage.plan}</span>
+        {plan.at && (fiveHour || week || spend) && <span className="muted">{m.usage.reportedBy(ago(plan.at))}</span>}
       </div>
       {any ? (
         <div className="plan-meters">
-          {fiveHour && <Meter label="Janela de 5 horas" percent={fiveHour.percent} main={windowMain(fiveHour)} sub={`Nesta janela: ${tokens(fiveHour.tokens)}`} />}
-          {week && <Meter label="Semana" percent={week.percent} main={windowMain(week)} sub={`Nesta semana: ${tokens(week.tokens)}`} />}
+          {fiveHour && <Meter label={m.usage.fiveHour} percent={fiveHour.percent} main={windowMain(fiveHour)} sub={m.usage.thisWindow(tokens(fiveHour.tokens))} />}
+          {week && <Meter label={m.usage.week} percent={week.percent} main={windowMain(week)} sub={m.usage.thisWeek(tokens(week.tokens))} />}
           {spend && (
             <Meter
-              label={`Limite de gasto${spend.period ? ' ' + PERIOD[spend.period] : ''}`}
+              label={`${m.usage.spendLimit}${spend.period && m.usage.period[spend.period] ? ' ' + m.usage.period[spend.period] : ''}`}
               percent={spend.percent}
-              main={spend.usedUsd !== null && spend.limitUsd !== null ? `${money(spend.usedUsd)} de ${money(spend.limitUsd)}` : 'Definido pela sua empresa'}
-              sub={spend.resetsAt ? `Renova ${when(spend.resetsAt)}` : undefined}
+              main={spend.usedUsd !== null && spend.limitUsd !== null ? m.usage.of(money(spend.usedUsd), money(spend.limitUsd)) : m.usage.setByCompany}
+              sub={spend.resetsAt ? m.usage.renews(when(spend.resetsAt)) : undefined}
             />
           )}
           {quota && !spend && (
             <Meter
-              label="Cota do mês"
+              label={m.usage.monthQuota}
               percent={(quota.spent / quota.usd) * 100}
-              main={`${money(quota.spent)} de ${money(quota.usd)} (estimado)`}
-              sub={`Renova ${when(quota.renews)} · ${tokens(quota.tokens)} desde ${new Date(quota.since).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`}
+              main={m.usage.estimated(money(quota.spent), money(quota.usd))}
+              sub={m.usage.quotaSub(when(quota.renews), tokens(quota.tokens), new Date(quota.since).toLocaleDateString(lang, { day: '2-digit', month: '2-digit' }))}
             />
           )}
         </div>
       ) : (
         <p className="muted plan-empty">
-          Nos planos Pro e Max, os limites de 5 horas e da semana aparecem aqui depois que o Claude responde numa sessão aberta pelo Atalaia. No Enterprise, o Claude não informa a cota: diga qual é em{' '}
+          {m.usage.planEmpty}{' '}
           <button className="link-btn" onClick={onSettings}>
-            Configurações › Plano
+            {m.usage.planSettings}
           </button>
           .
         </p>
       )}
-      {quota && !spend && any && <p className="muted small-note">A cota é contada pelo preço da API, com as conversas deste Mac. O valor oficial é o do painel da sua empresa.</p>}
+      {quota && !spend && any && <p className="muted small-note">{m.usage.quotaNote}</p>}
     </section>
   );
 }
-
-const PERIOD: Record<string, string> = { daily: 'do dia', weekly: 'da semana', monthly: 'do mês' };
 
 export function UsageView({ onOpen, onSettings }: { onOpen: (id: string) => void; onSettings: () => void }) {
   const [report, setReport] = useState<UsageReport | null>(null);
@@ -200,27 +198,27 @@ export function UsageView({ onOpen, onSettings }: { onOpen: (id: string) => void
   return (
     <div className="overview usage-view">
       <header className="toolbar">
-        <h1 className="no-shrink">Uso</h1>
-        <span className="muted usage-note">Últimos 30 dias, pelas conversas do Claude Code neste Mac.</span>
+        <h1 className="no-shrink">{m.usage.title}</h1>
+        <span className="muted usage-note">{m.usage.note}</span>
       </header>
       <div className="overview-body">
         {error && <p className="pulls-error">{error}</p>}
         {!report ? (
-          !error && <p className="muted">Lendo as conversas…</p>
+          !error && <p className="muted">{m.usage.reading}</p>
         ) : (
           <>
             {report.limit && (
               <p className="usage-limit">
-                <strong>Limite de uso</strong> {report.limit.text} <span className="muted">({new Date(report.limit.at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })})</span>
+                <strong>{m.usage.limit}</strong> {report.limit.text} <span className="muted">({new Date(report.limit.at).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' })})</span>
               </p>
             )}
             <PlanPanel onSettings={onSettings} />
             <div className="usage-tiles">
               {(
                 [
-                  ['Hoje', report.totals.today],
-                  ['Últimos 7 dias', report.totals.week],
-                  ['Últimos 30 dias', report.totals.month],
+                  [m.usage.today, report.totals.today],
+                  [m.usage.last7, report.totals.week],
+                  [m.usage.last30, report.totals.month],
                 ] as const
               ).map(([label, t]) => (
                 <div key={label} className="usage-tile">
@@ -232,14 +230,14 @@ export function UsageView({ onOpen, onSettings }: { onOpen: (id: string) => void
             </div>
             <DayChart days={report.days} />
             <p className="muted small-note usage-api-note">
-              {API_NOTE}
-              {report.unpricedTokens > 0 && ` ${tokens(report.unpricedTokens)} de modelos sem preço conhecido ficaram fora do valor.`}
+              {m.usage.apiNote}
+              {report.unpricedTokens > 0 && m.usage.unpriced(tokens(report.unpricedTokens))}
             </p>
             <div className="usage-tables">
-              <Ranked title="Por sessão" rows={report.sessions} empty="Nenhuma sessão do Atalaia usou o Claude nestes dias." onPick={onOpen} />
-              <Ranked title="Por projeto" rows={report.workspaces} empty="Nada ainda." />
-              <Ranked title="Por modelo" rows={report.models} empty="Nada ainda." />
-              <Ranked title="Fora do Atalaia, por pasta" rows={report.outside} empty="Todas as conversas foram em sessões do Atalaia." />
+              <Ranked title={m.usage.bySession} rows={report.sessions} empty={m.usage.bySessionEmpty} onPick={onOpen} />
+              <Ranked title={m.usage.byProject} rows={report.workspaces} empty={m.usage.nothingYet} />
+              <Ranked title={m.usage.byModel} rows={report.models} empty={m.usage.nothingYet} />
+              <Ranked title={m.usage.outside} rows={report.outside} empty={m.usage.outsideEmpty} />
             </div>
           </>
         )}
@@ -252,15 +250,15 @@ function DayChart({ days }: { days: UsageRow[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const max = Math.max(...days.map((d) => d.cost), 0.01);
   const label = (key: string) => {
-    const [, m, d] = key.split('-');
-    return `${d}/${m}`;
+    const [y, mo, d] = key.split('-').map(Number);
+    return y ? new Date(y, mo! - 1, d).toLocaleDateString(lang, { day: '2-digit', month: '2-digit' }) : '';
   };
   const h = hover !== null ? days[hover] : null;
   return (
-    <figure className="usage-chart" aria-label="Custo estimado por dia nos últimos 30 dias">
+    <figure className="usage-chart" aria-label={m.usage.chart}>
       <figcaption className="usage-chart-head">
-        <span>Por dia</span>
-        <span className="muted">{h ? `${label(h.key)}: ${money(h.cost)} · ${tokens(h.tokens)}` : `máximo ${money(max)}`}</span>
+        <span>{m.usage.perDay}</span>
+        <span className="muted">{h ? `${label(h.key)}: ${money(h.cost)} · ${tokens(h.tokens)}` : m.usage.max(money(max))}</span>
       </figcaption>
       <div className="usage-bars" onMouseLeave={() => setHover(null)}>
         {days.map((d, i) => (
@@ -272,7 +270,7 @@ function DayChart({ days }: { days: UsageRow[] }) {
       <div className="usage-axis">
         <span>{label(days[0]?.key ?? '')}</span>
         <span>{label(days[Math.floor(days.length / 2)]?.key ?? '')}</span>
-        <span>Hoje</span>
+        <span>{m.usage.today}</span>
       </div>
     </figure>
   );
