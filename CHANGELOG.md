@@ -3,6 +3,10 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- **Encerrar várias sessões de uma vez**: na barra lateral, ⌘ + clique marca sessões (⇧ + clique marca um intervalo). Embaixo da lista aparece quantas estão marcadas e o botão **Encerrar**, que mostra quais são e pergunta antes. Esc desfaz a seleção.
+
 ## 0.16.1 — 2026-12-21
 
 - **Sessões voltam depois de reiniciar o Mac**: as que estavam abertas reabrem sozinhas quando o Atalaia sobe, com o mesmo nome, projeto e lugar na lista. As do Claude voltam na conversa em que estavam; as que já tinham terminado vão para Anteriores.

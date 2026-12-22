@@ -973,3 +973,17 @@ kbd { font-family: 'SF Mono', Menlo, monospace; font-size: 12px; background: var
 .status-strip.limit { background: var(--wait-bg); border-top-color: var(--wait-line); }
 .context-chip.bare { padding: 0; background: none; }
 .pane-head .context-chip.bare .context-meter { width: 22px; }
+
+/* Sessions picked in the sidebar (⌘ click) to be ended together. */
+.session-item.picked, .session-item.picked:hover { background: var(--select); box-shadow: inset 2px 0 0 var(--blue); }
+.session-item.picked .session-name { color: var(--strong); }
+.pick-bar { position: sticky; bottom: 0; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px; margin-top: 4px; padding: 6px 2px 4px 8px; background: var(--bg-side); border-top: 1px solid var(--line); font-size: 12px; }
+.pick-bar .pick-count { color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-bar .pick-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 4px; }
+.pick-bar .btn { min-height: 24px; padding: 0 8px; font-size: 12px; }
+.menu.context .menu-item { white-space: nowrap; }
+.end-list { list-style: none; margin: 4px 0 12px; padding: 0; max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+.end-list li { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 13px; }
+.end-list li + li { border-top: 1px solid var(--line); }
+.end-list .end-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.end-list .muted { font-size: 12px; white-space: nowrap; }

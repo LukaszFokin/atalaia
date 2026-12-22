@@ -16,6 +16,7 @@ import { activeTab, canMerge, closePane, closeTab, dropSession, loadTabs, mergeT
 import { Icon, type IconName } from './Icons.tsx';
 import { AgentLogo, hasLogo } from './AgentLogo.tsx';
 import { FileTree, FileView, marksOf } from './FileTree.tsx';
+import { pickSession, prunePicked } from './picking.ts';
 
 /** What the right panel shows. */
 type PanelMode = 'tree' | 'changes' | 'timeline' | 'queue';
@@ -215,6 +216,36 @@ export function App() {
     };
     save().catch((err: Error) => toast(err.message, 'error'));
   };
+  /** Sessions picked in the sidebar (⌘ click) to be ended together; `anchor` is where ⇧ click ranges from. */
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
+  const pickAnchor = useRef<string | null>(null);
+  const [endingPicked, setEndingPicked] = useState(false);
+  const pick = (id: string, range: boolean) => {
+    const anchor = pickAnchor.current;
+    setPicked((p) => pickSession(p, order.map((s) => s.id), id, anchor, range));
+    pickAnchor.current = id;
+  };
+  const clearPicked = () => {
+    setPicked(new Set());
+    pickAnchor.current = null;
+  };
+  // A session that went away (ended elsewhere, removed) leaves the selection.
+  useEffect(() => {
+    if (picked.size) setPicked((p) => prunePicked(p, all.map((s) => s.id)));
+  }, [all]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Esc lets go of the selection, unless something else (a dialog, a field) is using the key.
+  useEffect(() => {
+    if (!picked.size || endingPicked) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest('input, textarea, .xterm, [role="dialog"], [role="alertdialog"], .menu')) return;
+      clearPicked();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [picked, endingPicked]);
+  const pickedSessions = order.filter((s) => picked.has(s.id));
   const [creatingProject, setCreatingProject] = useState(false);
   /** A session from the sidebar is over a page that is not a terminal: dropping opens it. */
   const [dropOpen, setDropOpen] = useState(false);
@@ -496,10 +527,17 @@ export function App() {
                 <SessionItem
                   key={s.id}
                   session={s}
-                  className={(effective.kind === 'session' && layout.focus === s.id ? ' active' : onScreen.has(s.id) ? ' shown' : '') + (s.unseen && s.kind !== 'shell' ? ' unseen' : '')}
-                  hint={(order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ` : '') + '⇧ clique abre ao lado · duplo clique renomeia · arraste ou ⌥↑↓ para mudar de lugar · clique direito move para um projeto'}
+                  className={(effective.kind === 'session' && layout.focus === s.id ? ' active' : onScreen.has(s.id) ? ' shown' : '') + (s.unseen && s.kind !== 'shell' ? ' unseen' : '') + (picked.has(s.id) ? ' picked' : '')}
+                  hint={
+                    picked.size
+                      ? 'Clique marca ou desmarca · ⇧ clique marca um intervalo · Esc desfaz a seleção'
+                      : (order.indexOf(s) < 9 ? `${MOD}${order.indexOf(s) + 1} · ` : '') + '⇧ clique abre ao lado · ⌘ clique seleciona várias · duplo clique renomeia · arraste ou ⌥↑↓ para mudar de lugar · clique direito para mais'
+                  }
                   workspaces={workspaces}
                   onMoveTo={(ws) => moveSession(s.id, ws, null)}
+                  picked={picked.has(s.id)}
+                  picking={picked.size > 0}
+                  onPick={(range) => pick(s.id, range)}
                   onOpen={(beside) => open(s.id, beside ? 'v' : null)}
                   dragging={dragging === s.id}
                   dropBefore={!!dragging && dropAt?.group === key && dropAt.before === s.id}
@@ -532,6 +570,22 @@ export function App() {
         })}
         {/* The empty space below the lists: dropping there takes a session out of its project. */}
         <div className="sidebar-rest" {...groupDrop('')} />
+        {pickedSessions.length > 0 && (
+          <div className="pick-bar" role="toolbar" aria-label="Sessões selecionadas">
+            <span className="pick-count">
+              {pickedSessions.length} {pickedSessions.length === 1 ? 'selecionada' : 'selecionadas'}
+            </span>
+            {pickedSessions.length < order.length && (
+              <button className="btn quiet" onClick={() => setPicked(new Set(order.map((s) => s.id)))} title="Seleciona todas as sessões da lista">
+                Marcar todas
+              </button>
+            )}
+            <span className="pick-actions">
+              <button className="btn quiet" onClick={clearPicked} title="Desfaz a seleção (Esc)">Cancelar</button>
+              <button className="btn danger" onClick={() => setEndingPicked(true)}>Encerrar</button>
+            </span>
+          </div>
+        )}
         {connection !== 'open' && <div className="conn-note">{connection === 'closed' ? 'Sem conexão com o daemon. Tentando de novo…' : 'Conectando…'}</div>}
         <div className="sidebar-foot">
           <IconButton icon="gear" label="Configurações: tema, fonte, avisos e atalhos" onClick={() => setSettingsAt('look')} />
@@ -732,6 +786,13 @@ export function App() {
           onScreen={paneIds.length}
           onHide={() => tab && setTabs((t) => closePane(t, tab.id, closing.id))}
           onClose={() => setClosing(null)}
+        />
+      )}
+      {endingPicked && pickedSessions.length > 0 && (
+        <EndSessions
+          sessions={pickedSessions}
+          onDone={clearPicked}
+          onClose={() => setEndingPicked(false)}
         />
       )}
       <Toasts />
@@ -1151,13 +1212,15 @@ function WorkspaceEditor({ ws, onClose, onRemoved }: { ws: Workspace; onClose: (
   );
 }
 
-/** A session's right-click menu in the sidebar: the projects it can go to. */
-function MoveMenu({ at, label, current, workspaces, onPick, onClose }: {
+/** A session's right-click menu in the sidebar: pick it to end with others, and the projects it can go to. */
+function MoveMenu({ at, label, current, workspaces, onPick, picked, onSelect, onClose }: {
   at: { x: number; y: number };
   label: string;
   current: string;
   workspaces: Workspace[];
   onPick: (ws: string) => void;
+  picked: boolean;
+  onSelect: () => void;
   onClose: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -1178,10 +1241,22 @@ function MoveMenu({ at, label, current, workspaces, onPick, onClose }: {
       document.removeEventListener('keydown', key);
     };
   }, []);
-  const items = [...workspaces.map((w) => ({ id: w.id, name: w.name, color: w.color })), { id: '', name: 'Sem projeto', color: null }];
+  const items = workspaces.length ? [...workspaces.map((w) => ({ id: w.id, name: w.name, color: w.color })), { id: '', name: 'Sem projeto', color: null }] : [];
   return (
-    <div className="menu context" ref={box} role="menu" aria-label={label} style={{ left: Math.min(at.x, window.innerWidth - 230), top: Math.min(at.y, window.innerHeight - 40 - items.length * 28) }}>
-      <div className="menu-info muted">Mover para</div>
+    <div className="menu context" ref={box} role="menu" aria-label={label} style={{ left: Math.min(at.x, window.innerWidth - 230), top: Math.min(at.y, window.innerHeight - 80 - items.length * 28) }}>
+      <button
+        role="menuitem"
+        className="menu-item"
+        onClick={() => {
+          onSelect();
+          onClose();
+        }}
+      >
+        {picked ? 'Desmarcar' : 'Selecionar para encerrar'}
+        <span className="menu-key">⌘ clique</span>
+      </button>
+      {items.length > 0 && <div className="menu-sep" />}
+      {items.length > 0 && <div className="menu-info muted">Mover para</div>}
       {items.map((w) => (
         <button
           key={w.id || 'none'}
@@ -1329,11 +1404,17 @@ function SideResizer({ width, onWidth }: { width: number; onWidth: (w: number) =
   );
 }
 
-function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore, onDragStart, onDragEnd, onDragOver, onDrop, onMove, workspaces, onMoveTo }: {
+function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore, onDragStart, onDragEnd, onDragOver, onDrop, onMove, workspaces, onMoveTo, picked, picking, onPick }: {
   session: SessionInfo;
   workspaces: Workspace[];
   /** Into a project ("" for none), at the end of its list. */
   onMoveTo: (ws: string) => void;
+  /** Part of the sidebar's selection, to be ended with the others. */
+  picked: boolean;
+  /** Some session is picked: a click picks instead of opening. */
+  picking: boolean;
+  /** Pick or unpick this one; `range` picks everything from the last one picked. */
+  onPick: (range: boolean) => void;
   className: string;
   hint: string;
   onOpen: (beside: boolean) => void;
@@ -1423,13 +1504,18 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
               onMove(e.key === 'ArrowUp' ? -1 : 1);
             }
           }}
-          onClick={(e) => onOpen(e.shiftKey)}
+          aria-pressed={picking ? picked : undefined}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey) onPick(false);
+            else if (picking) onPick(e.shiftKey);
+            else onOpen(e.shiftKey);
+          }}
           onContextMenu={(e) => {
-            if (!workspaces.length) return;
             e.preventDefault();
             setMenuAt({ x: e.clientX, y: e.clientY });
           }}
           onDoubleClick={() => {
+            if (picking) return;
             setValue(s.autoName ? '' : s.name);
             cancelled.current = false;
             setEditing(true);
@@ -1454,6 +1540,8 @@ function SessionItem({ session: s, className, hint, onOpen, dragging, dropBefore
           current={s.workspaceId ?? ''}
           workspaces={workspaces}
           onPick={onMoveTo}
+          picked={picked}
+          onSelect={() => onPick(false)}
           onClose={() => setMenuAt(null)}
         />
       )}
@@ -2670,6 +2758,77 @@ function CloseTerminal({ session, onScreen, onHide, onClose }: {
           </button>
           <button ref={primary} className="btn danger" disabled={busy} onClick={end}>
             {running ? 'Encerrar' : 'Fechar'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Ends the sessions picked in the sidebar, all at once, after asking. Running ones are finished and
+ * ended ones leave the list; worktree folders stay (each session's own button can remove one).
+ */
+function EndSessions({ sessions, onDone, onClose }: {
+  sessions: SessionInfo[];
+  onDone: () => void;
+  onClose: () => void;
+}) {
+  const primary = useRef<HTMLButtonElement>(null);
+  const [busy, setBusy] = useState(false);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    primary.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      close.current();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      before?.focus();
+    };
+  }, []);
+  const running = sessions.filter((s) => s.status !== 'exited').length;
+  const worktrees = sessions.filter((s) => s.worktree).length;
+  const n = sessions.length;
+  const end = async () => {
+    setBusy(true);
+    const results = await Promise.allSettled(sessions.map((s) => api.kill(s.id, false)));
+    const failed = results.filter((r) => r.status === 'rejected').length;
+    if (failed) toast(`${failed} de ${n} não ${failed === 1 ? 'encerrou' : 'encerraram'}. Tente de novo.`, 'error');
+    else toast(`${n} ${n === 1 ? 'sessão encerrada' : 'sessões encerradas'}`);
+    onDone();
+    onClose();
+  };
+  return (
+    <div className="overlay" onMouseDown={() => !busy && onClose()}>
+      <div className="confirm" role="alertdialog" aria-modal="true" aria-labelledby="end-title" aria-describedby="end-text" onMouseDown={(e) => e.stopPropagation()}>
+        <h2 id="end-title">Encerrar {n === 1 ? '1 sessão' : `${n} sessões`}?</h2>
+        <ul className="end-list" aria-label="Sessões que serão encerradas">
+          {sessions.map((s) => (
+            <li key={s.id}>
+              <KindMark s={s} />
+              <span className="end-name">{s.name}</span>
+              <span className="muted">{s.status === 'exited' ? 'já terminou' : s.kind === 'shell' ? 'shell' : programLabel(s)}</span>
+            </li>
+          ))}
+        </ul>
+        <p id="end-text" className="muted">
+          {running > 0
+            ? <>{running === n ? 'O processo de cada uma é finalizado.' : `${running} ainda ${running === 1 ? 'roda e é finalizada' : 'rodam e são finalizadas'}; as outras saem da lista.`}</>
+            : 'Todas já terminaram; elas saem da lista.'}
+          {worktrees > 0 && <> {worktrees === 1 ? 'A pasta da worktree fica.' : 'As pastas das worktrees ficam.'}</>}
+          {' '}Elas continuam na busca ({MOD}K) para abrir de novo.
+        </p>
+        <div className="confirm-actions">
+          <button className="btn quiet" disabled={busy} onClick={onClose}>Cancelar</button>
+          <button ref={primary} className="btn danger" disabled={busy} onClick={() => void end()}>
+            {busy ? 'Encerrando…' : 'Encerrar'}
           </button>
         </div>
       </div>
