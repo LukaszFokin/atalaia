@@ -3,6 +3,12 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## 0.16.2 — 2026-12-23
+
+- **Atalaia em inglês**: em Ajustes, escolha entre português e inglês. A página, os avisos do daemon, a linha do tempo, os menus do app e as notificações seguem o idioma escolhido.
+- **Fim da sessão sempre na linha do tempo**: quando uma sessão termina, isso aparece na linha do tempo na hora.
+- **Menos trabalho em segundo plano**: o Atalaia só investiga o processo do terminal quando ele pode esconder um agente.
+
 ## 0.16.1 — 2026-12-21
 
 - **Sessões voltam depois de reiniciar o Mac**: as que estavam abertas reabrem sozinhas quando o Atalaia sobe, com o mesmo nome, projeto e lugar na lista. As do Claude voltam na conversa em que estavam; as que já tinham terminado vão para Anteriores.
