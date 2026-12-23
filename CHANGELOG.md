@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.16.2 — 2026-12-23
 
 - **Atalaia em inglês**: em Ajustes, escolha entre português e inglês. A página, os avisos do daemon, a linha do tempo, os menus do app e as notificações seguem o idioma escolhido.
 - **Fim da sessão sempre na linha do tempo**: quando uma sessão termina, isso aparece na linha do tempo na hora.
