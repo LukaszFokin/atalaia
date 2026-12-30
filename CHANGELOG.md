@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.16.5 — 2026-12-30
 
 - **Sair do ⌘Enter também fica no fim da conversa**: voltar à divisão não pula mais para o começo, no Antigravity e em outros agentes que redesenham a conversa inteira. Se você rolar para cima, o terminal não puxa de volta.
 
