@@ -3,6 +3,10 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- **⌘Enter não pula mais para o começo da conversa**: ao maximizar um painel com o Claude (ou voltar à divisão), o terminal continua no fim, onde você estava.
+
 ## 0.16.3 — 2026-12-29
 
 - **Tela dividida sem limite**: uma aba aceita quantos terminais você quiser, não mais só 4. Vale para dividir, para arrastar uma sessão da barra lateral e para juntar duas abas.

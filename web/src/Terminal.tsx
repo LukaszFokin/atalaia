@@ -1,4 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit';
+import { clearsScrollback } from './scrollback.ts';
 import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Terminal as XTerm } from '@xterm/xterm';
@@ -262,9 +263,33 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
     document.addEventListener('visibilitychange', reportVisible);
     window.addEventListener('focus', reportVisible);
     window.addEventListener('blur', reportVisible);
+    const atEnd = () => term.buffer.active.viewportY >= term.buffer.active.baseY;
+    let endBeforeResize = true;
+    let resizedAt = 0;
+    /** Fit the pane; a new size goes to the program, which may redraw (see onmessage). */
+    const fitNow = () => {
+      const before = `${term.cols}x${term.rows}`;
+      const wasAtEnd = atEnd();
+      fit.fit();
+      if (`${term.cols}x${term.rows}` === before) return;
+      endBeforeResize = wasAtEnd;
+      resizedAt = Date.now();
+      send({ t: 'resize', cols: term.cols, rows: term.rows });
+    };
     ws.onmessage = (ev) => {
       if (ev.data instanceof ArrayBuffer) {
-        term.write(new Uint8Array(ev.data));
+        const bytes = new Uint8Array(ev.data);
+        // A program that redraws everything (Claude Code on a resize: ⌘Enter, a split) clears the
+        // scrollback with ESC[3J and prints it all again. xterm.js leaves the view at the top after
+        // that; if you were following the end, keep following it. Right after a resize, what counts
+        // is where you were before it: shrinking can leave the view off the end by itself.
+        const following = Date.now() - resizedAt < 2000 ? endBeforeResize : atEnd();
+        if (following && clearsScrollback(bytes)) {
+          term.write(bytes, () => {
+            term.scrollToBottom();
+            requestAnimationFrame(() => term.scrollToBottom());
+          });
+        } else term.write(bytes);
         return;
       }
       const msg = JSON.parse(String(ev.data)) as TermServerMessage;
@@ -281,18 +306,14 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
     const observer = new ResizeObserver(() => {
       window.clearTimeout(pending);
       pending = window.setTimeout(() => {
-        const before = `${term.cols}x${term.rows}`;
-        fit.fit();
-        if (`${term.cols}x${term.rows}` !== before) send({ t: 'resize', cols: term.cols, rows: term.rows });
+        fitNow();
       }, 60);
     });
     observer.observe(el);
     // Settings changed (here or on another page): the terminal follows at once, and fits again.
     const unsubscribe = subscribeSettings(() => {
       Object.assign(term.options, termOptions(getSettings()));
-      const before = `${term.cols}x${term.rows}`;
-      fit.fit();
-      if (`${term.cols}x${term.rows}` !== before) send({ t: 'resize', cols: term.cols, rows: term.rows });
+      fitNow();
     });
 
     // A font that arrives after the first fit changes the cell's size: without fitting again the
@@ -300,9 +321,7 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
     let alive = true;
     const refit = () => {
       if (!alive) return;
-      const before = `${term.cols}x${term.rows}`;
-      fit.fit();
-      if (`${term.cols}x${term.rows}` !== before) send({ t: 'resize', cols: term.cols, rows: term.rows });
+      fitNow();
     };
     document.fonts?.addEventListener('loadingdone', refit);
     void document.fonts?.ready.then(refit);
