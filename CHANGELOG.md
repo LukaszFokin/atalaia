@@ -3,6 +3,10 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
+## Próxima versão
+
+- **Sair do ⌘Enter também fica no fim da conversa**: voltar à divisão não pula mais para o começo, no Antigravity e em outros agentes que redesenham a conversa inteira. Se você rolar para cima, o terminal não puxa de volta.
+
 ## 0.16.4 — 2026-12-30
 
 - **⌘Enter não pula mais para o começo da conversa**: ao maximizar um painel com o Claude (ou voltar à divisão), o terminal continua no fim, onde você estava.

@@ -264,30 +264,51 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
     window.addEventListener('focus', reportVisible);
     window.addEventListener('blur', reportVisible);
     const atEnd = () => term.buffer.active.viewportY >= term.buffer.active.baseY;
-    let endBeforeResize = true;
-    let resizedAt = 0;
-    /** Fit the pane; a new size goes to the program, which may redraw (see onmessage). */
+    // A program that redraws everything on a resize (Antigravity, Claude Code: ⌘Enter, a split) clears the
+    // scrollback with ESC[3J and prints it all again, sometimes in pieces and a moment later.
+    // xterm.js leaves the view at the top after that. If you were following the end when the size
+    // changed, the view sticks to the end for a while; scrolling yourself lets go.
+    let stickUntil = 0;
+    const sticking = () => Date.now() < stickUntil;
+    const toEnd = () => {
+      if (!atEnd()) term.scrollToBottom();
+    };
+    /** Fit the pane; a new size goes to the program, which may redraw. */
     const fitNow = () => {
       const before = `${term.cols}x${term.rows}`;
-      const wasAtEnd = atEnd();
+      const follow = atEnd() || sticking();
       fit.fit();
       if (`${term.cols}x${term.rows}` === before) return;
-      endBeforeResize = wasAtEnd;
-      resizedAt = Date.now();
+      if (follow) {
+        stickUntil = Date.now() + 3000;
+        toEnd();
+      }
       send({ t: 'resize', cols: term.cols, rows: term.rows });
     };
+    const letGo = () => {
+      stickUntil = 0;
+    };
+    el.addEventListener('wheel', letGo, { capture: true, passive: true });
+    el.addEventListener('mousedown', letGo, { capture: true });
+    // The view moved off the end while sticking: back. Two ways it moves: xterm's own scroll (a
+    // redraw), and the scroll event the browser fires when ESC[3J shrinks the scroll area, which
+    // xterm takes for you scrolling and follows without telling onScroll (and only after this
+    // listener runs, so the check waits for the next frame).
+    const backToEnd = () => {
+      if (sticking()) requestAnimationFrame(toEnd);
+    };
+    const scrollSub = term.onScroll(backToEnd);
+    const viewport = el.querySelector('.xterm-viewport');
+    viewport?.addEventListener('scroll', backToEnd);
     ws.onmessage = (ev) => {
       if (ev.data instanceof ArrayBuffer) {
         const bytes = new Uint8Array(ev.data);
-        // A program that redraws everything (Claude Code on a resize: ⌘Enter, a split) clears the
-        // scrollback with ESC[3J and prints it all again. xterm.js leaves the view at the top after
-        // that; if you were following the end, keep following it. Right after a resize, what counts
-        // is where you were before it: shrinking can leave the view off the end by itself.
-        const following = Date.now() - resizedAt < 2000 ? endBeforeResize : atEnd();
-        if (following && clearsScrollback(bytes)) {
+        // Outside a resize, a full redraw (ESC[3J) still keeps you at the end if you were there.
+        if (atEnd() && clearsScrollback(bytes)) stickUntil = Math.max(stickUntil, Date.now() + 1000);
+        if (sticking()) {
           term.write(bytes, () => {
-            term.scrollToBottom();
-            requestAnimationFrame(() => term.scrollToBottom());
+            toEnd();
+            requestAnimationFrame(toEnd);
           });
         } else term.write(bytes);
         return;
@@ -335,6 +356,10 @@ export function Terminal({ sessionId, focused, onFocus, onExited }: Props) {
       window.removeEventListener('blur', reportVisible);
       term.textarea?.removeEventListener('focus', onTextareaFocus);
       observer.disconnect();
+      scrollSub.dispose();
+      viewport?.removeEventListener('scroll', backToEnd);
+      el.removeEventListener('wheel', letGo, { capture: true });
+      el.removeEventListener('mousedown', letGo, { capture: true });
       window.clearTimeout(pending);
       dataSub.dispose();
       ws.onclose = null;
