@@ -249,7 +249,6 @@ export const en: Messages = {
     max: (v: string) => `max ${v}`,
   },
   app: {
-    maxPanes: (n: number) => `At most ${n} terminals on screen.`,
     noAccess: 'No access',
     noAccessBefore: 'Open the Atalaia app, or run',
     noAccessAfter: 'in its folder. That opens a login link that works once.',
@@ -428,7 +427,6 @@ export const en: Messages = {
     hidePane: (key: string) => `Take off the screen (${key}). The session keeps running.`,
     hidePaneNamed: (name: string) => `Take ${name} off the screen`,
     joinHere: 'Join on this side',
-    maxPanesShort: (n: number) => `At most ${n} terminals on screen`,
     openHere: 'Open on this side',
     putHere: 'Put on this side',
     openInPlace: 'Open in its place',

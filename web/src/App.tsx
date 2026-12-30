@@ -11,7 +11,7 @@ import { NO_TRAIL, step as trailStep, visit, type Place, type Trail } from './hi
 import { PromptPicker, QueuePrompts } from './Prompts.tsx';
 import { byUrgency, needsYou, searchPast, searchSessions } from './search.ts';
 import { addComment, discardReview, editComment, placeOf, removeComment, reviewMessage, useReview, type ReviewComment } from './review.ts';
-import { dividers, leaves, MAX_PANES, movePane, neighbour, rects, setRatio, sideAt, spotAt, type Dir, type Divider, type Layout, type Spot } from './layout.ts';
+import { dividers, leaves, movePane, neighbour, rects, setRatio, sideAt, spotAt, type Dir, type Divider, type Layout, type Spot } from './layout.ts';
 import { activeTab, canMerge, closePane, closeTab, dropSession, loadTabs, mergeTab, moveTab, openFile, openPage, openProject, openSession, prune, saveTabs, withLayout, type FileTab, type Page, type Tab, type Tabs } from './tabs.ts';
 import { Icon, type IconName } from './Icons.tsx';
 import { AgentLogo, hasLogo } from './AgentLogo.tsx';
@@ -262,8 +262,7 @@ export function App() {
         newShell(null);
         return true;
       case 'split':
-        if (inSession && paneIds.length >= MAX_PANES) toast(tx.app.maxPanes(MAX_PANES));
-        else newShell(a.dir);
+        newShell(a.dir);
         return true;
       case 'closePane':
         // Asks first: end the session, or only take it off the screen. Other tabs just close.
@@ -563,7 +562,6 @@ export function App() {
                   session={current}
                   workspace={current.workspaceId ? wsById.get(current.workspaceId) ?? null : null}
                   workspaces={workspaces}
-                  canSplit={paneIds.length < MAX_PANES}
                   onSplit={(dir) => run({ kind: 'split', dir })}
                   onRename={() => tab && setRenaming(tab.id)}
                 />
@@ -661,7 +659,7 @@ export function App() {
                   if (tab) setTabs((t) => dropSession(t, tab.id, id, target, spot));
                   dragEnd();
                 }}
-                incomingTab={tab && tabDrag && tabDrag !== tab.id && tabs.list.find((x) => x.id === tabDrag)?.kind === 'session' ? { fits: canMerge(tabs, tabDrag, tab.id) } : null}
+                incomingTab={!!tab && !!tabDrag && canMerge(tabs, tabDrag, tab.id)}
                 onDropTab={(target, spot) => {
                   if (tab && tabDrag) setTabs((t) => mergeTab(t, tabDrag, tab.id, target, spot));
                   setTabDrag(null);
@@ -2248,7 +2246,7 @@ function SessionView({ panes, rects, splits, onRatio, zoomed, onZoom, session, o
   incoming: string | null;
   onDropSession: (id: string, target: string, spot: Spot) => void;
   /** Another session tab being dragged from the tab bar: its terminals go beside one of these, if they fit. */
-  incomingTab: { fits: boolean } | null;
+  incomingTab: boolean;
   onDropTab: (target: string, spot: Exclude<Spot, 'swap'>) => void;
   /** A pane dragged by its title bar onto another: they trade places, or it goes to that side. */
   onMovePane: (id: string, target: string, spot: Spot) => void;
@@ -2276,13 +2274,12 @@ function SessionView({ panes, rects, splits, onRatio, zoomed, onZoom, session, o
   };
   // A title bar dragged here, or a session from the sidebar.
   const dragged = paneDrag ?? incoming;
-  // From the sidebar and not on screen yet: it opens here. With the screen full, only in a place.
+  // From the sidebar and not on screen yet: it opens here.
   const bringing = !paneDrag && !!incoming && !panes.some((p) => p.id === incoming);
-  const spotOf = (spot: Spot): Spot => (bringing && panes.length >= MAX_PANES ? 'swap' : spot);
   const spotHere = (e: React.DragEvent<HTMLElement>): Spot => {
     const r = e.currentTarget.getBoundingClientRect();
     const [x, y] = [e.clientX - r.left, e.clientY - r.top];
-    return incomingTab && !paneDrag ? sideAt(x, y, r.width, r.height) : spotOf(spotAt(x, y, r.width, r.height));
+    return incomingTab && !paneDrag ? sideAt(x, y, r.width, r.height) : spotAt(x, y, r.width, r.height);
   };
   // The sidebar's drag ended somewhere else: no hint left behind.
   useEffect(() => {
@@ -2355,7 +2352,7 @@ function SessionView({ panes, rects, splits, onRatio, zoomed, onZoom, session, o
                     className="pane-drop"
                     onDragOver={(e) => {
                       e.preventDefault();
-                      e.dataTransfer.dropEffect = incomingTab && !paneDrag && !incomingTab.fits ? 'none' : 'move';
+                      e.dataTransfer.dropEffect = 'move';
                       const spot = spotHere(e);
                       if (over?.id !== s.id || over.spot !== spot) setOver({ id: s.id, spot });
                     }}
@@ -2367,14 +2364,14 @@ function SessionView({ panes, rects, splits, onRatio, zoomed, onZoom, session, o
                       const spot = spotHere(e);
                       if (paneDrag) onMovePane(paneDrag, s.id, spot);
                       else if (incoming) onDropSession(incoming, s.id, spot);
-                      else if (incomingTab?.fits && spot !== 'swap') onDropTab(s.id, spot);
+                      else if (incomingTab && spot !== 'swap') onDropTab(s.id, spot);
                       endPaneDrag();
                     }}
                   >
                     {over?.id === s.id && (
-                      <div className={'pane-drop-hint ' + over.spot + (incomingTab && !paneDrag && !incomingTab.fits ? ' full' : '')}>
+                      <div className={'pane-drop-hint ' + over.spot}>
                         {incomingTab && !paneDrag
-                          ? incomingTab.fits ? tx.app.joinHere : tx.app.maxPanesShort(MAX_PANES)
+                          ? tx.app.joinHere
                           : over.spot !== 'swap' ? (bringing ? tx.app.openHere : tx.app.putHere) : bringing ? tx.app.openInPlace : tx.app.swap}
                       </div>
                     )}
@@ -4059,11 +4056,10 @@ function TabRename({ session: s, onDone }: { session: SessionInfo; onDone: () =>
 }
 
 /** A session tab's actions: split, editor, and the rest in a menu with what the session is running. */
-function SessionActions({ session, workspace, workspaces, canSplit, onSplit, onRename }: {
+function SessionActions({ session, workspace, workspaces, onSplit, onRename }: {
   session: SessionInfo;
   workspace: Workspace | null;
   workspaces: Workspace[];
-  canSplit: boolean;
   onSplit: (dir: Dir) => void;
   onRename: () => void;
 }) {
@@ -4087,8 +4083,8 @@ function SessionActions({ session, workspace, workspaces, canSplit, onSplit, onR
   return (
     <>
       {session.resumable && <ResumeButton session={session} className="btn small primary" />}
-      <IconButton icon="splitV" label={tx.app.splitBeside(`${MOD}D`)} disabled={!canSplit} onClick={() => onSplit('v')} />
-      <IconButton icon="splitH" label={tx.app.splitBelow(`${MOD}⇧D`)} disabled={!canSplit} onClick={() => onSplit('h')} />
+      <IconButton icon="splitV" label={tx.app.splitBeside(`${MOD}D`)} onClick={() => onSplit('v')} />
+      <IconButton icon="splitH" label={tx.app.splitBelow(`${MOD}⇧D`)} onClick={() => onSplit('h')} />
       <IconButton icon="code" label={tx.app.openFolderInEditor} onClick={() => openInEditor(session.id)} />
       <div className="menu-wrap" ref={box}>
         <IconButton icon="more" label={tx.app.more} on={menu} onClick={() => setMenu((m) => !m)} />

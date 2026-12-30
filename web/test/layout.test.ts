@@ -16,11 +16,16 @@ test('⌘D splits side by side, ⌘⇧D one above the other, inside the focused 
   assert.deepEqual(r.get('c'), { x: 50, y: 50, w: 50, h: 50 });
 });
 
-test('at most 4 panes; past that the session takes the focused pane', () => {
+test('no limit on panes: each split adds one', () => {
   let l = empty;
-  for (const id of ['a', 'b', 'c', 'd', 'e']) l = place(l, id, 'h');
-  assert.deepEqual(leaves(l.root), ['a', 'b', 'c', 'e']);
-  assert.equal(l.focus, 'e');
+  for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) l = place(l, id, 'h');
+  assert.deepEqual(leaves(l.root), ['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.equal(l.focus, 'f');
+  l = place(l, 'g', null);
+  assert.deepEqual(leaves(l.root), ['a', 'b', 'c', 'd', 'e', 'g'], 'without a split it takes the focused pane');
+  assert.equal(l.focus, 'g');
+  const wide = parseLayout(JSON.stringify({ panes: ['a', 'b', 'c', 'd', 'e', 'f'] }));
+  assert.equal(leaves(wide.root).length, 6, 'a saved layout keeps every pane');
 });
 
 test('closing a pane gives its space to the neighbour and moves the keyboard', () => {
@@ -92,7 +97,7 @@ test('the spot under the pointer: a quarter in from an edge, else the middle', (
   assert.equal(spotAt(50, 50, 100, 100), 'swap');
 });
 
-test('a session brought in from outside splits the pane it lands on; with the screen full it takes the place', () => {
+test('a session brought in from outside splits the pane it lands on, or takes its place in the middle', () => {
   let l: Layout = { root: { t: 'pane', id: 'a' }, focus: 'a' };
   l = insertPane(l, 'b', 'a', 'right');
   assert.deepEqual(leaves(l.root), ['a', 'b']);
@@ -101,11 +106,13 @@ test('a session brought in from outside splits the pane it lands on; with the sc
   l = insertPane(l, 'd', 'b', 'bottom');
   assert.deepEqual(leaves(l.root), ['c', 'a', 'b', 'd']);
   l = insertPane(l, 'e', 'a', 'left');
-  assert.deepEqual(leaves(l.root), ['c', 'e', 'b', 'd'], 'full: it replaces a');
+  assert.deepEqual(leaves(l.root), ['c', 'e', 'a', 'b', 'd'], 'a fifth one still splits');
+  l = insertPane(l, 'f', 'a', 'swap');
+  assert.deepEqual(leaves(l.root), ['c', 'e', 'f', 'b', 'd'], 'in the middle: it replaces a');
   assert.equal(insertPane(l, 'b', 'c', 'left'), l, 'already on screen: unchanged');
 });
 
-test('a whole split goes beside a pane; never past the limit; the side is the nearest edge', () => {
+test('a whole split goes beside a pane; the side is the nearest edge', () => {
   const l: Layout = { root: { t: 'pane', id: 'a' }, focus: 'a' };
   const tree = { t: 'split', dir: 'h', a: { t: 'pane', id: 'b' }, b: { t: 'pane', id: 'c' } } as const;
   const m = insertTree(l, tree, 'a', 'right', 'c');
@@ -113,7 +120,7 @@ test('a whole split goes beside a pane; never past the limit; the side is the ne
   assert.equal(m.focus, 'c');
   assert.equal(insertTree(l, tree, 'a', 'top').focus, 'b');
   const big = { t: 'split', dir: 'v', a: tree, b: { t: 'split', dir: 'v', a: { t: 'pane', id: 'd' }, b: { t: 'pane', id: 'e' } } } as const;
-  assert.equal(insertTree(l, big, 'a', 'left'), l, 'five would not fit');
+  assert.deepEqual(leaves(insertTree(l, big, 'a', 'left').root), ['b', 'c', 'd', 'e', 'a'], 'any size fits');
   assert.equal(insertTree(l, { t: 'pane', id: 'a' }, 'a', 'left'), l);
   assert.equal(sideAt(5, 50, 100, 100), 'left');
   assert.equal(sideAt(50, 49, 100, 100), 'top');

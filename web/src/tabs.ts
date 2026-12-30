@@ -2,7 +2,7 @@
 // the others show one screen each: the overview, a project, a file, pull requests, usage, the launcher.
 // Kept in localStorage across reloads.
 
-import { insertPane, insertTree, leaves, MAX_PANES, movePane, parseLayout, place, unplace, type Dir, type Layout, type Spot } from './layout.ts';
+import { insertPane, insertTree, leaves, movePane, parseLayout, place, unplace, type Dir, type Layout, type Spot } from './layout.ts';
 
 export type Page = 'overview' | 'pulls' | 'usage' | 'new';
 
@@ -98,11 +98,11 @@ export function dropSession(t: Tabs, tabId: string, session: string, target: str
   return { ...withLayout(base, tabId, (l) => insertPane(l, session, target, spot)), active: tabId };
 }
 
-/** Whether session tab `from` can join session tab `to`: two different ones, and room on screen for all. */
+/** Whether session tab `from` can join session tab `to`: two different session tabs. */
 export function canMerge(t: Tabs, from: string, to: string): boolean {
   const a = t.list.find((x) => x.id === from);
   const b = t.list.find((x) => x.id === to);
-  return from !== to && a?.kind === 'session' && b?.kind === 'session' && leaves(a.layout.root).length + leaves(b.layout.root).length <= MAX_PANES;
+  return from !== to && a?.kind === 'session' && b?.kind === 'session';
 }
 
 /**

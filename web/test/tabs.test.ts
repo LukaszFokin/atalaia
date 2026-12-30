@@ -125,10 +125,11 @@ test('a tab dragged onto a terminal of another joins it on that side, keeping it
   assert.equal(panes('t:a')!.focus, 'c', 'the terminal that had the keyboard keeps it');
   t = mergeTab(t, 't:d', 't:a', 'a', 'bottom');
   assert.deepEqual(leaves(panes('t:a')!.root), ['b', 'c', 'a', 'd']);
-  // Full: four terminals at most.
+  // No limit: a fifth terminal joins too.
   t = openSession(t, 'e');
-  assert.equal(canMerge(t, 't:e', 't:a'), false);
-  assert.equal(mergeTab(t, 't:e', 't:a', 'a', 'right'), t);
+  assert.equal(canMerge(t, 't:e', 't:a'), true);
+  t = mergeTab(t, 't:e', 't:a', 'a', 'right');
+  assert.deepEqual(leaves(panes('t:a')!.root), ['b', 'c', 'a', 'e', 'd']);
   // Onto itself, or a tab that is not a session: nothing.
   assert.equal(canMerge(t, 't:a', 't:a'), false);
   const o = openPage(t, 'overview');

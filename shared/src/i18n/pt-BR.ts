@@ -248,7 +248,6 @@ export const ptBR = {
     max: (v: string) => `máximo ${v}`,
   },
   app: {
-    maxPanes: (n: number) => `No máximo ${n} terminais na tela.`,
     noAccess: 'Sem acesso',
     noAccessBefore: 'Abra o app Atalaia, ou rode',
     noAccessAfter: 'na pasta dele. Isso abre um link de login que vale uma vez.',
@@ -427,7 +426,6 @@ export const ptBR = {
     hidePane: (key: string) => `Tirar da tela (${key}). A sessão continua rodando.`,
     hidePaneNamed: (name: string) => `Tirar ${name} da tela`,
     joinHere: 'Juntar deste lado',
-    maxPanesShort: (n: number) => `No máximo ${n} terminais na tela`,
     openHere: 'Abrir deste lado',
     putHere: 'Pôr deste lado',
     openInPlace: 'Abrir no lugar',

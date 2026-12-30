@@ -1,5 +1,5 @@
 // The terminals on screen, as a tree of splits: each split cuts its space in half, side by side
-// ('v', a vertical line between them) or one above the other ('h'). At most MAX_PANES terminals.
+// ('v', a vertical line between them) or one above the other ('h'). As many terminals as you like.
 // Kept in localStorage across reloads.
 
 export type Dir = 'v' | 'h';
@@ -17,7 +17,8 @@ export interface Rect {
   h: number;
 }
 
-export const MAX_PANES = 4;
+/** How deep a saved layout may nest: a guard against a corrupt one, far past any real screen. */
+const MAX_DEPTH = 64;
 const KEY = 'torre.layout';
 
 /** The sessions on screen, in reading order (left to right, top to bottom). */
@@ -107,7 +108,7 @@ export function place(l: Layout, id: string, split: Dir | null): Layout {
   if (ids.includes(id)) return { ...l, focus: id };
   if (!l.root) return { root: { t: 'pane', id }, focus: id };
   const target = l.focus && ids.includes(l.focus) ? l.focus : ids[0]!;
-  if (split && ids.length < MAX_PANES) {
+  if (split) {
     return { root: map(l.root, (p) => (p.id === target ? { t: 'split', dir: split, a: p, b: { t: 'pane', id } } : p)), focus: id };
   }
   return { root: map(l.root, (p) => (p.id === target ? { t: 'pane', id } : p)), focus: id };
@@ -152,13 +153,13 @@ export function movePane(l: Layout, id: string, target: string, spot: Spot): Lay
 
 /**
  * Put session `id`, not on screen yet, onto pane `target` (dragged in from the sidebar): beside it,
- * or in its place. With the screen full it can only take a place. It gets the keyboard.
+ * or in its place. It gets the keyboard.
  */
 export function insertPane(l: Layout, id: string, target: string, spot: Spot): Layout {
   const ids = leaves(l.root);
   if (!l.root || ids.includes(id) || !ids.includes(target)) return l;
   const moved: Node = { t: 'pane', id };
-  if (spot === 'swap' || ids.length >= MAX_PANES) return { root: map(l.root, (p) => (p.id === target ? moved : p)), focus: id };
+  if (spot === 'swap') return { root: map(l.root, (p) => (p.id === target ? moved : p)), focus: id };
   const dir: Dir = spot === 'left' || spot === 'right' ? 'v' : 'h';
   const first = spot === 'left' || spot === 'top';
   return { root: map(l.root, (p) => (p.id === target ? { t: 'split', dir, a: first ? moved : p, b: first ? p : moved } : p)), focus: id };
@@ -166,12 +167,12 @@ export function insertPane(l: Layout, id: string, target: string, spot: Spot): L
 
 /**
  * Put a whole split (`node`, none of it on screen yet) beside pane `target`, on side `spot`: a tab
- * dragged onto another tab's terminal. Too many panes, or a pane already here: no change.
+ * dragged onto another tab's terminal. A pane already here: no change.
  */
 export function insertTree(l: Layout, node: Node, target: string, spot: Exclude<Spot, 'swap'>, focus: string | null = null): Layout {
   const ids = leaves(l.root);
   const adding = leaves(node);
-  if (!l.root || !ids.includes(target) || adding.some((id) => ids.includes(id)) || ids.length + adding.length > MAX_PANES) return l;
+  if (!l.root || !ids.includes(target) || adding.some((id) => ids.includes(id))) return l;
   const dir: Dir = spot === 'left' || spot === 'right' ? 'v' : 'h';
   const first = spot === 'left' || spot === 'top';
   const root = map(l.root, (p) => (p.id === target ? { t: 'split', dir, a: first ? node : p, b: first ? p : node } : p));
@@ -194,7 +195,7 @@ export function spotAt(x: number, y: number, w: number, h: number): Spot {
 }
 
 function valid(n: unknown, depth = 0): n is Node {
-  if (!n || typeof n !== 'object' || depth > MAX_PANES) return false;
+  if (!n || typeof n !== 'object' || depth > MAX_DEPTH) return false;
   const x = n as Record<string, unknown>;
   if (x.t === 'pane') return typeof x.id === 'string';
   const r = x.r === undefined || (typeof x.r === 'number' && x.r > 0 && x.r < 1);
@@ -206,9 +207,9 @@ export function parseLayout(text: string | null): Layout {
   try {
     const l = JSON.parse(text ?? '') as { root?: unknown; panes?: unknown; focus?: unknown };
     let root: Node | null = null;
-    if (valid(l.root) && leaves(l.root).length <= MAX_PANES) root = l.root;
+    if (valid(l.root)) root = l.root;
     else if (Array.isArray(l.panes) && l.panes.every((p) => typeof p === 'string')) {
-      for (const id of (l.panes as string[]).slice(0, MAX_PANES)) {
+      for (const id of l.panes as string[]) {
         root = root ? { t: 'split', dir: 'v', a: root, b: { t: 'pane', id } } : { t: 'pane', id };
       }
     }
