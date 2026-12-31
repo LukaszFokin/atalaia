@@ -33,6 +33,12 @@ export function emptyFacts(): TranscriptFacts {
   return { prUrls: new Set(), places: new Set(), commands: new Map(), ended: new Set(), launched: new Map(), ask: null, reply: null, limit: null };
 }
 
+/**
+ * A copy of a string that does not point into the text it came from. A regex capture is a slice of
+ * the whole chunk read from the file; keeping one keeps the whole chunk alive.
+ */
+const own = (s: string): string => Buffer.from(s, 'utf8').toString('utf8');
+
 const SAID_ASSISTANT = /"type"\s*:\s*"assistant"/;
 const SAID_USER = /"type"\s*:\s*"user"/;
 const SAID_TEXT = /"type"\s*:\s*"text"/;
@@ -61,7 +67,7 @@ function scanSaid(line: string, facts: TranscriptFacts): void {
   const text = parts.join('\n\n').trim();
   if (!text || (rec.type === 'user' && text.startsWith('<'))) return;
   const at = Date.parse(rec.timestamp ?? '');
-  const said = { text: text.length > SAID_MAX ? text.slice(0, SAID_MAX).trimEnd() + '…' : text, at: Number.isFinite(at) ? at : Date.now() };
+  const said = { text: text.length > SAID_MAX ? own(text.slice(0, SAID_MAX).trimEnd() + '…') : text, at: Number.isFinite(at) ? at : Date.now() };
   if (rec.type === 'user') {
     facts.ask = said;
     // A new question: the answer to the last one is no longer the reply to it, and a limit hit before is past.
@@ -111,7 +117,7 @@ function unescape(s: string): string {
   try {
     return JSON.parse(`"${s}"`) as string;
   } catch {
-    return s;
+    return own(s);
   }
 }
 
@@ -121,18 +127,19 @@ export function scanLines(text: string, facts: TranscriptFacts): void {
     if (!line.includes('"type":"api-request')) scanSaid(line, facts);
     if (line.includes('"pr-link"')) {
       const m = PR_URL.exec(line);
-      if (m) facts.prUrls.add(m[1]!);
+      if (m) facts.prUrls.add(own(m[1]!));
     }
     // Background work. The requests Claude sends (api-request records) repeat the tool list: skipped.
     if (!line.includes('"type":"api-request')) {
-      if (line.includes('<task-notification>')) for (const m of line.matchAll(TASK_ID)) facts.ended.add(m[1]!);
+      if (line.includes('<task-notification>')) for (const m of line.matchAll(TASK_ID)) facts.ended.add(own(m[1]!));
       if (line.includes('"run_in_background"') || line.includes('"TaskStop"') || line.includes('"KillShell"')) scanAssistant(line, facts);
       const bg = BG_TASK.exec(line);
       if (bg) {
         const call = TOOL_USE_ID.exec(line)?.[1];
         const what = (call && facts.launched.get(call)) || { label: m.daemon.bgCommand, detail: '' };
         const at = Date.parse(TIMESTAMP.exec(line)?.[1] ?? '');
-        facts.commands.set(bg[1]!, { id: bg[1]!, kind: 'command', ...what, startedAt: Number.isFinite(at) ? at : Date.now(), background: true });
+        const id = own(bg[1]!);
+        facts.commands.set(id, { id, kind: 'command', ...what, startedAt: Number.isFinite(at) ? at : Date.now(), background: true });
         if (call) facts.launched.delete(call);
       }
     }
@@ -146,11 +153,14 @@ export function scanLines(text: string, facts: TranscriptFacts): void {
 }
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CHUNK = 8 << 20;
+const CHUNK = 1 << 20;
+/** A conversation not asked about for this long is forgotten; read again from the start if asked. */
+const IDLE_MS = 6 * 3600_000;
 
 export class Transcripts {
   private readonly root: string;
-  private files = new Map<string, { path: string | null; offset: number; facts: TranscriptFacts; lookedAt: number }>();
+  private files = new Map<string, { path: string | null; offset: number; facts: TranscriptFacts; lookedAt: number; usedAt: number }>();
+  private sweptAt = Date.now();
 
   constructor(root = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'projects')) {
     this.root = root;
@@ -158,11 +168,17 @@ export class Transcripts {
 
   /** What the conversation with this id did so far; empty while its file is not found. */
   async facts(sessionId: string): Promise<TranscriptFacts> {
+    const now = Date.now();
+    if (now - this.sweptAt > 600_000) {
+      this.sweptAt = now;
+      for (const [id, old] of this.files) if (now - old.usedAt > IDLE_MS) this.files.delete(id);
+    }
     let f = this.files.get(sessionId);
     if (!f) {
-      f = { path: null, offset: 0, facts: emptyFacts(), lookedAt: 0 };
+      f = { path: null, offset: 0, facts: emptyFacts(), lookedAt: 0, usedAt: now };
       this.files.set(sessionId, f);
     }
+    f.usedAt = now;
     if (!ID.test(sessionId)) return f.facts;
     if (!f.path || !existsSync(f.path)) {
       // Looking for it means listing the project folders: not more than once a minute per conversation.
@@ -231,19 +247,29 @@ export class Transcripts {
     const fh = await open(f.path!, 'r').catch(() => null);
     if (!fh) return;
     try {
-      let rest = '';
-      while (f.offset < size) {
-        const buf = Buffer.alloc(Math.min(CHUNK, size - f.offset));
-        const { bytesRead } = await fh.read(buf, 0, buf.length, f.offset);
+      // Cut on the newline byte, so a character split between two reads is never decoded in halves.
+      // A line longer than a read is gathered until it ends.
+      const buf = Buffer.allocUnsafe(Math.min(CHUNK, size - f.offset));
+      let parts: Buffer[] = [];
+      let start = f.offset;
+      let pos = f.offset;
+      while (pos < size) {
+        const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, size - pos), pos);
         if (!bytesRead) break;
-        f.offset += bytesRead;
-        const text = rest + buf.subarray(0, bytesRead).toString('utf8');
-        const cut = text.lastIndexOf('\n');
-        scanLines(text.slice(0, cut + 1), f.facts);
-        rest = text.slice(cut + 1);
+        pos += bytesRead;
+        const chunk = buf.subarray(0, bytesRead);
+        const cut = chunk.lastIndexOf(0x0a);
+        if (cut < 0) {
+          parts.push(Buffer.from(chunk));
+          continue;
+        }
+        const head = chunk.subarray(0, cut + 1);
+        scanLines((parts.length ? Buffer.concat([...parts, head]) : head).toString('utf8'), f.facts);
+        start = pos - bytesRead + cut + 1;
+        parts = cut + 1 < bytesRead ? [Buffer.from(chunk.subarray(cut + 1))] : [];
       }
       // A line still being written is read again next time.
-      f.offset -= Buffer.byteLength(rest);
+      f.offset = start;
     } finally {
       await fh.close();
     }

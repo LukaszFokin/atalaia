@@ -50,6 +50,20 @@ const MSG = /"message":\{"model":"([^"]+)","id":"(msg_[\w-]+)"/;
 const AT = /"timestamp":"([^"]+)"/;
 const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
+/**
+ * A copy of a short ASCII string that does not point into the text it came from. A regex capture
+ * is a slice of the whole chunk read from the file; keeping one keeps the whole chunk alive.
+ */
+export const own = (s: string): string => Buffer.from(s, 'latin1').toString('latin1');
+
+/** Model names, one copy each: there are only a few, and every reply has one. */
+const MODELS = new Map<string, string>();
+const modelName = (s: string): string => {
+  let v = MODELS.get(s);
+  if (v === undefined) MODELS.set((v = own(s)), v);
+  return v;
+};
+
 /** The top-level usage object of a record: the last one on the line, after the message's content. */
 function usageOf(line: string): Record<string, unknown> | null {
   const i = line.lastIndexOf('"usage":{');
@@ -93,9 +107,9 @@ export function scanUsage(text: string, into: Map<string, Reply>, onLimit?: (at:
     const cw = (u.cache_creation ?? {}) as Record<string, unknown>;
     const write = n(u.cache_creation_input_tokens);
     const w1h = n(cw.ephemeral_1h_input_tokens);
-    into.set(m[2]!, {
+    into.set(own(m[2]!), {
       at,
-      model: m[1]!,
+      model: modelName(m[1]!),
       input: n(u.input_tokens),
       output: n(u.output_tokens),
       cacheWrite1h: w1h,
@@ -117,7 +131,9 @@ interface FileState {
 }
 
 const MONTH_MS = 31 * 24 * 3600 * 1000;
-const CHUNK = 8 << 20;
+/** Read 1 MB at a time, into one buffer; a longer line, up to 8 MB, gets a window of its own. */
+const CHUNK = 1 << 20;
+const LONGEST_LINE = 8 << 20;
 
 export class UsageIndex {
   private readonly root: string;
@@ -141,26 +157,32 @@ export class UsageIndex {
 
   private async scan(): Promise<void> {
     const since = Date.now() - MONTH_MS;
-    const projects = await readdir(this.root, { withFileTypes: true }).catch(() => []);
+    const seen = new Set<string>();
+    const buf = Buffer.allocUnsafe(CHUNK);
+    const projects = await readdir(this.root, { withFileTypes: true }).catch(() => null);
+    if (!projects) return;
     for (const p of projects) {
       if (!p.isDirectory()) continue;
       const dir = join(this.root, p.name);
       const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
       for (const e of entries) {
-        if (e.isFile() && e.name.endsWith('.jsonl')) await this.readFile(join(dir, e.name), e.name.slice(0, -6), p.name, since);
+        if (e.isFile() && e.name.endsWith('.jsonl')) await this.readFile(join(dir, e.name), e.name.slice(0, -6), p.name, since, buf, seen);
         else if (e.isDirectory()) {
           const sub = join(dir, e.name, 'subagents');
           for (const s of await readdir(sub).catch(() => [] as string[])) {
-            if (s.endsWith('.jsonl')) await this.readFile(join(sub, s), e.name, p.name, since);
+            if (s.endsWith('.jsonl')) await this.readFile(join(sub, s), e.name, p.name, since, buf, seen);
           }
         }
       }
     }
+    // Files gone, or untouched for a month (so with no reply in the last 31 days), are let go.
+    for (const path of this.files.keys()) if (!seen.has(path)) this.files.delete(path);
   }
 
-  private async readFile(path: string, conversation: string, project: string, since: number): Promise<void> {
+  private async readFile(path: string, conversation: string, project: string, since: number, buf: Buffer, seen: Set<string>): Promise<void> {
     const st = await stat(path).catch(() => null);
     if (!st || st.mtimeMs < since) return;
+    seen.add(path);
     let f = this.files.get(path);
     if (!f || st.size < f.offset) {
       f = { offset: 0, conversation, project, cwdKnown: false, replies: new Map() };
@@ -170,18 +192,25 @@ export class UsageIndex {
     const fh = await open(path, 'r').catch(() => null);
     if (!fh) return;
     try {
+      let window = buf;
       while (f.offset < st.size) {
-        const buf = Buffer.alloc(Math.min(CHUNK, st.size - f.offset));
-        const { bytesRead } = await fh.read(buf, 0, buf.length, f.offset);
+        const { bytesRead } = await fh.read(window, 0, Math.min(window.length, st.size - f.offset), f.offset);
         if (!bytesRead) break;
-        const text = buf.subarray(0, bytesRead).toString('utf8');
         // Whole lines only: a line still being written is read next time.
-        const end = text.lastIndexOf('\n');
+        const end = window.subarray(0, bytesRead).lastIndexOf(0x0a);
         if (end < 0) {
-          if (bytesRead < CHUNK) break;
-          f.offset += bytesRead; // one line longer than a chunk: no reply is that long, skip it
+          if (bytesRead < window.length) break;
+          if (window === buf) {
+            // A line longer than a chunk: read it again, whole, in a window that fits it.
+            window = Buffer.allocUnsafe(LONGEST_LINE);
+            continue;
+          }
+          f.offset += bytesRead; // longer than that: no reply is that long, skip it
+          window = buf;
           continue;
         }
+        const text = window.toString('utf8', 0, end);
+        window = buf;
         if (!f.cwdKnown) {
           const cwd = /"cwd":"((?:[^"\\]|\\.)+)"/.exec(text)?.[1];
           if (cwd) {
@@ -189,10 +218,10 @@ export class UsageIndex {
             f.cwdKnown = true;
           }
         }
-        scanUsage(text.slice(0, end), f.replies, (at, t) => {
+        scanUsage(text, f.replies, (at, t) => {
           if (!this.limit || at > this.limit.at) this.limit = { at, text: t };
         });
-        f.offset += Buffer.byteLength(text.slice(0, end + 1));
+        f.offset += end + 1;
       }
     } finally {
       await fh.close();

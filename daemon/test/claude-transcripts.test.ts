@@ -136,3 +136,21 @@ test('transcript lines: what you last asked and the last text Claude wrote after
   assert.equal(cut?.text.length, 1501);
   assert.ok(cut?.text.endsWith('…'));
 });
+
+test('transcripts: a line longer than a read, and characters split between reads, come out whole', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'torre-tr-'));
+  try {
+    const id = '0a1b2c3d-1111-2222-3333-444455556666';
+    mkdirSync(join(root, '-w-ação'));
+    const file = join(root, '-w-ação', id + '.jsonl');
+    // 'ç' is two bytes: an odd number of one-byte characters before it puts it across a 1 MB read.
+    writeFileSync(file, line({ type: 'user', message: { content: 'a'.repeat((1 << 20) + 1) } }) + line({ cwd: '/w/ação', gitBranch: 'feat/ção' }) + line({ cwd: '/w/ação', gitBranch: 'feat/ç'.padEnd(3 << 20, 'ç') }));
+    const tr = new Transcripts(root);
+    const facts = await tr.facts(id);
+    assert.equal(facts.places.size, 2);
+    assert.ok(facts.places.has('/w/ação\nfeat/ção'));
+    assert.ok([...facts.places].every((p) => !p.includes('\uFFFD')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
