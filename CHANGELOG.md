@@ -3,7 +3,7 @@
 O que muda em cada versão. O app mostra a parte nova antes de atualizar.
 Para a próxima release, escreva embaixo de "Próxima versão"; o `npm run release` põe o número e a data.
 
-## Próxima versão
+## 0.16.6 — 2026-12-31
 
 - **Atalaia muito mais leve**: o daemon chegava a ocupar 8 GB de memória ao ler o uso do Claude, e o Mac ia para o swap. Agora fica em torno de 100 a 200 MB. A tela Uso mostra os mesmos números de antes.
 
